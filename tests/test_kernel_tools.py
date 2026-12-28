@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
@@ -19,6 +21,12 @@ from aries_bootimg import (
 )
 from aries_chainprobe import MARKER, PREFIX_SIZE, build as build_aries_chainprobe
 from flatten_iphone_kernelcache import flatten as flatten_iphone_kernelcache
+from aries_staging_probe import (
+    KERNEL_LOAD_ADDRESS,
+    PROBE_TOKEN,
+    STAGING_START,
+    build as build_aries_staging_probe,
+)
 
 
 def minimal_arm_macho():
@@ -189,6 +197,52 @@ class KernelToolTests(unittest.TestCase):
         self.assertIn(b"androidboot.hardware=aries", result[64:576])
         inspected = inspect_aries_bootimg(result)
         self.assertEqual(inspected["kernel_size"], wrapped_size)
+        self.assertEqual(inspected["ramdisk_sha256"], hashlib.sha256(source_ramdisk).hexdigest())
+
+    def test_aries_staging_probe_self_reports_after_relocation(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source_path = Path(temporary) / "stock-aries-boot.img"
+            source_kernel = bytearray(0x2000)
+            struct.pack_into("<III", source_kernel, 36, 0x016F2818, 0, len(source_kernel))
+            source_ramdisk = b"\x1f\x8b\x08fixture ramdisk"
+            build_aries_bootimg(
+                bytes(source_kernel), source_ramdisk, source_path,
+                command_line="console=ttyHSL0,115200,n8 androidboot.hardware=aries user_debug=31",
+            )
+
+            result, report = build_aries_staging_probe(
+                source_path.read_bytes(), clang, STAGING_START,
+            )
+
+        self.assertEqual(report["staging_address"], "0x81600000")
+        self.assertFalse(report["marker_in_boot_header"])
+        self.assertEqual(report["generated_atag_marker"], PROBE_TOKEN.decode("ascii"))
+        self.assertEqual(result[2048 + PREFIX_SIZE:2048 + PREFIX_SIZE + len(source_kernel)], source_kernel)
+        self.assertIn(b"user_debug=31", result[64:576])
+        self.assertNotIn(PROBE_TOKEN, result[64:576])
+        disassembler = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
+        prefix = result[2048:2048 + PREFIX_SIZE]
+        instructions = list(disassembler.disasm(prefix[48:0x180], 48))
+        branches_to_original_zimage = [
+            index
+            for index, instruction in enumerate(instructions[:-2])
+            if instruction.mnemonic == "movw" and instruction.op_str == "r4, #0x9000"
+            and instructions[index + 1].mnemonic == "movt"
+            and instructions[index + 1].op_str == "r4, #0x8020"
+            and instructions[index + 2].mnemonic == "bx"
+            and instructions[index + 2].op_str == "r4"
+        ]
+        self.assertEqual(len(branches_to_original_zimage), 1)
+        self.assertEqual(KERNEL_LOAD_ADDRESS + PREFIX_SIZE, 0x80209000)
+        inspected = inspect_aries_bootimg(result)
+        self.assertEqual(inspected["kernel_size"], len(source_kernel) + PREFIX_SIZE)
         self.assertEqual(inspected["ramdisk_sha256"], hashlib.sha256(source_ramdisk).hexdigest())
 
 
