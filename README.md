@@ -106,7 +106,7 @@
 
 ## 当前状态
 
-当前到 **P2 iOS kernelcache entry 与初始页表检查**：v1 carrier 返回 Android 但无 marker；v2 从 serial `433a63de` 进入真实 iOS 10.3.4 A32 kernelcache，写出 `aries.xnu=e06` 并回到完整 Android。证据表明前五项页表检查通过，最后一项是探针读错高向量 PTE 槽位；应读 `T+0x93c0`。v3 正在离线修正该检查后重测。该结果还没有验证 MMU 打开后的取指、`arm_init` 或正常 XNU 启动。
+当前 **P2 已验证 iOS kernelcache 入口与初始页表**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 入口，检查 `0x854093c0` 的高向量 PTE 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。证据与边界见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。下一步是独立验证 cache/MMU 切换后的指令取址和 `arm_init`，此时尚未开始正常 XNU 初始化、ADT、驱动或用户态。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
