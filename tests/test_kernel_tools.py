@@ -171,13 +171,15 @@ class KernelToolTests(unittest.TestCase):
 
     def test_aries_mmu_probe_flat_patches_only_guarded_sites(self):
         vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
-        continuation = (XNU_CONTINUE + 0x110) - vm_base
         size = max(item[0] - vm_base for item in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH)) + 4
         size = max(size, (0x8000744C - vm_base) + 4)
+        size = max(size, (0x800074B8 - vm_base) + 4)
         original = bytearray(size)
         for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
             struct.pack_into("<I", original, address - vm_base, expected)
+        struct.pack_into("<I", original, XNU_CONTINUE - vm_base, 0xE3A0B000)
         struct.pack_into("<I", original, 0x8000744C - vm_base, 0xF57FF06F)
+        struct.pack_into("<I", original, 0x800074B8 - vm_base, 0xE3A0300F)
 
         patched, plan = patch_mmu_probe_flat(bytes(original))
         self.assertEqual(len(patched), len(original))
@@ -198,6 +200,15 @@ class KernelToolTests(unittest.TestCase):
         struct.pack_into("<I", mutated, 0x8000744C - vm_base, 0)
         with self.assertRaisesRegex(ValueError, "after the guarded Krait c15 bypass"):
             patch_mmu_probe_flat(bytes(mutated))
+
+        for address, message in (
+            (XNU_CONTINUE, "after the pre-MMU checkpoint"),
+            (0x800074B8, "after the post-MMU checkpoint"),
+        ):
+            mutated = bytearray(original)
+            struct.pack_into("<I", mutated, address - vm_base, 0)
+            with self.subTest(continuation=hex(address)), self.assertRaisesRegex(ValueError, message):
+                patch_mmu_probe_flat(bytes(mutated))
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:
