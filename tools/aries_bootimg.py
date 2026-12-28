@@ -113,8 +113,8 @@ def inspect(data: bytes) -> dict:
     kernel_size, kernel_address, ramdisk_size, ramdisk_address, second_size, second_address, tags_address, page_size, dt_size, os_version = fields
     if page_size != PAGE_SIZE:
         raise ValueError(f"unexpected Aries page size: {page_size}")
-    if second_size or second_address or dt_size:
-        raise ValueError("unexpected second stage or appended DTB")
+    if second_size or dt_size:
+        raise ValueError("unexpected second-stage or appended-DTB payload")
     kernel_start = PAGE_SIZE
     ramdisk_start = align(kernel_start + kernel_size, page_size)
     if kernel_start + kernel_size > len(data) or ramdisk_start + ramdisk_size > len(data):
@@ -128,8 +128,18 @@ def inspect(data: bytes) -> dict:
     kernel = data[kernel_start:kernel_start + kernel_size]
     ramdisk = data[ramdisk_start:ramdisk_start + ramdisk_size]
     header = data[:HEADER_SIZE]
-    expected_image_id = image_id([kernel, ramdisk, b"", b""])
-    if header[576:608] != expected_image_id:
+    matching_image_id_components = next(
+        (
+            len(parts)
+            for parts in (
+                [kernel, ramdisk, b"", b""],
+                [kernel, ramdisk, b""],
+            )
+            if header[576:608] == image_id(parts)
+        ),
+        None,
+    )
+    if matching_image_id_components is None:
         raise ValueError("boot image ID does not match its kernel/ramdisk sections")
     expected_size = align(ramdisk_start + ramdisk_size, page_size)
     if len(data) != expected_size:
@@ -149,7 +159,10 @@ def inspect(data: bytes) -> dict:
         "kernel_size": kernel_size,
         "ramdisk_address": hex(ramdisk_address),
         "ramdisk_size": ramdisk_size,
+        "second_stage_address": hex(second_address),
+        "second_stage_size": second_size,
         "tags_address": hex(tags_address),
+        "image_id_components": matching_image_id_components,
         "cmdline": (cmdline + extra).decode("ascii", "replace"),
         "kernel_sha256": hashlib.sha256(kernel).hexdigest(),
         "ramdisk_sha256": hashlib.sha256(ramdisk).hexdigest(),

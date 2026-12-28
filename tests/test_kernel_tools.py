@@ -12,7 +12,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from extract_iphone_kernelcache import lzss_decode
 from inspect_kernelcache import inspect_macho
-from aries_bootimg import build as build_aries_bootimg, inspect as inspect_aries_bootimg
+from aries_bootimg import (
+    build as build_aries_bootimg,
+    image_id as aries_bootimg_id,
+    inspect as inspect_aries_bootimg,
+)
 from aries_chainprobe import MARKER, PREFIX_SIZE, build as build_aries_chainprobe
 
 
@@ -81,6 +85,29 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(report["cmdline"], "console=ttyHSL0,115200,n8 root=/dev/ram0")
         self.assertTrue(report["padding_valid"])
         self.assertFalse(report["kernel_payload_executable"])
+
+    def test_aries_bootimg_inspection_accepts_address_for_empty_second_stage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "aries-boot.img"
+            build_aries_bootimg(b"kernel", b"ramdisk", output)
+            image = bytearray(output.read_bytes())
+            struct.pack_into("<I", image, 8 + 5 * 4, 0x81100000)
+
+        report = inspect_aries_bootimg(bytes(image))
+        self.assertEqual(report["second_stage_size"], 0)
+        self.assertEqual(report["second_stage_address"], "0x81100000")
+
+    def test_aries_bootimg_inspection_accepts_legacy_three_part_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "aries-boot.img"
+            kernel = b"kernel fixture"
+            ramdisk = b"ramdisk fixture"
+            build_aries_bootimg(kernel, ramdisk, output)
+            image = bytearray(output.read_bytes())
+            struct.pack_into("<32s", image, 576, aries_bootimg_id([kernel, ramdisk, b""]))
+
+        report = inspect_aries_bootimg(bytes(image))
+        self.assertEqual(report["image_id_components"], 3)
 
     def test_aries_chainprobe_wraps_a_position_independent_zimage(self):
         clang = shutil.which("clang")
