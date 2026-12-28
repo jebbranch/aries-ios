@@ -28,7 +28,12 @@ from aries_staging_probe import (
     build as build_aries_staging_probe,
 )
 from patch_aries_kernelcache import a32_branch as encode_aries_a32_branch
-from build_kernel_entry_probe import CHECKPOINT_MARKERS, make_table_model
+from build_kernel_entry_probe import (
+    CHECKPOINT_MARKERS,
+    HIGH_VECTOR_L2_INDEX,
+    HIGH_VECTOR_PTE_OFFSET,
+    make_table_model,
+)
 
 
 def minimal_arm_macho():
@@ -129,6 +134,8 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(table[0x82F], 0x86F10402)
         self.assertEqual(table[0x840], 0x84010402)
         self.assertEqual(table[0xFFF], 0x85409001)
+        self.assertEqual(HIGH_VECTOR_L2_INDEX, 0xF0)
+        self.assertEqual(HIGH_VECTOR_PTE_OFFSET, 0x93C0)
         self.assertEqual((0x84004000 | 0x412), 0x84004412)
         with self.assertRaisesRegex(ValueError, "whole 1 MiB"):
             make_table_model(0x80000000, 0x84001000, 0x03000000, 0x84007084)

@@ -34,6 +34,10 @@ The v1 serial-bound device run had stock positive control first (boot ID `1d6fff
 
 The v2 carrier adds equal-length callback-local statuses, so the next result separates “checkpoint callback not reached” (no generated marker) from assertion failure (`aries.xnu=e01` through `e06`) and full table-check success (`aries.xnu=pt1`). Its current build SHA-256 is `c352e8949a825dbeeb1c6ecaabec0b04a53ca031e150e40e19f3be541b9b2199`; the ignored build report is `out/boot-probe/aries-xnu-tables-v2.json`.
 
+The v2 run returned to Android with `aries.xnu=e06`, boot ID `1257317f-7b90-45ce-a749-a8c05dd1c560`, and `sys.boot_completed=1`. This proves the iOS kernelcache reached the patched checkpoint and that the first five assertions passed. Independent instruction review found the diagnostic's sixth load used the wrong L2 slot: XNU builds `0xffff0000 & 0x000ff000`, shifts right by 12 to get index `0xf0`, then indexes the PTE table at `T + 0x9000 + 0xf0*4 = T+0x93c0`. The expected descriptor at that slot is `0x84004412`. The v2 `e06` is therefore a probe-addressing error, not evidence that XNU built the wrong PTE. The run briefly lost ADB; the user reported USB showing `0123456789ABCDEF`, then replugging restored the device. All subsequent commands remained bound to `433a63de`; it again reported `aries`, serial/boot serial `433a63de`, and Android boot completion.
+
+The v3 rebuild reads the corrected slot `T+0x93c0` and includes the exact slot address/value in its local JSON report. It needs a fresh stock control before the next RAM boot.
+
 The builder checks section bounds, 4-byte count, boot header, branch range, descriptor model, 16 KiB table alignment, physical range ordering, flat Mach-O identity and the branch-site instruction. Its ELF reader rejects relocation sections, and `.org 0x200` rejects a prefix too large to reach the checkpoint. The unit suite also exercises the candidate L1 write model and proves slot `0x840` retains the physical entry mapping.
 
 The host-side section arithmetic was independently checked: the enlarged kernel range ends at `0x81aec000`, before the unchanged ramdisk at `0x82200000`; the original zImage still starts at `0x80209000`; the appended flat payload source is `[0x806f9000,0x81aec000)`. ABOOT has not yet been tested with this 26 MiB kernel section, so its contiguous load and the absence of unreported ABOOT reservations remain device questions.
@@ -46,5 +50,5 @@ Rebuild the local carrier with:
 python3 tools/build_kernel_entry_probe.py \
   out/boot-probe/installed-android-boot.img \
   firmware/extracted/kernelcache.iphone5.macho \
-  -o out/boot-probe/aries-xnu-tables-v2.img
+  -o out/boot-probe/aries-xnu-tables-v3.img
 ```

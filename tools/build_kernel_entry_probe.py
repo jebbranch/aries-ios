@@ -27,6 +27,9 @@ TABLE_BASE = 0x85400000
 TABLES_CALLBACK_OFFSET = 0x200
 STATE_OFFSET = 0x780
 BOOT_ARGS_OFFSET = 0x800
+HIGH_VECTOR_VA = 0xFFFF0000
+HIGH_VECTOR_L2_INDEX = (HIGH_VECTOR_VA >> 12) & 0xFF
+HIGH_VECTOR_PTE_OFFSET = 0x9000 + HIGH_VECTOR_L2_INDEX * 4
 PATCH_PC, PATCH_WORD = 0x800072FC, 0xE3A0B000
 TOKEN = b"aries.xnu=pt1"
 CHECKPOINT_MARKERS = tuple(
@@ -127,6 +130,7 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         "TABLES_CALLBACK_OFFSET": TABLES_CALLBACK_OFFSET,
         "STATE_OFFSET": STATE_OFFSET,
         "BOOT_ARGS_OFFSET": BOOT_ARGS_OFFSET,
+        "HIGH_VECTOR_PTE_OFFSET": HIGH_VECTOR_PTE_OFFSET,
     })
     if struct.unpack_from("<12I", prefix) != (
         (0xE1A00000,) * 8 + (0xEA000002, 0x016F2818, 0, image_span)
@@ -152,6 +156,8 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         "ios_kernel_source_pa": hex(KERNEL_LOAD + source_offset),
         "ios_kernel_dest_pa": hex(PHYS_BASE + PAGE), "ios_tables_pa": hex(TABLE_BASE),
         "stock_fallback_pa": hex(KERNEL_LOAD + PAGE), "generated_atag_marker": TOKEN.decode(),
+        "ios_high_vector_pte_pa": hex(TABLE_BASE + HIGH_VECTOR_PTE_OFFSET),
+        "ios_high_vector_pte_expected": hex(PHYS_BASE + 0x4412),
     }
 
 

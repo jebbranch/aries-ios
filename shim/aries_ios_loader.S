@@ -167,7 +167,7 @@ after_checkpoint_marker:
         load32  r7, TABLE_BASE + 0x9001
         cmp     r6, r7
         bne     fail_e05
-        load32  r5, TABLE_BASE + 0x9ffc
+        load32  r5, TABLE_BASE + HIGH_VECTOR_PTE_OFFSET
         ldr     r6, [r5]
         load32  r7, PHYS_BASE + 0x4412
         cmp     r6, r7
