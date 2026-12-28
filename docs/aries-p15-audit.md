@@ -119,6 +119,15 @@ The public Xiaomi APQ8064 board source has `MACHINE_START(APQ8064_MTP, "MI 2")` 
 
 Therefore, a package explicitly labeled only **Mi 2** is not enough evidence to choose a Mi 2S solder point or connect a UART adapter. Only buy/use it for that purpose if the seller can show that the included schematic/boardview covers the Mi 2S or the exact same mainboard PCB number/revision, and the pages expose the relevant UART net and test-point mapping. Without that match, treat it as generic background only. The actual Mi 2/Mi 2S schematic compatibility remains unconfirmed.
 
+Two user-provided point-map files were later inspected read-only without installing their large viewer:
+
+| File | SHA-256 | Raw model/point and signal clues |
+| --- | --- | --- |
+| `小米点位图+小米M2移动版.pcb` | `f009a50763f1f59add5409542a157850113380bb8c7ff595d49c2d98c04b0861` | Internal title `M2移动版.pcb`; 47 distinct literal `M2S_X…` labels (157 occurrences), plus `UART_RX`, `UART_TX`, `DEBUG_UART_RXD`, `DEBUG_UART_TXD`, and U704 UART labels. |
+| `小米点位图+小米2A.pcb` | `3a89ddf33f693ba8273df4df28889eb6e8e5748e2482e0090249099f027123f4` | Internal title `小米2A__思源电子_R.pcb`; 10 distinct `M2S_X…` labels (30 occurrences) and debug-UART net names, but no standalone `UART_RX/TX` pair. |
+
+The files share a proprietary binary signature and contain PCB/CAM metadata such as `DOC_TESTPOINTS`, `CAM_VERSION=V2007.0`, and `PPCB_NOT_CONNECTED_NET_NAME`. The M2 mobile file therefore looks substantially more promising for Aries/Mi 2S than its external filename suggests, and its larger M2S point-label set is more than a generic SoC-only hint. However, raw strings and fixed-stride object records do not prove the board revision, connect a UART net to a particular external pad, establish signal voltage, or show that a label belongs to the exact Mi 2S PCB. Those relationships still need a reliable viewer/decoder or seller-provided preview of the relevant board layer. Do not wire from the strings alone. The 200+ MB Baidu viewer has not been downloaded or run.
+
 Once either channel is supported by physical evidence, add output that can remain active from the loader through the Thumb entry and the next platform call. Until then, do not guess a UART pin/voltage or framebuffer address, and do not drop the Android return path for a supposedly observable boot.
 
 After an `arm_init` path is observable, the smallest platform plan is:
