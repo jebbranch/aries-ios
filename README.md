@@ -4,7 +4,7 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照。旧 ABOOT 的 RAM-only 路径已验证三次：stock 正对照、链入原 Android zImage、以及 relocated staging/ATAG 自报探针；第三次在 `0x81600000` 写出 `aries.probe=1` 后完整回到 Android。iOS kernelcache 本身仍未进入。GitHub Actions #7 已通过；后续自动 runner 仅由 kernel/patch 路径变化触发，也可手动启动。所有 RAM 镜像都未写入分区。IPSW/kernelcache 不上传 artifact。
+已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。v3 在设备上输出 `aries.xnu=pt1`，证明 iOS A32 入口和初始页表检查执行；实际 Android v0 kernel section 为 26,099,712 字节。post-MMU v1 候选已离线构建（27,854,848 字节，SHA-256 `3cc4aebaf1e6fe40ad9d4d4925ed15505343f659d519190bd31c30ad50e025a1`），待 stock 对照后真机验证。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
@@ -12,7 +12,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  第一阶段只求最小 kernel/init；当前只验证到链入原 Android zImage。
+  v3 已验证 kernelcache A32 入口和初始页表检查；尚未进入 Thumb `arm_init` 或正常 XNU 初始化。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -69,8 +69,8 @@
 - 当前 `sys.usb.config=adb`、`sys.usb.state=adb`，没有 MTP；Finder 不显示手机存储符合当前 USB gadget 配置
 - 网络 ADB 曾在 `192.168.1.11:5555` 连通；正常重启后 TCP 端口连接超时，当前应使用 USB ADB 序列号 `433a63de`
 - 从 recovery 请求重启后，fastboot 枚举到序列号 `433a63de`；`fastboot getvar product` 返回 `MSM8960`
-- 设备 `/dev/block/platform/msm_sdcc.1/by-name` 中存在 `aboot`、`sbl1`、`sbl2`、`sbl3`、`boot`、`recovery` 等分区。fastboot 接口和 ABOOT 都存在；这不证明已解锁或支持 `fastboot boot`
-- `unlocked`、`secure` 变量为空；fastboot 未返回 boot/recovery 分区容量。不能据此推断 bootloader 已解锁或支持 `fastboot boot`
+- 设备 `/dev/block/platform/msm_sdcc.1/by-name` 中存在 `aboot`、`sbl1`、`sbl2`、`sbl3`、`boot`、`recovery` 等分区。stock 正对照和链式、staging、kernelcache v1/v2/v3 RAM 镜像均被 ABOOT 接受；v3 取得设备端 `aries.xnu=pt1`。这证明 tested image class 可通过 `fastboot boot`，不证明 bootloader 已解锁或允许写分区。
+- `unlocked`、`secure` 变量为空；fastboot 未返回 boot/recovery 分区容量。不要把 RAM boot 接受推断成解锁或允许 flash。
 - Mi 2S Linux 3.4.113 板级参考、GIC/MSM timer/SDCC 地址见 [docs/aries-hardware.md](docs/aries-hardware.md)。
 
 同一主机还出现过另一台 `marble` 设备；它不是目标设备。当前 Mi 2S 的 USB ADB 和 fastboot 序列号都是 `433a63de`，所有 ADB 调用也显式使用该序列号。每次进 fastboot 先核对这个序列号，再对所有检测或启动命令使用 `fastboot -s 433a63de ...`。禁止使用未绑定序列号的 fastboot 命令。只读查询脚本见 `tools/fastboot-aries-getvar.sh`。
@@ -102,16 +102,14 @@
 - `tools/aries_bootimg.py` 按 aries 的 2 KiB page、`0x80200000` base 和 ramdisk offset 构造/检查旧式 Android boot image v0；它只验证容器布局，不证明 kernel payload 可执行。
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
-截至目前读取了设备属性、查询 fastboot 变量，并只读复制了当前 boot 分区作正对照；用同一序列号进行了三次标准 RAM-only `fastboot boot` 和几次普通模式重启。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载和写入其文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
+截至 v3 已读取设备属性、查询 fastboot 变量，并只读复制 boot 分区作为正对照；逐轮启动次数与结论见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md) 和 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)，此处不重复一个易过时的累计数。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载并写自己的文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
 
 ## 当前状态
 
-当前 **P2 已验证 iOS kernelcache 入口与初始页表**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 入口，检查 `0x854093c0` 的高向量 PTE 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。下一步的 MMU-on 检查点与 Krait 前置假设见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。此时尚未验证正常 XNU 初始化、ADT、驱动或用户态。
+当前 **P2 已验证 iOS kernelcache 入口与初始页表**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 入口，检查 `0x854093c0` 的高向量 PTE 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。下一项 post-MMU 检查点跳过 Apple cache-by-way 循环和 Krait `p15,c15` 初始化候选，在 `SCTLR.M/C` 与 DSB/ISB 后通过已验证的 identity alias 进入 callback，并经线性 VA alias 读取表项，再安全恢复 Linux 状态。它还不能证明被跳过的 cache/c15 路径安全，也不代表正常 XNU 初始化。尚未验证 Thumb `arm_init`、ADT、驱动或用户态；细节见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 已在 `433a63de` 上通过：它在 `0x81600000` 执行、改写 ATAG marker，链回原 Android zImage 并到达 `sys.boot_completed=1`。这验证了 staging 地址可执行和回链，尚未验证 iOS kernelcache 的 `virtBase/physBase`、Apple Device Tree 或内核入口。详细内存图、段布局和测试记录见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
 
-当前离线候选、阶段定义和通过/失败判据见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。它不代表 MMU 切换、PExpert、APQ8064 的 GIC/timer、存储/显示驱动、rootfs 或 iOS 用户态已经适配。
-
-The first iOS entry and page-table checkpoint carrier is documented in [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md).
+当前 post-MMU 检查点的分支补丁、marker 与回退判据见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。后续会逐步验证 `arm_init`、ADT、APQ8064 中断/计时器、存储和 rootfs；目前仍未支持正常 XNU 启动或 iOS 用户态。

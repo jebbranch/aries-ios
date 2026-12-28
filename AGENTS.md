@@ -21,7 +21,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配思路；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-启动链路目前只验证到 **RAM-only 链入原 Android zImage**（`fastboot -s 433a63de boot` → v0 boot image → 4 KiB A32 探针 → 原内核）。这**不等于** iOS 10 kernelcache、boot_args、驱动或用户态已能运行。全程不写任何分区。
+启动链路已用 RAM-only v3 进入 iOS 10.3.4 A32 kernelcache，并在初始页表/高向量 PTE 检查通过后回到 stock Android；post-MMU v1 已完成离线 build/测试/静态复核，待同轮 stock 对照后上机。这**不等于**被跳过的 cache/c15 路径、Thumb `arm_init`、ADT、驱动或用户态已验证。全程不写任何分区。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -54,6 +54,7 @@
 ## 1.5 提交纪律
 
 - **一步一 commit**：每步做完就提交，**无论成败**。失败的探测、被否掉的假设同样提交（写清“试了什么、结论是什么”）。
+- **重大进展同步文档**：每轮入口/探针结论完成时，必须同一轮更新 `README.md` 当前状态、`AGENTS.md` 已验证事实和对应 probe 文档的判据/结论边界；不得只新增一份文档而让旧入口继续写相反事实。
 - 提交信息写**结论**而不是动作（例：“boot: ABOOT accepts stock v0 repack, Android reaches boot_completed” 优于 “update probe”）。
 - 取得重大成果后先问用户是否 push，不要自作主张推送；日常小步提交留在本地即可。
 - 文档与结论写进仓库 `docs/`，不要只留在对话里。
@@ -126,9 +127,9 @@ fastboot -s 433a63de boot <out.img>
 - **设备**：`ro.product.device=aries`，`ro.board.platform=msm8960`，model `MI 2S`；Android 7.1.2 / SDK 25（build fingerprint 里的 `6.0.1/MMB29M` 是 ROM 基线字段）；`armv7l`，Linux `3.4.113`，ARMv7-A，`idiva`/`idivt`/NEON/VFPv4；4 核，约 1.97 GiB 可见内存；serial 全为 `433a63de`；USB VID `18d1`/PID `4ee7`，USB 2 speed；`sys.usb.config=adb`，无 MTP；recovery 为 Omni Aries / Android 5.1.1（不是主系统版本）；fastboot product `MSM8960`。详见 [README.md](README.md)「已确认的设备事实」。
 - **固件**：iPhone 5,1 iOS 10.3.4 `14G61` IPSW（SHA-256 `31b4e67c…108695`）；kernelcache 为 IMG3 `ATAD` + Apple `complzss`，解压 Mach-O 20,566,016 字节，32-bit ARM `CPU_SUBTYPE_ARM_V7S`，入口 `0x80007084`，DeviceTree `N41AP`；`p15 c15` 启动访问集中在 `0x80007378` 附近。详见 [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md)。
 - **内核基线**：`xnu-3789.70.16` / `xnu-3248.60.10` 无 ARM 目录；`xnu-4903.270.47` 仅作 ARM32 代码参考（`ARMA7` 走 ARMv7k/WatchOS 分支，无 aries/Krait 配置）。详见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
-- **启动链**：ABOOT 已接受标准 v0 RAM 镜像（3 次：stock repack 正对照、A32 链式探针、relocated staging/ATAG 自报探针）。第三次在 `0x81600000` 执行并写出 `aries.probe=1`，随后同一 Android 内核到达 `sys.boot_completed=1`，boot_id `219720bb-4d5e-48ea-9d9b-27c549ff1ea4`。首个 A32 链式探针的 boot_id 是 `f7de0c38-…`。boot 分区只读副本 31,457,280 字节，SHA-256 `6d5d494d…5b447da`；header 参数 page 2048 / kernel `0x80208000` / ramdisk `0x82200000` / tags `0x80200100`。**从未执行 flash 或 erase**。详见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
+- **启动链**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。v1/v2 结论与修复经过、26,099,712-byte kernel section、逐轮启动日志见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。这不验证被跳过的 cache-maintenance loop、MMU-on 虚拟取指、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
-- **未验证（不要当已完成）**：进入/适配 iPhone 5 kernelcache、iOS `boot_args`、Krait 的 `p15 c15` 替代/绕过、GIC/timer/storage/display/touch 驱动、rootfs 挂载、iOS 用户态。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会因线性映射覆盖物理 PC 恒等项而失败；离线诊断镜像用 `physBase=0x84000000` 测到页表构造检查点，尚未做真机验证。详见 `docs/aries-xnu-entry-probe.md`。docs 中“fastboot boot 未测试 / 不支持”的说法早于 2026-12-28 的 RAM boot 结论，以后者为准。
+- **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、MMU 开启后能否在虚拟地址持续执行、Thumb `arm_init` 持续执行、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。v3 的 `pt1` 是真实 kernelcache 入口/初始页表证据；MM1 是下一个离线审计/验证候选，还不能当已执行。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`。
 
 ## 6. 环境与工具
 
@@ -160,7 +161,7 @@ docs/
   prior-ports.md                参考移植案例与路线依据
 tools/                          离线审计、打包、探针、设备只读脚本
 tests/                          单测与 ARMv7 最小 C 探针
-shim/                           将来的 RAM-only 引导 shim（当前只有 aries_chainprobe.S）
+shim/                           RAM-only chain/staging/kernelcache/MMU diagnostic assembly sources
 firmware/                       本地 IPSW 与解包产物（gitignored，不入库）
 third_party/                    本地 XNU 快照（gitignored，不入库）
 out/                            本地 boot 分区副本、探针镜像与日志（gitignored，不入库）
