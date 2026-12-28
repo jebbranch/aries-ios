@@ -8,7 +8,7 @@
 
 机身显示进度的离线探针已加入，但没有默认 framebuffer 地址或 profile。Linux 运行期 `fb0` 参数不能证明 ABOOT handoff；必须先取得同一 ABOOT 下的 scanout 范围/布局证据，并让独立 stock 对照图案在屏幕上可见，才允许构建带屏幕阶段标记的 XNU carrier。详见 [docs/aries-display-probe.md](docs/aries-display-probe.md)。
 
-最新只读采集已确认本机 Android 使用 **MIPI DSI 命令模式屏幕**；随后获准只读取得本机 ABOOT，静态追出 `0x89100000` / 720×1280 RGB888 / stride 2160 及 MDP/DSI 刷新路径。独立 stock 屏幕对照镜像已通过离线验证，等待肉眼验收，尚未证明实际交接或 XNU 显示。见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
+机身显示已取得首次真机阳性结果：本机 ABOOT 的 `0x89100000` / 720×1280 RGB888 / stride 2160 路径，配合明确的 MDP/DSI 刷新，在独立 stock 对照中显示黑白图案并由用户确认；候选随后在同一新 boot ID 下完整启动 Android。**这验证了 pre-Linux 绘制/刷新，尚未验证 XNU 文字控制台或跨 MMU 显示。** 见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
@@ -55,7 +55,7 @@
 - [docs/aries-p15-audit.md](docs/aries-p15-audit.md) — exact ARM/Thumb p15 register census and path limits
 - [docs/aries-display-probe.md](docs/aries-display-probe.md) — on-device display probe and the unverified ABOOT framebuffer gate
 - [docs/aries-display-handoff.md](docs/aries-display-handoff.md) — installed Linux extraction, live command-panel evidence and ABOOT refresh gate
-- [docs/aries-aboot-display.md](docs/aries-aboot-display.md) — installed ABOOT display audit and guarded stock command-panel control awaiting visual test
+- [docs/aries-aboot-display.md](docs/aries-aboot-display.md) — installed ABOOT display audit and visually verified stock command-panel control
 - [docs/display-notes.md](docs/display-notes.md) — display path comparison with the Aries shim and Marble XNU
 - [docs/aries-uart-notes.md](docs/aries-uart-notes.md) — Mi-Two schematic / GSBI7 / headset UART candidate and Mi 2S validation limits
 - [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM boot 正对照与 A32 链式探针记录
@@ -122,4 +122,4 @@
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 在 `0x81600000` 改写 marker、链回原 Android 并完整启动；后续 v3 已验证 iOS A32 entry 和初始页表。详细内存图与结果边界见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)、[docs/aries-staging-probe.md](docs/aries-staging-probe.md) 和 entry probe 文档。
 
-下一阶段目标是经 `0x80007500–0x80007514` 的 VFP setup、`0x80007518 BX LR`，持续进入 Thumb `arm_init` `0x800d6150`，并保留现场可观察的输出。Mi-Two 图纸的耳机/UART 候选仍有本机实装、触点、电平等门槛，见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。显示方向已取得本机 ABOOT 的地址/布局/刷新静态证据，并构建带运行期寄存器检查的独立 stock 对照；下一步需要观察屏幕判定是否可用，见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md)。先取得一个物理上可证的 UART/显示通道，再构建不返回 Android 的持续观测候选；精确 cold path 和通道门槛见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。
+下一阶段目标是经 `0x80007500–0x80007514` 的 VFP setup、`0x80007518 BX LR`，持续进入 Thumb `arm_init` `0x800d6150`，并保留现场可观察的输出。独立 stock 屏幕对照已通过肉眼确认和完整 Android 启动（boot ID `01f04119-f2ba-4357-92f2-21c64102b4b6`，累计 19 次 RAM boot）；当前离线推进内嵌点阵字体、跨 MMU 的 framebuffer/MMIO 映射和 XNU 早期文字控制台，下一份上机候选准备好后再测试。见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md)。UART 候选仍有本机实装、触点、电平门槛，见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。精确 cold path 与 c15 分类见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。

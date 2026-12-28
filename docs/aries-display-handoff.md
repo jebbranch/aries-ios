@@ -4,9 +4,9 @@
 
 The phone's primary display is confirmed as a **MIPI DSI command-mode panel in the installed Android kernel**. A fresh, unprivileged read of `/sys/class/graphics/fb0/msm_fb_type` returned `mipi dsi cmd panel`; `/sys/kernel/debug/msm_fb/0/type` returned `9`. This was collected on `aries` / `MI 2S`, both serial properties `433a63de`, kernel `3.4.113-perf-gd0a163f`, Android `sys.boot_completed=1`, and kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9`. No reboot, RAM boot, root, framebuffer write or display-register access was performed in this round. The RAM-boot count remains 17.
 
-This changes the immediate display implementation question: writing pixels into RAM alone is insufficient unless the inherited ABOOT path is independently proved to keep transferring them. A command-mode panel can retain an old frame without continuous host-memory scanout. The static fastboot picture therefore cannot establish that an ABOOT framebuffer is still being fetched after the kernel jump. Android's command mode alone does not prove ABOOT's setup. A subsequent authorized copy of this device's ABOOT has now supplied the static configuration and refresh path described in [aries-aboot-display.md](aries-aboot-display.md); its runtime handoff is still awaiting a stock visual test.
+Writing pixels into RAM alone is insufficient unless the inherited ABOOT path is independently proved to keep transferring them. A command-mode panel can retain an old frame without continuous host-memory scanout, so the static fastboot picture cannot establish ongoing memory fetches. Android's command mode alone does not prove ABOOT's setup. The subsequent authorized ABOOT copy supplied the static configuration/refresh path, and its independent stock visual test now passed, as recorded in [aries-aboot-display.md](aries-aboot-display.md). XNU mapping and refresh integration remain unverified.
 
-The original [display probe](aries-display-probe.md) only stored pixels and issued a barrier. A stock-only, same-ABOOT command-refresh extension and statically derived profile now exist; both remain untested on hardware. The MMU/XNU writer still lacks command refresh and rejects that profile.
+The original [display probe](aries-display-probe.md) only stored pixels and issued a barrier. The subsequent same-ABOOT stock command-refresh extension has now passed visual verification and Android completion; see [aries-aboot-display.md](aries-aboot-display.md). The MMU/XNU writer still lacks command refresh and rejects that profile.
 
 ## Reproducible extraction of the installed Linux kernel
 
@@ -98,7 +98,7 @@ LK reference: [msm8916-mainline/lk2nd](https://github.com/msm8916-mainline/lk2nd
 ## Next gate
 
 1. **Completed offline:** obtained and pinned this device's ABOOT, traced Mi-Two framebuffer setup/refresh/cleanup, and built a bounded independent stock command-panel control. No bootloader update was needed.
-2. **Next:** run the predeclared stock positive control and visual test in [aries-aboot-display.md](aries-aboot-display.md). The runtime register guards are conservative checks, not a substitute for observing an updated screen.
-3. After a positive visual result, carry the confirmed mechanism into continuing XNU execution and across its MMU mappings. Keep `mm1` as the final Android-return XNU checkpoint; do not add another entry micro-checkpoint.
+2. **Completed on device:** same-session stock positive control, then command-panel checker visibly confirmed by the user and Android completion verified in the candidate boot ID. The runtime register guards alone were not the success evidence.
+3. **Next:** carry the confirmed mechanism into continuing XNU execution and across its MMU mappings, with an embedded bitmap font. Keep `mm1` as the final Android-return XNU checkpoint; do not add another entry micro-checkpoint. No further device operation until the next candidate is ready and the user is notified.
 
 UART remains an optional route with unresolved wiring/electrical gates. No headphone adapter or disassembly is needed for the software investigation described here.

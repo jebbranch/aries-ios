@@ -2,7 +2,7 @@
 
 ## Current result
 
-The display-progress code remains opt-in and has not been run on the phone. The installed ABOOT is now available locally and has supplied a static Mi-Two command-panel layout (`0x89100000`, 720×1280 RGB888, stride 2160) plus a refresh path. An independent stock control now implements guarded command refresh; the exact artifact and predeclared visual acceptance test are in [aries-aboot-display.md](aries-aboot-display.md). No handoff has yet passed that test. MMU v3 itself was verified via generated ATAG status and drew no screen marker.
+The independent stock command-panel control has now **passed on hardware**: the user saw the checker, and the same candidate boot completed Android with verified identity and marker. The installed ABOOT supplies the Mi-Two layout (`0x89100000`, 720×1280 RGB888, stride 2160) and refresh path; the exact artifact, predeclared acceptance criteria and paired boot IDs are in [aries-aboot-display.md](aries-aboot-display.md). This proves pre-Linux output, not an XNU console. MMU v3 itself was verified via generated ATAG status and drew no screen marker.
 
 Fresh unprivileged reads confirm that the installed Android display is a **MIPI DSI command-mode panel** (`msm_fb_type=mipi dsi cmd panel`, debugfs type 9). The shared MMU pixel writer does not trigger MDP/DSI transfers, so the MMU builder currently rejects command-mode profiles. A retained fastboot frame is not refresh evidence. Installed-Linux extraction and live readings are recorded in [aries-display-handoff.md](aries-display-handoff.md).
 
@@ -47,7 +47,7 @@ The builder has no default framebuffer address or geometry. `--screen-profile` m
 
 Values must come from the same ABOOT image / boot mode being tested and must establish that the panel is scanning this range, its geometry/format/pitch, and the complete range's ownership. Linux `/dev/fb0` values are not acceptable evidence for those fields. The first profile leaves `stock_probe_sha256` null. Build a stock display probe, run it only after the normal serial/product identity and same-session stock positive-control checks, and update the profile with its SHA-256 only if the on-device checker is visibly confirmed and Android completes. The XNU display build then checks that SHA before adding any screen writes to the MMU carrier. If the stock image is not visibly confirmed, do not continue to the XNU display candidate.
 
-There is now a same-ABOOT **command-mode candidate profile** under local `out/`, and a stock screen-writing candidate has been built. Neither has passed a visual test. The separately documented no-display MMU v3 did generate `aries.xnu=mm1`, which does not test framebuffer handoff. Resolving addresses by guessing or substituting Android's `fb0` remains out of scope. The next test is the independent stock positive control followed by the command-panel stock display probe in one device session. A positive result is required before porting refresh into continuing XNU execution.
+The same-ABOOT command-mode profile under local `out/` now records the visibly confirmed stock image SHA. The separately documented no-display MMU v3 generated `aries.xnu=mm1`, which did not test display. Resolving addresses by guessing or substituting Android's `fb0` remains out of scope. The next implementation stage is to port the now-tested refresh mechanism into continuing XNU execution and maintain explicit framebuffer/MMIO mappings across MMU changes.
 
 ## Validation already performed
 

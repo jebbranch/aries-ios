@@ -2,9 +2,9 @@
 
 ## Current result and limit
 
-An explicitly authorized, read-only copy of the installed ABOOT has now been obtained. Its Mi-Two display branch supplies a concrete **`0x89100000`, 720×1280, RGB888, 2160-byte row** configuration and an explicit MDP/DSI refresh sequence. This is same-binary static evidence, replacing the earlier lack of any matching ABOOT input. It is still **not a visually verified framebuffer handoff**.
+An explicitly authorized, read-only copy of the installed ABOOT supplies the Mi-Two **`0x89100000`, 720×1280, RGB888, 2160-byte row** configuration and an explicit MDP/DSI refresh sequence. The independent stock control has now **passed visual verification and completed Android boot** on the target device.
 
-The independent stock screen control has been built and validated offline. It has **not been booted**. No XNU command-panel console has been implemented. `mm1` remains the last Android-return XNU checkpoint, and the RAM-boot count is still 17.
+The user reported “出现了” after the candidate RAM boot, confirming the checker appeared. The same candidate kernel boot ID subsequently reached `sys.boot_completed=1`. This proves the bounded pre-Linux framebuffer writer/refresh path, **not continuous XNU drawing**. No XNU command-panel console has yet been implemented. `mm1` remains the last Android-return XNU checkpoint; the RAM-boot count is now **19**.
 
 ## Acquisition and identity
 
@@ -68,7 +68,7 @@ python3 tools/build_kernel_display_probe.py \
   -o out/boot-probe/aries-display-aboot-cmd-v1.img
 ```
 
-The audit pins the complete ABOOT digest/header and checks selected instruction decodes before emitting the profile. `stock_probe_sha256` remains null until the exact control passes visual verification.
+The audit pins the complete ABOOT digest/header and checks selected instruction decodes before emitting an initially unverified profile. After the successful test, the local profile's `stock_probe_sha256` was set to the tested candidate digest below; rebuilding with that evidence field populated leaves the image bytes unchanged.
 
 - Candidate: **6,934,528 bytes**, SHA-256 **`b65d1dcbe2efa8b5a82528a5329285ec6949b1099e3cb55aa569fb5033b20016`**.
 - v0 inspect: page 2048, kernel `0x80208000`, ramdisk `0x82200000`, tags `0x80200100`; all original cmdline arguments retained and the unique input marker appended.
@@ -83,3 +83,16 @@ Use one device session, explicit serial `433a63de`, verify product `MSM8960` bef
 Acceptance requires **both** a visibly observed white/black checker near the top-left edge **before Android** and a subsequent complete Android boot with matching identity, fresh boot ID and `aries.display=aboot-cmd-v1`. A visible marker would establish this bounded pre-Linux writer/refresh path; it would not prove continuous XNU drawing, timer/GIC, `arm_init` or iOS userland.
 
 No marker with a completed Android boot is inconclusive between guard rejection and an ineffective refresh; stop and record it, rather than guessing a new framebuffer address or treating the input marker as success. A hang or panic requires recovery and recording the result; do not blindly repeat boots. A missing/failed stock control cancels the candidate test. The XNU refresh port remains a separate next stage after a positive visual result.
+
+## Device result: stock and command control passed
+
+Logs are local under `out/display-test-20261229_025122/`; the test used baseline commit `2995392` and the predeclared criteria above.
+
+| RAM boot ordinal | Image / SHA-256 | Device evidence | Result |
+| --- | --- | --- | --- |
+| 18 | Unchanged stock / `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` | `product=MSM8960`; Sending/Booting OKAY; boot ID `cca0dd61-e591-431e-b33f-b44b566458d3`; `aries`, both serials `433a63de`, Linux `3.4.113-perf-gd0a163f`, `sys.boot_completed=1` | Same-session positive control passed. |
+| 19 | Command-panel stock control / `b65d1dcbe2efa8b5a82528a5329285ec6949b1099e3cb55aa569fb5033b20016` | `product=MSM8960`; Sending/Booting OKAY; user visually confirmed checker; boot ID `01f04119-f2ba-4357-92f2-21c64102b4b6`; same device/serial/kernel, `aries.display=aboot-cmd-v1`, `sys.boot_completed=1` | Pre-Linux writer plus explicit refresh passed. |
+
+The visual output, rather than the input cmdline marker, is the execution evidence. The candidate's later Android completion is paired with its new boot ID and exact image digest. There was no panic report, partition write or additional privileged acquisition in this test. Both RAM boots were deliberate; this was not an unexpected duplicate restart.
+
+Next work is offline XNU console integration: preserve the framebuffer and MMIO mappings across MMU setup, use an embedded bitmap font, and resume the real cold path into Thumb `arm_init`. The user requested no further device test until that next candidate is ready.
