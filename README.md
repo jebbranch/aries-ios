@@ -6,6 +6,8 @@
 
 已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。v3 证明 A32 入口和初始页表检查执行；26,099,712 字节 kernel section 已在该 carrier 上运行到 marker。post-MMU v1 两次、v2 一次均返回 Android（v2 boot ID `6ad56cff-4377-4c52-a943-df901fe7575d`，同轮 stock 对照 `e684c305-4062-44f7-9bd9-1ad39b767dce`），`/proc/cmdline` 仍是原始 `user_debug=31`、无 generated `pre`/MMU marker，结论 inconclusive。v2 后离线修正了 pre 回调回跳到 `XNU_CONTINUE` 时物理基址重复相加的问题（原会算出 `0x0800733c`），修正版尚未上机。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
 
+机身显示进度的离线探针已加入，但没有默认 framebuffer 地址或 profile。Linux 运行期 `fb0` 参数不能证明 ABOOT handoff；必须先取得同一 ABOOT 下的 scanout 范围/布局证据，并让独立 stock 对照图案在屏幕上可见，才允许构建带屏幕阶段标记的 XNU carrier。详见 [docs/aries-display-probe.md](docs/aries-display-probe.md)。
+
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
 ## 路线决策
@@ -49,13 +51,15 @@
 - [AGENTS.md](AGENTS.md) — 工作守则入口（红线、流程、踩坑、已验证事实）
 - [docs/aries-hardware.md](docs/aries-hardware.md) — Mi 2S / MSM8960 板级参考与移植限制
 - [docs/aries-p15-audit.md](docs/aries-p15-audit.md) — exact ARM/Thumb p15 register census and path limits
+- [docs/aries-display-probe.md](docs/aries-display-probe.md) — on-device display probe and the unverified ABOOT framebuffer gate
+- [docs/display-notes.md](docs/display-notes.md) — display path comparison with the Aries shim and Marble XNU
 - [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM boot 正对照与 A32 链式探针记录
 - [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md) — iPhone 5 iOS 10.3.4 kernelcache 静态审计
 - [docs/kernel-baseline.md](docs/kernel-baseline.md) — XNU 源码基线与 ARMv7k 限制
 - [docs/prior-ports.md](docs/prior-ports.md) — 参考移植案例与路线
-- `tools/` — 离线审计、v0 打包、链式探针、ADB/fastboot 只读脚本
+- `tools/` — 离线审计、v0 打包、RAM 探针、机身显示阶段探针与 ADB/fastboot 只读脚本
 - `tests/` — 单测与 ARMv7 最小 C 探针
-- `shim/` — chain/staging、iOS entry/table、post-MMU diagnostic 汇编
+- `shim/` — chain/staging、iOS entry/table、post-MMU 与条件式机身显示诊断汇编
 - `firmware/`、`third_party/`、`out/` — 本地数据（gitignored，不入库）
 
 ## 已确认的设备事实

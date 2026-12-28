@@ -1,4 +1,7 @@
 /* Diagnostic: execute the XNU MMU transition, then return to stock Android. */
+#ifdef FB_MARK_ADDRESS
+#include "aries_display_mark.inc"
+#endif
         .syntax unified
         .arm
         .section .text.aries_ios_loader,"ax",%progbits
@@ -7,6 +10,20 @@
         movw    \reg, #((\value) & 0xffff)
         movt    \reg, #(((\value) >> 16) & 0xffff)
         .endm
+#ifdef FB_MARK_ADDRESS
+        .macro show_display pattern
+        mov     r10, #\pattern
+        adr     lr, 1f                  @ Local A32 call without an ELF R_ARM_CALL relocation.
+        b       .Ldisplay_marker
+1:
+        .endm
+        .macro show_display_result
+        mov     r10, #15                @ Classify the generated ATAG status in the helper.
+        adr     lr, 1f
+        b       .Ldisplay_marker
+1:
+        .endm
+#endif
 start:
         .rept 8
         mov     r0, r0
@@ -137,15 +154,22 @@ copy_kernel:
         mcr     p15, 0, r0, c7, c5, 0
         mcr     p15, 0, r0, c7, c5, 6
         isb     sy
+#ifdef FB_MARK_ADDRESS
+        mov     r12, lr                 @ The XNU entry uses the incoming LR.
+        show_display 9                  @ Checker: ready to enter XNU.
+        mov     lr, r12
+#endif
         load32  r0, PHYS_BASE + BOOT_ARGS_OFFSET
         mov     r1, #0
         mov     r2, #0
         load32  r4, IOS_ENTRY_PHYS
         bx      r4
 
+#ifndef FB_MARK_ADDRESS
 chain_stock:
         load32  r4, STOCK_ENTRY
         bx      r4
+#endif
 source_token:
         .ascii  "user_debug=31"
         .balign 4
@@ -159,6 +183,9 @@ pre_mmu_checkpoint:
         load32  r4, PHYS_BASE + MARKER_OFFSET
         b       write_pre_marker
 pre_marker_return:
+#ifdef FB_MARK_ADDRESS
+        show_display 3                  @ Horizontal: initial-table callback ran.
+#endif
         load32  r3, PHYS_BASE + STATE_OFFSET + 0x40
         ldmia   r3!, {r0-r2}
         ldmia   r3, {r4-r12, lr}
@@ -258,6 +285,13 @@ write_final_marker:
         strb    r7, [r5], #1
         subs    r6, r6, #1
         bne     write_final_marker
+#ifdef FB_MARK_ADDRESS
+        show_display_result             @ Distinct pattern for mm1 or m01-m05.
+        mov     r3, #0x10000000         @ Bounded hold; give the panel time to refresh.
+hold_display:
+        subs    r3, r3, #1
+        bne     hold_display
+#endif
         load32  r5, PHYS_BASE + STATE_OFFSET
         ldmia   r5!, {r0-r2}
         ldr     sp, [r5, #0x2c]        @ Restore SP changed by the XNU trampoline.
@@ -290,4 +324,43 @@ marker_mmu:
         .word   PHYS_BASE
         .word   MEM_SIZE
         .word   TABLE_BASE
+#ifdef FB_MARK_ADDRESS
+        .org    0x900
+.Ldisplay_marker:
+        mrs     r4, cpsr
+        tst     r4, #0x200              @ Require little endian for framebuffer stores.
+        bxne    lr
+        mrc     p15, 0, r4, c1, c0, 0
+        tst     r4, #5                  @ Never touch the physical framebuffer with M/C set.
+        bxne    lr
+        cmp     r10, #15
+        bne     .Ldisplay_draw
+        mov     r10, #0
+        load32  r4, PHYS_BASE + 0x71A
+        cmp     r12, r4
+        moveq   r10, #1
+        load32  r4, PHYS_BASE + 0x727
+        cmp     r12, r4
+        moveq   r10, #2
+        load32  r4, PHYS_BASE + 0x734
+        cmp     r12, r4
+        moveq   r10, #4
+        load32  r4, PHYS_BASE + 0x741
+        cmp     r12, r4
+        moveq   r10, #8
+        load32  r4, PHYS_BASE + 0x74E
+        cmp     r12, r4
+        moveq   r10, #6
+        load32  r4, PHYS_BASE + 0x75B
+        cmp     r12, r4
+        moveq   r10, #5
+.Ldisplay_draw:
+        load32  r4, FB_MARK_ADDRESS
+        aries_display_mark
+        bx      lr
+        .org    0xA00
+chain_stock:
+        load32  r4, STOCK_ENTRY
+        bx      r4
+#endif
         .org 4096

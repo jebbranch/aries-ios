@@ -34,6 +34,10 @@ from build_kernel_entry_probe import (
     HIGH_VECTOR_PTE_OFFSET,
     make_table_model,
 )
+from build_kernel_display_probe import (
+    SOURCE as DISPLAY_PROBE_SOURCE,
+    Scanout as DisplayScanout,
+)
 from build_kernel_mmu_probe import (
     MMU_PATCH,
     PAGE as MMU_PROBE_PAGE,
@@ -207,6 +211,121 @@ class KernelToolTests(unittest.TestCase):
         ]
         self.assertEqual(len(matches), 1)
         self.assertNotIn(b"\x3c\x73\x00\x08", prefix[:4])
+
+    def test_aries_display_profile_confines_writes_to_evidenced_scanout(self):
+        profile = DisplayScanout(
+            0x88000000, 0x400000, 720, 1280, 2944, "rgbx8888",
+            "synthetic offline fixture; not device evidence",
+        )
+        self.assertEqual(
+            profile.definitions(((0x84000000, 0x87000000),)),
+            {
+                "FB_MARK_ADDRESS": 0x8800B840,
+                "FB_ROW_BYTES": 2944,
+                "FB_HALF_WORDS": 32,
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            profile.definitions(((0x88000000, 0x88400000),))
+        with self.assertRaisesRegex(ValueError, "opaque linear RGB"):
+            DisplayScanout(
+                0x88000000, 0x400000, 720, 1280, 2944, "argb8888",
+                "fixture",
+            ).definitions(())
+        with self.assertRaisesRegex(ValueError, "complete row"):
+            DisplayScanout(
+                0x88000000, 0x400000, 720, 1280, 2000, "rgbx8888",
+                "fixture",
+            ).definitions(())
+
+    def test_aries_display_probe_compiles_a_guarded_4k_prefix(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+        profile = DisplayScanout(
+            0x88000000, 0x400000, 720, 1280, 2944, "rgbx8888",
+            "synthetic offline fixture; not device evidence",
+        )
+        prefix = assemble_mmu_loader(
+            clang,
+            {
+                "ZIMAGE_TOTAL_SIZE": 0x600000,
+                "KERNEL_LOAD": KERNEL_LOAD_ADDRESS,
+                "STOCK_ENTRY": KERNEL_LOAD_ADDRESS + 0x1000,
+                "TAGS_ADDRESS": 0x80200100,
+                **profile.definitions(()),
+            },
+            DISPLAY_PROBE_SOURCE,
+            b".text.aries_display_probe",
+        )
+        self.assertEqual(len(prefix), 0x1000)
+        self.assertEqual(struct.unpack_from("<I", prefix, 36)[0], 0x016F2818)
+        instructions = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            prefix[48:0x180], 48,
+        ))
+        address_loads = [
+            index for index, item in enumerate(instructions[:-1])
+            if item.mnemonic == "movw" and item.op_str == "r4, #0xb840"
+            and instructions[index + 1].mnemonic == "movt"
+            and instructions[index + 1].op_str == "r4, #0x8800"
+        ]
+        self.assertEqual(len(address_loads), 1)
+
+    def test_aries_mmu_display_markers_are_opt_in_and_relocation_free(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+        definitions = mmu_loader_definitions(0x600000, 0x500000, 0x1400000)
+        baseline = assemble_mmu_loader(clang, definitions, MMU_PROBE_SOURCE)
+        screen = DisplayScanout(
+            0x88000000, 0x400000, 720, 1280, 2944, "rgbx8888",
+            "synthetic offline fixture; not device evidence",
+        )
+        marked = assemble_mmu_loader(
+            clang, {**definitions, **screen.definitions(((0x84000000, 0x87000000),))},
+            MMU_PROBE_SOURCE,
+        )
+        self.assertEqual(len(baseline), 0x1000)
+        self.assertEqual(len(marked), 0x1000)
+        self.assertNotEqual(baseline, marked)
+        instructions = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            marked[0x900:0x980], 0x900,
+        ))
+        self.assertTrue(any(item.mnemonic == "mrc" and "c1, c0, #0" in item.op_str
+                            for item in instructions))
+        self.assertTrue(all(
+            struct.pack("<I", 0xE3A0A000 | pattern) in marked[:0x780]
+            for pattern in (3, 9)
+        ))
+        self.assertTrue(all(
+            struct.pack("<I", 0x03A0A000 | pattern) in marked[0x900:0xA00]
+            for pattern in (1, 2, 4, 8, 6, 5)
+        ))
+        helper = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            marked[0x900:0xA00], 0x900,
+        ))
+        loaded_status_offsets = [
+            int(item.op_str.rsplit("#", 1)[1], 0)
+            for index, item in enumerate(helper[:-1])
+            if item.mnemonic == "movw" and item.op_str.startswith("r4, #")
+            and helper[index + 1].mnemonic == "movt"
+            and helper[index + 1].op_str == "r4, #0x8400"
+            and int(item.op_str.rsplit("#", 1)[1], 0) < 0x800
+        ]
+        self.assertEqual(loaded_status_offsets, [0x71A, 0x727, 0x734, 0x741, 0x74E, 0x75B])
+        entry_window = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            marked[0x1A0:0x224], 0x1A0,
+        ))
+        self.assertTrue(any(item.mnemonic == "mov" and item.op_str == "ip, lr"
+                            for item in entry_window))
+        self.assertTrue(any(item.mnemonic == "mov" and item.op_str == "lr, ip"
+                            for item in entry_window))
 
     def test_aries_mmu_probe_flat_patches_only_guarded_sites(self):
         vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE

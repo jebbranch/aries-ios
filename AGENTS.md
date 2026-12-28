@@ -145,7 +145,7 @@ fastboot -s 433a63de boot <out.img>
 - 测试：`python3 -m unittest discover -s tests -v`；shell 语法 `bash -n`；Python 语法 `py_compile`；交叉编译探针见 §2。
 - CI（`.github/workflows/ci.yml`）：push `main` / PR 仅当改动命中 `kernel/**`、`patches/**`、`kernel-patches/**`、`shim/kernel/**`、`tools/build_kernel*`、`tools/apply_kernel_patches*`，也可 `workflow_dispatch` 手动触发。Job 在 `macos-15` 上跑单测、ARMv7 交叉编译、脚本语法和本地 kernelcache 审计（CI 不含固件，缺文件时跳过审计）。当前公开 XNU 源码缺 iOS 10 ARM32 内核构建输入，所以 workflow 还没有完整 kernel build 步骤。
 - CI 拉源码走 GitHub tarball API 快照；`Job is waiting for a hosted runner` 表示尚未开始构建，先看日志，不要乱改代码。本地 preflight 全过再推。
-- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`aries_staging_probe.py`（relocated A32/ATAG self-report probe）、`build_kernel_entry_probe.py`（iOS 入口/页表检查点 RAM carrier）、`build_kernel_mmu_probe.py`（post-MMU RAM probe）、`patch_aries_kernelcache.py`（有 SHA 和指令保护的 Krait 分支候选）、`flatten_iphone_kernelcache.py`（Mach-O segments → VM-layout flat blob）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`（分别统计 CRn=c15 与 CRm=c15，并提示符号/Thumb/A32 扫描限制）。
+- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`aries_staging_probe.py`（relocated A32/ATAG self-report probe）、`build_kernel_entry_probe.py`（iOS 入口/页表检查点 RAM carrier）、`build_kernel_display_probe.py`（只在提供有证据的 ABOOT scanout profile 后构建 stock 屏幕对照）、`build_kernel_mmu_probe.py`（post-MMU RAM probe，可选合并屏幕标记）、`patch_aries_kernelcache.py`（有 SHA 和指令保护的 Krait 分支候选）、`flatten_iphone_kernelcache.py`（Mach-O segments → VM-layout flat blob）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`（分别统计 CRn=c15 与 CRm=c15，并提示符号/Thumb/A32 扫描限制）。
 
 ## 7. 目录与产物
 
@@ -164,7 +164,7 @@ docs/
   prior-ports.md                参考移植案例与路线依据
 tools/                          离线审计、打包、探针、设备只读脚本
 tests/                          单测与 ARMv7 最小 C 探针
-shim/                           RAM-only chain/staging/kernelcache/MMU diagnostic assembly sources
+shim/                           RAM-only chain/staging/kernelcache/MMU and gated display diagnostic assembly sources
 firmware/                       本地 IPSW 与解包产物（gitignored，不入库）
 third_party/                    本地 XNU 快照（gitignored，不入库）
 out/                            本地 boot 分区副本、探针镜像与日志（gitignored，不入库）

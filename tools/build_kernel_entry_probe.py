@@ -38,7 +38,10 @@ CHECKPOINT_MARKERS = tuple(
 )
 
 
-def assemble(clang: str, definitions: dict[str, int], source: Path = SOURCE) -> bytes:
+def assemble(
+    clang: str, definitions: dict[str, int], source: Path = SOURCE,
+    section: bytes = b".text.aries_ios_loader",
+) -> bytes:
     with tempfile.TemporaryDirectory() as temporary:
         obj = Path(temporary) / "entry.o"
         subprocess.run([
@@ -59,7 +62,7 @@ def assemble(clang: str, definitions: dict[str, int], source: Path = SOURCE) -> 
     strings = sections[string_index]
     names = elf[strings[4]:strings[4] + strings[5]]
     for name, kind, flags, _, offset, size, *_ in sections:
-        if names[name:].split(b"\0", 1)[0] == b".text.aries_ios_loader":
+        if names[name:].split(b"\0", 1)[0] == section:
             if (kind, flags, size) != (1, 6, PAGE) or offset + size > len(elf):
                 raise ValueError("unexpected loader section layout")
             return elf[offset:offset + size]

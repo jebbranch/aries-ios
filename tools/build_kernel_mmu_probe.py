@@ -9,6 +9,7 @@ import struct
 import subprocess
 
 import aries_bootimg as boot
+from build_kernel_display_probe import Scanout, build as build_display_probe
 from build_kernel_entry_probe import assemble
 from flatten_iphone_kernelcache import flatten
 from patch_aries_kernelcache import EXPECTED_SOURCE_SHA256, a32_branch
@@ -99,7 +100,7 @@ def loader_definitions(image_span: int, source_offset: int, payload_size: int) -
     }
 
 
-def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
+def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None) -> tuple[bytes, dict]:
     if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
         raise ValueError("expected the known stock Aries RAM boot image")
     original = boot.inspect(stock)
@@ -132,7 +133,31 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         raise ValueError("bootstrap table lacks 16 KiB alignment")
     if not (VIRT_BASE <= TABLE_VA and TABLE_VA + 0xA000 <= VIRT_BASE + MEM_SIZE):
         raise ValueError("table alias lies outside the XNU linear map")
-    prefix = assemble(clang, loader_definitions(image_span, source_offset, len(payload)), SOURCE)
+    definitions = loader_definitions(image_span, source_offset, len(payload))
+    screen_report = {}
+    if screen is not None:
+        screen_defs = screen.definitions((
+            (boot.BASE, RAMDISK_LOAD + boot.align(rsize, PAGE)),
+            (PHYS_BASE, PHYS_BASE + MEM_SIZE),
+        ))
+        if screen.stock_probe_sha256 is None:
+            raise ValueError("screen progress requires the observed stock display probe SHA-256")
+        _, control = build_display_probe(stock, screen, clang)
+        if screen.stock_probe_sha256 != control["image_sha256"]:
+            raise ValueError("screen profile does not match the observed stock display probe image")
+        definitions.update(screen_defs)
+        screen_report = {
+            "screen_progress": {
+                **screen.report(),
+                "marker": control["marker"]["rect"],
+                "patterns": {
+                    "checker": "shim copied XNU and is about to enter",
+                    "horizontal": "XNU reached the existing initial-table callback",
+                    "vertical": "post-MMU descriptors matched; identity exit restored M/C off",
+                },
+            },
+        }
+    prefix = assemble(clang, definitions, SOURCE)
     if struct.unpack_from("<12I", prefix) != (
         (0xE1A00000,) * 8 + (0xEA000002, 0x016F2818, 0, image_span)
     ) or struct.unpack_from("<5I", prefix, BOOT_ARGS_OFFSET) != (
@@ -180,6 +205,7 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         "ios_kernel_end_pa": hex(kernel_end),
         "stock_fallback_pa": hex(KERNEL_LOAD + PAGE),
         "generated_status_markers": [marker.decode() for marker in MARKERS],
+        **screen_report,
     }
 
 
@@ -189,11 +215,14 @@ def main() -> None:
     parser.add_argument("macho", type=Path)
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--clang", default="clang")
+    parser.add_argument("--screen-profile", type=Path, help="scanout profile with a matching visible stock probe")
     args = parser.parse_args()
-    if args.output.resolve() in (args.stock.resolve(), args.macho.resolve()):
-        parser.error("use a different path for the MMU probe")
+    inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
+    if args.output.resolve() in (path.resolve() for path in inputs):
+        parser.error("use a different output path from the probe inputs")
     try:
-        image, report = build(args.stock.read_bytes(), args.macho.read_bytes(), args.clang)
+        screen = Scanout.read(args.screen_profile) if args.screen_profile else None
+        image, report = build(args.stock.read_bytes(), args.macho.read_bytes(), args.clang, screen)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)
     except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
