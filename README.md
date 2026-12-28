@@ -4,7 +4,7 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照；旧 ABOOT 已用精确序列号 `433a63de` 接受标准 RAM 启动，并重新启动同一 Android 7.1.2 ROM。`tools/aries_chainprobe.py` 可离线在匹配的 PIC zImage 前增加一个 4 KiB ARMv7 无状态链式跳转探针；它保留原内核和 ramdisk，沿用原 cmdline 并加上 `aries.ram_probe=a32-chain-v1` 标记。探针镜像也已 RAM 启动；设备以该标记完成同一 Android 内核和用户态启动。它验证加载入口并继续链到原 Android zImage，不是 iOS SHIM，也不会改写任何分区。IPSW/kernelcache 不上传 artifact。
+当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照；旧 ABOOT 已用精确序列号 `433a63de` 接受标准 RAM 启动，并重新启动同一 Android 7.1.2 ROM。`tools/aries_chainprobe.py` 可离线在匹配的 PIC zImage 前增加一个 4 KiB ARMv7 无状态链式跳转探针；它保留原内核和 ramdisk，沿用原 cmdline 并加上 `aries.ram_probe=a32-chain-v1` 标记。探针镜像也已 RAM 启动；设备以该标记完成同一 Android 内核和用户态启动。GitHub Actions #7 已通过；后续自动 runner 仅由 kernel/patch 路径变化触发，也可手动启动。探针不是 iOS SHIM，也不会改写任何分区。IPSW/kernelcache 不上传 artifact。
 
 ## 已确认的设备事实
 
