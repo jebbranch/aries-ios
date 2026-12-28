@@ -6,6 +6,57 @@
 
 当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照；旧 ABOOT 已用精确序列号 `433a63de` 接受标准 RAM 启动，并重新启动同一 Android 7.1.2 ROM。`tools/aries_chainprobe.py` 可离线在匹配的 PIC zImage 前增加一个 4 KiB ARMv7 无状态链式跳转探针；它保留原内核和 ramdisk，沿用原 cmdline 并加上 `aries.ram_probe=a32-chain-v1` 标记。探针镜像也已 RAM 启动；设备以该标记完成同一 Android 内核和用户态启动。GitHub Actions #7 已通过；后续自动 runner 仅由 kernel/patch 路径变化触发，也可手动启动。探针不是 iOS SHIM，也不会改写任何分区。IPSW/kernelcache 不上传 artifact。
 
+**工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
+
+## 路线决策
+
+- **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
+  ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
+  第一阶段只求最小 kernel/init；当前只验证到链入原 Android zImage。
+- **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
+  `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
+  `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
+- **不采用**：把 `xnu-4903` 直接当构建基线（只有 ARMv7k/WatchOS 路径，无 aries/Krait 配置）；
+  照搬 `m0xnu` 的刷机命令或其他设备的地址/时钟/引脚。
+- **路线依据**：[docs/prior-ports.md](docs/prior-ports.md)。
+
+## 铁律
+
+1. **备份/对照完成前，不写任何分区**：boot / recovery / aboot / sbl* / persist /
+   modemst / userdata 全部不写；只读复制 boot 分区仅放 `out/`，不入库。
+2. **只允许 RAM-only 启动**：`fastboot -s 433a63de boot <img>`；禁止 `fastboot flash`、
+   `erase`、`format`、`set_active`、`oem` 写命令。
+3. **所有设备命令绑定唯一序列号 `433a63de`**：ADB 用 `adb -s 433a63de`；fastboot 用
+   `fastboot -s 433a63de` 并先核 `getvar product` 为 `MSM8960`（同主机出现过 `marble`）。
+4. **每次测试前确认恢复路径**（Vol Down + Power 进 fastboot；必要时扣电池）。
+5. **开机前本地验证**：单测、脚本语法、交叉编译、镜像 inspect、产物 sha256/marker 已核对；
+   判据先写进仓库。
+6. **不把 `fastboot boot` OKAY 或 Android 恢复当 iOS 成功**；没有设备端自报证据不算入口成功。
+7. 研究用途；不分发 Apple 固件/IPSW/kernelcache/rootfs；不把项目包装成可日常使用的产品。
+
+## 里程碑
+
+| 阶段 | 目标 | 验收 |
+|---|---|---|
+| P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
+| P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
+| P2 | Mi 2S shim + kernelcache 入口 | 处理 `p15 c15` 启动访问，进入并绕过 Apple SoC 初始化 |
+| P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
+| P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
+
+## 目录
+
+- [AGENTS.md](AGENTS.md) — 工作守则入口（红线、流程、踩坑、已验证事实）
+- [docs/aries-hardware.md](docs/aries-hardware.md) — Mi 2S / MSM8960 板级参考与移植限制
+- [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM boot 正对照与 A32 链式探针记录
+- [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md) — iPhone 5 iOS 10.3.4 kernelcache 静态审计
+- [docs/kernel-baseline.md](docs/kernel-baseline.md) — XNU 源码基线与 ARMv7k 限制
+- [docs/prior-ports.md](docs/prior-ports.md) — 参考移植案例与路线
+- `tools/` — 离线审计、v0 打包、链式探针、ADB/fastboot 只读脚本
+- `tests/` — 单测与 ARMv7 最小 C 探针
+- `shim/` — 引导 shim 汇编（当前 `aries_chainprobe.S`）
+- `firmware/`、`third_party/`、`out/` — 本地数据（gitignored，不入库）
+
 ## 已确认的设备事实
 
 通过 USB recovery 与后续无线 ADB 读取到：
@@ -52,3 +103,9 @@
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
 截至目前读取了设备属性、查询 fastboot 变量，并只读复制了当前 boot 分区作正对照；用同一序列号进行两次标准 RAM-only `fastboot boot` 和几次普通模式重启。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载和写入其文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
+
+## 当前状态
+
+当前只到 **P2 入口准备前**：设备事实、iPhone 5 kernelcache 静态审计、v0 boot image 打包/检查器和 4 KiB A32 链式探针均已离线验证；ABOOT 已确认接受标准 RAM boot 镜像并启动原 Android ROM（正对照 + 探针各一次）。
+
+尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、iOS `boot_args`、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
