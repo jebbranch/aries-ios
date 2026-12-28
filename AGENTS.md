@@ -21,7 +21,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配思路；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-启动链路已用 RAM-only v3 进入 iOS 10.3.4 A32 kernelcache，并在初始页表/高向量 PTE 检查通过后回到 stock Android；26,099,712-byte kernel section 已在该 carrier 上实际运行。post-MMU v1 返回 Android 并达到 boot_completed，但没有 generated marker，结果 inconclusive；v2 调整 guard 后还未运行。这**不等于**被跳过的 cache/c15 路径、Thumb `arm_init`、ADT、驱动或用户态已验证。全程不写任何分区。
+启动链路已用 RAM-only v3 进入 iOS 10.3.4 A32 kernelcache，并在初始页表/高向量 PTE 检查通过后回到 stock Android；26,099,712-byte kernel section 已在该 carrier 上实际运行。post-MMU v1、v2 均返回 Android 且无 generated marker，结果 inconclusive；v2 后离线修正了 pre 回调回跳地址物理基址重复相加，修正版未上机。这**不等于**被跳过的 cache/c15 路径、Thumb `arm_init`、ADT、驱动或用户态已验证。全程不写任何分区。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -127,9 +127,9 @@ fastboot -s 433a63de boot <out.img>
 - **设备**：`ro.product.device=aries`，`ro.board.platform=msm8960`，model `MI 2S`；Android 7.1.2 / SDK 25（build fingerprint 里的 `6.0.1/MMB29M` 是 ROM 基线字段）；`armv7l`，Linux `3.4.113`，ARMv7-A，`idiva`/`idivt`/NEON/VFPv4；4 核，约 1.97 GiB 可见内存；serial 全为 `433a63de`；USB VID `18d1`/PID `4ee7`，USB 2 speed；`sys.usb.config=adb`，无 MTP；recovery 为 Omni Aries / Android 5.1.1（不是主系统版本）；fastboot product `MSM8960`。详见 [README.md](README.md)「已确认的设备事实」。
 - **固件**：iPhone 5,1 iOS 10.3.4 `14G61` IPSW（SHA-256 `31b4e67c…108695`）；kernelcache 为 IMG3 `ATAD` + Apple `complzss`，解压 Mach-O 20,566,016 字节，32-bit ARM `CPU_SUBTYPE_ARM_V7S`，入口 `0x80007084`，DeviceTree `N41AP`；`p15 c15` 启动访问集中在 `0x80007378` 附近。详见 [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md)。
 - **内核基线**：`xnu-3789.70.16` / `xnu-3248.60.10` 无 ARM 目录；`xnu-4903.270.47` 仅作 ARM32 代码参考（`ARMA7` 走 ARMv7k/WatchOS 分支，无 aries/Krait 配置）。详见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
-- **启动链**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。v1/v2 结论与修复经过、26,099,712-byte kernel section、逐轮启动日志见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。这不验证被跳过的 cache-maintenance loop、MMU-on 虚拟取指、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
+- **启动链**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。v1/v2 结论与修复经过、26,099,712-byte kernel section、逐轮启动日志见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)；post-MMU v1/v2 均返回 Android 但无 generated marker（v2 boot ID `6ad56cff-4377-4c52-a943-df901fe7575d`，同轮 stock 对照 `e684c305-4062-44f7-9bd9-1ad39b767dce`），结论 inconclusive，离线已修正 pre 回调回跳基址重复相加，修正版未上机，详见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。这不验证被跳过的 cache-maintenance loop、MMU-on 虚拟取指、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
-- **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、post-MMU marker、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。v3 的 `pt1` 是真实 kernelcache 入口/初始页表证据；post-MMU v1 返回 Android 但无 generated marker，结果 inconclusive；v2 还未运行。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
+- **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、post-MMU marker、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。v3 的 `pt1` 是真实 kernelcache 入口/初始页表证据；post-MMU v1/v2 均返回 Android 但无 generated marker，结果 inconclusive；离线已修正回跳地址物理基址重复相加，修正版未上机。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
 
 ## 6. 环境与工具
 
