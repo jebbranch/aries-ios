@@ -130,6 +130,7 @@ fastboot -s 433a63de boot <out.img>
 - **启动链**：入口 v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。修正回调物理续行后的 MMU v3 image SHA-256 `6eb4e3679d5582af2a072618d845ff88c529ed84052562477830c05dc5161115` 在同一 serial 先过 stock 正对照，再写出 `aries.xnu=mm1`；kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9` 达到 `sys.boot_completed=1`。完整边界和 v1/v2/v3 记录见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。这不验证被跳过的 cache-maintenance loop、Apple c15 路径、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
 - **UART 图纸/软件参考**：用户提供的 Mi-Two 原理图把 APQ8064 GPIO82/83 `DEBUG_UART_TXD/RXD` 接入 U708 / ISL54062，再经 HPH 网到 J700 耳机座；公开 Aries Linux 参考将其对应到 GSBI7 / `ttyHSL0`，GPIO62 注释为 HIGH→UART、LOW→HS。独立 `UART_RX/TX` 属 MDM9215M 基带网，图中到 AP 网的串联位标 NM，不得按已装导通。PDF/位号图标 MI-TWO / `3501M2P4000`，**尚未匹配本机 Mi 2S PCB、实装、插头触点、电平或 ABOOT 交接状态**；不能据此接线或写 GPIO/MMIO。证据见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。
+- **显示与 installed Linux**：不提权读取本机 `fb0/msm_fb_type=mipi dsi cmd panel`、debugfs type 9；Linux 内存格式 32 bpp / stride 2944，panel-info bpp 24。保存的 stock boot 在 zImage `0x35b8` 含有效 XZ，解出 Image SHA-256 `5a50c314…60c18db` 及 IKCONFIG SHA-256 `baa51f51…e4dc7bf`，并恢复 94,226 个符号；配置含 `CONFIG_MSM_UART_HS_USE_HS=y`。**命令屏需要证明刷新机制，原有只写像素的探针尚不完整**；这些不证明 ABOOT 的地址、模式、时钟或刷新交接。ABOOT 为 `mmcblk0p8`，4 MiB，普通 shell 不可读；本轮未提权/重启。见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
 - **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。`mm1` 只证明该探针绕过 cache/c15 后通过五项描述符检查并返回 Android。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
 
 ## 6. 环境与工具
@@ -156,6 +157,7 @@ AGENTS.md                       本文件：工作守则、踩坑清单、已验
 .github/workflows/ci.yml        CI：单测、ARMv7 探针编译、脚本检查、可选 kernelcache 审计
 docs/
   aries-hardware.md             Mi 2S / MSM8960 板级参考与移植限制
+  aries-display-handoff.md      installed Linux extraction, command-panel evidence and ABOOT refresh gate
   aries-ram-probe.md            RAM boot 正对照 + A32 链式探针结果
   aries-xnu-entry-probe.md      iOS entry and initial-table checkpoint
   aries-xnu-mmu-probe.md        post-MMU checkpoint, v1-v3 evidence and limits

@@ -58,7 +58,7 @@ U708 的另一组 NC 端走音频侧；电源标 `VREG_S4_1P8`，pin 1 接地。
 
 PDF 第 6 页的 `MDM9215M : GPIO & ANALOG IO`（sheet 29）里，U5000-4 GPIO_10（E14）和 GPIO_11（E13）分别连到 `UART_RX`、`UART_TX` 单针符号。位号图 B 在 U5000 附近也有同名标注。
 
-AUDIO sheet 25 还画有 `DEBUG_UART_TXD → 选配串联位 → UART_TX` 和 `DEBUG_UART_RXD → 选配串联位 → UART_RX`。两个串联位均标 `NM`，不能按已安装导通处理；本扫描中位号尾数不够稳定，不将 R798/R799 作为已核准采购/焊接依据。这说明两组网在图纸中有**选配互连意图**，不支持把它们无条件视作同一节点。
+AUDIO sheet 25 还画有 `DEBUG_UART_TXD → 选配串联位 → UART_TX` 和 `DEBUG_UART_RXD → 选配串联位 → UART_RX`。局部图复核位号为 R798/R799，两者均标 `NM`、封装 `0201`，不能按已安装导通处理。这说明两组网在图纸中有**选配互连意图**，不支持把它们无条件视作同一节点，也不构成实板焊接依据。
 
 因此此前 PADS 预览的独立 `UART_RX/TX` placement、其附近 TP809/TP610/TP805，不能作为 AP console 的接线依据。新图纸没有把这些邻近 TP 变成已证 AP UART。AP 的优先核对路线应转到 `DEBUG_UART_*` 与 U708/J700；也没有证据需要装上或短接上述 NM 选配位。
 
@@ -68,9 +68,11 @@ AUDIO sheet 25 还画有 `DEBUG_UART_TXD → 选配串联位 → UART_TX` 和 `D
 
 1. [`board-aries-gpiomux.c:1351`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/mach-msm/board-aries-gpiomux.c#L1351) 明确注释 GPIO62：`Switch between HS and UART: HIGH->UART, LOW->HS`；与 sheet 12 的 `SWITCH_EN`、sheet 25 U708 控制线匹配。
 2. 同文件 1377–1380 将 GPIO82/83 标作 `GSBI7 UART2 TX/RX`，分别使用 function 2 / function 1；388–398 定义对应配置。1397–1401 的 `machine_is_mitwo() || machine_is_apq8064_mtp()` 分支安装 `mitwo_gpio_configs` 后返回，不能用其他评估板配置替代这条实际参考分支。
-3. `CONFIG_MSM_UART_HS_USE_HS` 会改变 GPIO82/83 和 GPIO62 的配置：1371–1375 把两个 UART 引脚设为 GPIO；1284–1291 选择控制脚的上下拉。没有本轮实机配置/寄存器证据，不能仅凭 `console=ttyHSL0` 断言早期耳机口已经输出 UART，更不能把上下拉配置当作 ABOOT 的驱动输出状态。
+3. `CONFIG_MSM_UART_HS_USE_HS` 会改变 GPIO82/83 和 GPIO62 的配置：1371–1375 把两个 UART 引脚设为 GPIO；1284–1291 选择控制脚的上下拉。下文补充了后续提取到的 installed kernel 宏值，但仍无 ABOOT/引脚状态证据，不能仅凭 `console=ttyHSL0` 断言早期耳机口已经输出 UART，更不能把上下拉配置当作 ABOOT 的驱动输出状态。
 4. [`devices-8064.c:594–619`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/mach-msm/devices-8064.c#L594) 把 GSBI7 资源绑定到 `msm_serial_hsl`，`.id=0`。该文件 60/68 行给出 GSBI7 `0x16600000`、UART7DM 为其 `+0x40000`，即 `0x16640000`。这与此前单独的 MSM8960 debug 宏 `0x16440000`、GSBI1 `0x12450000` 有别；本轮没有读写这些 MMIO 地址。
 5. [`msm_serial_hs_lite.c:158–165`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/drivers/tty/serial/msm_serial_hs_lite.c#L158) 在没有 platform-data line override 时用 `pdev->id` 选 line；1388 取该 port，1364 的设备名为 `ttyHSL`。结合参考 board tree 未见给 GSBI7 增加 line override，可把该参考映射收敛为 GSBI7 → `ttyHSL0`。这支持已有 stock cmdline 线索，不等于当前二进制或其物理输出已验证。
+
+后续从保存的 installed stock boot 解出的 IKCONFIG 已确认 **`CONFIG_MSM_UART_HS_USE_HS=y`**，见 [aries-display-handoff.md](aries-display-handoff.md)。该构建宏不再未知；当前 GPIO/ABOOT 交接状态、线电平和物理输出仍未验证，不能由宏值直接推断。
 
 本轮经 `ghproxy.net` 获取的前两个源文件，按 Git blob 公式计算的 ID 与此前本地 GitHub tree 条目一致。副本仅存 `out/pcb-pdf/`：
 
@@ -86,5 +88,5 @@ AUDIO sheet 25 还画有 `DEBUG_UART_TXD → 选配串联位 → UART_TX` 和 `D
 
 1. **实板对应关系**：核对本机 PCB 标识、耳机区 U708/周边器件是否符合 `3501M2P4000` 这套资料。未完成前保留 Mi 2/Mi 2S 差异边界。
 2. **机械与电气关系**：确认 J700 图纸 pin 2/5/1 分别落在哪些插头触点，确认 GND 和实际信号电平；先取得被动测量/导通证据，再形成接线表。此文不提供已验证插头接线图。
-3. **软件及交接状态**：核对当前内核 line/resource、配置宏、GPIO62/82/83 pinmux，以及 ABOOT 交接时 GSBI7 时钟/复位/波特率状态；必要的未来 RAM 初始化须独立审计。不能因 Linux 后期能初始化，就假设 XNU shim 已继承可用 UART。
+3. **软件及交接状态**：在已提取的 `CONFIG_MSM_UART_HS_USE_HS=y` 基础上，继续核对实际 line/resource、GPIO62/82/83 pinmux，以及 ABOOT 交接时 GSBI7 时钟/复位/波特率状态；必要的未来 RAM 初始化须独立审计。不能因 Linux 后期能初始化，就假设 XNU shim 已继承可用 UART。
 4. **通道验收**：在已知会执行的 stock/独立 RAM 路径捕获可重复串口字节后，再把它用于跨 MMU/异常现场的持续观测，随后推进 Thumb `arm_init`。本轮不改变 `mm1` 的结论边界，也不增加返回 Android 的微检查点。

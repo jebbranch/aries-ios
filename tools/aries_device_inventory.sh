@@ -44,4 +44,21 @@ sed -E 's/(androidboot\.)?serialno=[^ ]+/serialno=<redacted>/g' \
   "$output_root/cmdline.txt" > "$output_root/cmdline.txt.tmp"
 mv "$output_root/cmdline.txt.tmp" "$output_root/cmdline.txt"
 
+# These attribute reads return Linux's current mode. They are not an ABOOT
+# scanout profile. In particular, do not read mdp/reg: its read callback also
+# changes clock state, and selecting its offset would require a device write.
+collect display-sysfs adb -s "$target_serial" shell '
+for node in /sys/class/graphics/fb0/name /sys/class/graphics/fb0/msm_fb_type /sys/class/graphics/fb0/bits_per_pixel /sys/class/graphics/fb0/stride /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/mode /sys/class/graphics/fb0/modes; do
+  printf "%s: " "$node"
+  if [ -r "$node" ]; then cat "$node"; else printf "unavailable\n"; fi
+done
+for node in /sys/class/graphics/fb0/device /sys/class/graphics/fb0/device/driver /dev/block/platform/msm_sdcc.1/by-name/aboot; do
+  ls -ld "$node" 2>&1 || true
+done'
+collect display-software-state adb -s "$target_serial" shell '
+for node in /sys/kernel/debug/msm_fb/0/type /sys/kernel/debug/msm_fb/0/xres /sys/kernel/debug/msm_fb/0/yres /sys/kernel/debug/msm_fb/0/bpp /sys/kernel/debug/msm_fb/0/clk_rate /sys/kernel/debug/msm_fb/0/panel_power_on /sys/kernel/debug/msm_fb/0/frame_count; do
+  printf "%s: " "$node"
+  if [ -r "$node" ]; then cat "$node"; else printf "unavailable\n"; fi
+done'
+
 echo "inventory complete: $output_root"

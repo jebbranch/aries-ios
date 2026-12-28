@@ -4,6 +4,8 @@
 
 The display-progress code is an offline-only, opt-in extension of the RAM MMU probe. No physical framebuffer address has been established for the current Aries ABOOT handoff, so no usable screen profile exists and this feature has not been run on the phone. The MMU v3 result itself was verified via generated ATAG status; the candidate did not draw any screen marker.
 
+Fresh unprivileged reads now confirm that the installed Android display is a **MIPI DSI command-mode panel** (`msm_fb_type=mipi dsi cmd panel`, debugfs type 9). The current pixel writer does not trigger MDP/DSI transfers. Before using it, independently prove that the same ABOOT handoff keeps updating the buffer, or implement and validate the required refresh path. A retained fastboot frame is not that evidence. Installed-Linux extraction, live readings and the ABOOT investigation plan are recorded in [aries-display-handoff.md](aries-display-handoff.md).
+
 The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp) is not an ABOOT video contract. The public Aries Linux board code allocates a framebuffer during Linux machine setup (`apq8064_allocate_fb_region()` / `apq8064_init_fb()` in `board-aries-display.c`), so its address and pixel layout cannot be attributed to the earlier bootloader. Workspace searches found no matching ABOOT/LK binary and no bootloader-provided scanout metadata in the saved device reports. The Marble note in [display-notes.md](display-notes.md) documents the useful sequencing idea, not values that can be copied.
 
 ## Offline implementation
@@ -17,7 +19,7 @@ The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp)
 | Checker | The loader copied the XNU payload and is about to enter its A32 entry. |
 | Horizontal split | XNU reached the already-patched pre-MMU callback at the initial-table checkpoint. |
 | Vertical split | The post-MMU callback matched all five table descriptors, wrote `mm1`, and returned to identity code with MMU/cache disabled. |
-| One white quadrant | `m01` through `m04`, in clockwise order from top-left, identifies the first four descriptor assertions that failed. |
+| One white quadrant | `m01` through `m04`, respectively top-left, top-right, bottom-left, bottom-right, identifies the first four descriptor assertions that failed. |
 | Opposite diagonal pair | `m05`: the high-vector PTE assertion failed. |
 
 These are finite checkpoints, not a live PC trace. A frozen checker only proves the shim got far enough to draw it; a frozen horizontal split means XNU reached the pre-MMU callback but has not returned a post-MMU result. A held quadrant or diagonal pattern identifies an `m01`–`m05` descriptor mismatch; the vertical pattern means all five checks passed. Lack of ADB, the static fastboot page, or the absence of a shape cannot identify an exact faulting instruction.

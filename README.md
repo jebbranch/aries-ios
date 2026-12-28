@@ -8,6 +8,8 @@
 
 机身显示进度的离线探针已加入，但没有默认 framebuffer 地址或 profile。Linux 运行期 `fb0` 参数不能证明 ABOOT handoff；必须先取得同一 ABOOT 下的 scanout 范围/布局证据，并让独立 stock 对照图案在屏幕上可见，才允许构建带屏幕阶段标记的 XNU carrier。详见 [docs/aries-display-probe.md](docs/aries-display-probe.md)。
 
+最新只读采集已确认本机 Android 使用 **MIPI DSI 命令模式屏幕**，单纯写 framebuffer 还缺画面传输触发的证据。已从保存的 stock boot 解出同版本 Linux Image、内嵌配置并恢复符号，正在核对本机 ABOOT 的显示交接；尚未获得其 framebuffer 地址或刷新路径。见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
+
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
 ## 路线决策
@@ -52,6 +54,7 @@
 - [docs/aries-hardware.md](docs/aries-hardware.md) — Mi 2S / MSM8960 板级参考与移植限制
 - [docs/aries-p15-audit.md](docs/aries-p15-audit.md) — exact ARM/Thumb p15 register census and path limits
 - [docs/aries-display-probe.md](docs/aries-display-probe.md) — on-device display probe and the unverified ABOOT framebuffer gate
+- [docs/aries-display-handoff.md](docs/aries-display-handoff.md) — installed Linux extraction, live command-panel evidence and ABOOT refresh gate
 - [docs/display-notes.md](docs/display-notes.md) — display path comparison with the Aries shim and Marble XNU
 - [docs/aries-uart-notes.md](docs/aries-uart-notes.md) — Mi-Two schematic / GSBI7 / headset UART candidate and Mi 2S validation limits
 - [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM boot 正对照与 A32 链式探针记录
@@ -118,4 +121,4 @@
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 在 `0x81600000` 改写 marker、链回原 Android 并完整启动；后续 v3 已验证 iOS A32 entry 和初始页表。详细内存图与结果边界见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)、[docs/aries-staging-probe.md](docs/aries-staging-probe.md) 和 entry probe 文档。
 
-下一阶段目标是经 `0x80007500–0x80007514` 的 VFP setup、`0x80007518 BX LR`，持续进入 Thumb `arm_init` `0x800d6150`，并保留现场可观察的输出。新提供的 Mi-Two 图纸与公开 Aries Linux 源码已对上 AP GPIO82/83 → GSBI7 / 参考 `ttyHSL0` → U708 耳机/UART 开关 → J700 耳机座，GPIO62 选择通道；但本机 Mi 2S 板型/实装、插头触点、电平及 ABOOT 交接状态仍未验证，详见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。ABOOT framebuffer 的地址、布局和持续扫描也未证实。先取得一个物理上可证的 UART/显示通道，再构建不返回 Android 的持续观测候选；精确 cold path 和通道门槛见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。
+下一阶段目标是经 `0x80007500–0x80007514` 的 VFP setup、`0x80007518 BX LR`，持续进入 Thumb `arm_init` `0x800d6150`，并保留现场可观察的输出。新提供的 Mi-Two 图纸与公开 Aries Linux 源码已对上 AP GPIO82/83 → GSBI7 / 参考 `ttyHSL0` → U708 耳机/UART 开关 → J700 耳机座，GPIO62 选择通道；但本机 Mi 2S 板型/实装、插头触点、电平及 ABOOT 交接状态仍未验证，详见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。显示方向已确认 Android 运行期是命令模式；ABOOT framebuffer 的地址、布局及刷新触发仍未证实，见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。先取得一个物理上可证的 UART/显示通道，再构建不返回 Android 的持续观测候选；精确 cold path 和通道门槛见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。
