@@ -43,4 +43,11 @@
 3. 为 kernelcache 的 Apple `p15 c15` 初始化写出明确的 Krait 替代/绕过策略，再完成 SHIM 和 Android boot image builder；本机编译遇到工具链差异时走 GitHub Actions。
 4. 离线产物检查通过后，才用序列号 `433a63de` 验证 RAM-only `fastboot boot`。
 
+## 从 marble-ios 复用的通用工具
+
+- `tools/adt.py` 来自 `marble-ios/work/xnu-gh/scripts/adt.py`，已直接用于 dump 本地 iPhone 5 `N41AP` Apple Device Tree；它处理 Apple ADT/IM4P，不是 Linux FDT。
+- `tools/fdt_dump.py` 来自 `marble-ios/scripts/fdt_dump.py`，用于今后从 Mi 2S Android boot image 提取 Linux DTB 后输出 DTS-like 文本；目前还没有 Aries Linux DTB 输入。
+- `tools/aries_device_inventory.sh` 是 Aries 专用重写，ADB 全程绑定 `433a63de`、确认 MI 2S/aries 后才采集，不运行 `su`、不重启、不读分区内容、不保存序列号。
+- Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
+
 截至目前只读取设备属性/分区链接、查询 fastboot 变量，并在 recovery 与系统间普通重启；没有刷写、擦除或修改任何设备分区。曾有一次未带 `-s` 的 fastboot 查询/重启，操作时列表仅有一个 fastboot 设备；之后已改成显式序列号和拒绝歧义目标的只读脚本。

@@ -4,6 +4,7 @@
 *.py[cod]
 /tools/bin/
 /third_party/
+/out/
 /firmware/*.ipsw
 /firmware/extracted/
 /firmware/kernelcache*

@@ -44,7 +44,8 @@ jobs:
       - name: Check shell tooling
         run: |
           bash -n tools/fastboot-aries-getvar.sh
-          python3 -m py_compile tools/extract_iphone_kernelcache.py tools/inspect_kernelcache.py
+          bash -n tools/aries_device_inventory.sh
+          python3 -m py_compile tools/adt.py tools/fdt_dump.py tools/extract_iphone_kernelcache.py tools/inspect_kernelcache.py tools/audit_arm_kernelcache.py
 
       - name: Audit a supplied local kernelcache when available
         run: |
