@@ -42,7 +42,7 @@
 
 - **所有 ADB 命令必须显式 `-s 433a63de`**（`adb -s 433a63de ...`）；网络 ADB `192.168.1.11:5555` 不稳定，若转回网络 ADB 先核实 serial 仍是 `433a63de`。禁止裸 `adb`。
 - **所有 fastboot 命令必须显式 `-s 433a63de`**，且进 fastboot 后先 `fastboot -s 433a63de getvar product` 必须返回 `MSM8960`。禁止裸 `fastboot`。只读查询走 `tools/fastboot-aries-getvar.sh <var>`（白名单变量，内置 serial/product 校验）。
-- **只允许 RAM-only 启动**：`fastboot -s 433a63de boot <img>`。禁止 `fastboot flash` / `erase` / `format` / `set_active` / `oem` 等写命令；禁止 `dd`、`su`、改系统分区或任何对 `boot`、`recovery`、`aboot`、`sbl*`、`persist`、`modemst*`、`efs`、`userdata` 的写入。
+- **只允许 RAM-only 启动**：`fastboot -s 433a63de boot <img>`。禁止 `fastboot flash` / `erase` / `format` / `set_active` / `oem` 等写命令；禁止 `dd`、改系统分区或任何对 `boot`、`recovery`、`aboot`、`sbl*`、`persist`、`modemst*`、`efs`、`userdata` 的写入。默认不提权；只有用户当轮明确许可时，才可用精确绑定 serial 的 `adb -s 433a63de shell "su -c '<read-only command>'"` 做该次只读采集。不得以 `adb root` 替代，也不得授予持久 adbd root。
 - **只读复制**现有 boot 分区做对照可以；复制出的分区镜像只放 `out/`（已 gitignore），不得提交仓库或上传公共 artifact。
 - 每次开机前先确认恢复路径：按键进 fastboot（Vol Down + Power）/ recovery（Vol Up + Power），必要时扣电池；死机先长按电源，不反复盲试。
 - **一次开机一个会话**（one-device-one-session）；不要在子智能体里抢设备。
@@ -142,7 +142,7 @@ fastboot -s 433a63de boot <out.img>
 - 测试：`python3 -m unittest discover -s tests -v`；shell 语法 `bash -n`；Python 语法 `py_compile`；交叉编译探针见 §2。
 - CI（`.github/workflows/ci.yml`）：push `main` / PR 仅当改动命中 `kernel/**`、`patches/**`、`kernel-patches/**`、`shim/kernel/**`、`tools/build_kernel*`、`tools/apply_kernel_patches*`，也可 `workflow_dispatch` 手动触发。Job 在 `macos-15` 上跑单测、ARMv7 交叉编译、脚本语法和本地 kernelcache 审计（CI 不含固件，缺文件时跳过审计）。当前公开 XNU 源码缺 iOS 10 ARM32 内核构建输入，所以 workflow 还没有完整 kernel build 步骤。
 - CI 拉源码走 GitHub tarball API 快照；`Job is waiting for a hosted runner` 表示尚未开始构建，先看日志，不要乱改代码。本地 preflight 全过再推。
-- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`。
+- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`flatten_iphone_kernelcache.py`（Mach-O segments → VM-layout flat blob）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`。
 
 ## 7. 目录与产物
 

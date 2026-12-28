@@ -110,4 +110,6 @@
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
-尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、完整 iOS `boot_args` 和 Aries 内存/carveout 图、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md)、[docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
+当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集；候选 staging envelope 为 `0x81400000–0x821fffff`，具体分配仍受 XNU 页表 footprint 与 boot-args/device-tree 契约约束。另已实现 iOS kernelcache 的离线 Mach-O 段展开器，供未来 shim 逐 VM 地址装载使用。证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
+
+尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、完整 iOS `boot_args`/Apple Device Tree 接口、页表与 staging 内部布局、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md)、[docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。

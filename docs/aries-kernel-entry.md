@@ -27,11 +27,41 @@ Do not infer that a MIDR comparison will select a Krait-safe path. The exact bra
 
 The kernelcache declares `__TEXT` at `0x80001000` with size `0x003d1000`, `__DATA` at `0x803d2000` with size `0x00085000`, and `__PRELINK_TEXT` at `0x804b5000` with size `0x00e8d000`. `__PRELINK_INFO` ends at `0x813f4000`; the complete loadable VM span therefore reaches from `0x80001000` through `0x813f3fff`.
 
-The known Aries Android boot header loads the kernel payload at `0x80208000`, inside the iPhone kernelcache's `__TEXT` range. A shim that copies the iOS image to its linked addresses while still executing from that Android kernel address would overwrite itself. The existing RAM-disk address `0x82200000` lies above the kernelcache span and has been loaded successfully by ABOOT for the stock positive control. This establishes an observed source location for boot data, but it does **not** prove what memory beyond the loaded ramdisk is free or reserved on this retail device. The shim's relocation destination, scratch space, boot-args address, and page-table workspace must wait for a verified physical RAM/carveout map.
+The known Aries Android boot header loads the kernel payload at `0x80208000`, inside the iPhone kernelcache's `__TEXT` range. A shim that copies the iOS image to its linked addresses while still executing from that Android kernel address would overwrite itself. The existing RAM-disk address `0x82200000` lies above the kernelcache span and has been loaded successfully by ABOOT for the stock positive control. The live resource map below now bounds the physical RAM; exact shim, scratch, boot-args, and page-table placement must still account for that map and any ABOOT handoff reservations.
 
-The normal ADB shell was verified as UID 2000 on serial `433a63de`, product `aries`, model `MI 2S`. It reports 1,957,816 kB in `/proc/meminfo`, but `/proc/iomem` returns `Permission denied`. `/sbin/su` resolves to the Magisk binary, yet the one-shot read-only `su -c id` request also returned `Permission denied`; the session was not elevated and adbd was not restarted as root. Therefore the physical RAM/carveout map remains unknown from this running system.
+The normal ADB shell is UID 2000. With one-shot user-authorized Magisk `su` on serial `433a63de`, model `MI 2S`, product `aries`, the command `adb -s 433a63de shell "su -c 'id; cat /proc/iomem'"` ran as UID 0 and returned the live kernel memory resource map. This was the same completed Android boot as probe boot ID `f7de0c38-c1f1-46b1-8638-21a8528ba809`. The first combined attempt did not preserve the remote shell quotes: only `id` ran under `su`, while later semicolon-separated commands ran unprivileged. No `adb root`, reboot, settings change, or device write was performed.
 
-If device-side interactive authorization is unavailable, the next evidence must come from a user-approved one-shot `su -c 'cat /proc/iomem'` invocation on the phone, or from an independently verified boot-time memory log/configuration for this exact ROM. Do not enable persistent root access for adbd, change device settings, or reboot into a different recovery merely to guess at an address. Even a complete RAM map is not sufficient by itself: accept a staging range only after it also excludes overlap with the kernelcache, ramdisk, reserved regions, boot-args, and page-table workspace.
+The current Android kernel reports these physical `System RAM` ranges:
+
+| Start | Inclusive end | Size |
+| --- | --- | ---: |
+| `0x80200000` | `0x88dfffff` | 140 MiB |
+| `0x89000000` | `0x8d9fffff` | 74 MiB |
+| `0x8ec00000` | `0x8effffff` | 4 MiB |
+| `0x8f700000` | `0x8fdfffff` | 7 MiB |
+| `0x8ff00000` | `0x9fdfffff` | 255 MiB |
+| `0xa0000000` | `0xa57fffff` | 88 MiB |
+| `0xa5900000` | `0xfe9fefff` | about 1,425 MiB |
+
+Named children include current Android kernel code `0x80208000–0x810899e3`, kernel data `0x8121a000–0x81adf1c3`, and `rmtfs` `0x8ff00000–0x8ff3ffff`. The boot log also identifies fixed ION/CMA reservations at `0x9fe00000–0x9fffffff`, `0xa0000000–0xa57fffff`, and `0xa5800000–0xa58fffff`, plus other heaps in higher RAM. These are runtime Linux resource reports, not an iBoot reservation list.
+
+The map leaves a **candidate staging envelope** `0x81400000–0x821fffff` (14 MiB): it is inside the first System RAM range, begins `0xc000` above the kernelcache's exclusive end `0x813f4000`, and ends before the ABOOT ramdisk load at `0x82200000`. `/proc/iomem` reports no nested current-kernel resource in that interval. The current Android kernel code/data reservations overlap the iOS kernelcache destination and will be replaced at boot.
+
+The iOS 10 entry itself gives a concrete minimum for its first page-table workspace. At `0x800071a8–0x800071c0`, it computes a zero count of `0x2800` words, or `0xa000` bytes, starting at `boot_args.topOfKernelData`; the later high-vector setup uses the tenth 4 KiB page at `topOfKernelData + 0x9000`. This agrees with the later ARM XNU `start.s` comments describing eight table pages plus two PTE pages. So an aligned 40 KiB bootstrap table area fits easily inside the 14 MiB candidate envelope. The envelope is not yet assigned among shim relocation, stack, boot-args, Apple Device Tree, and tables; exact addresses must wait for their sizes and for remaining ABOOT handoff reservations to be checked.
+
+## Apple Device Tree dependency
+
+The exact iOS 10 kernelcache contains the strings `device-tree`, `target-type`, `model`, `arm-io`, `device_type`, `ranges`, `state`, `timebase-frequency`, `bus-frequency`, `memory-frequency`, `peripheral-frequency`, and `clock-frequency`. Strings alone do not establish every active lookup, but they agree with the later ARM XNU reference implementation: [`pe_init.c`](../third_party/xnu-4903.270.47/pexpert/arm/pe_init.c) takes `boot_args.deviceTreeP`, calls `DTInit`, and starts platform identification; [`pe_identify_machine.c`](../third_party/xnu-4903.270.47/pexpert/arm/pe_identify_machine.c) looks up `/arm-io`, reads its `device_type` and `ranges`, and for an unrecognized SoC type inspects `/cpus` properties including state and clock frequencies. This later source is corroborating context, not the missing iOS 10 ARM source.
+
+The local Apple Device Tree `DeviceTree.n41ap` describes `arm-io,s5l8950x`, Swift CPUs, and Apple MMIO ranges, so it cannot be passed unchanged to Aries. An Aries-compatible Apple ADT needs a deliberate CPU/memory description and must either avoid presenting false S5L8950X `arm-io` properties or supply a narrowly verified APQ8064 representation. The Linux `/proc/iomem` snapshot gives the memory bank ranges, but it does not establish the ADT property encoding expected by this exact kernelcache. No Aries ADT has been constructed or loaded yet.
+
+## Segment flattening
+
+The Mach-O file is not a flat memory image. After `__DATA`, its remaining segments use a consistent `0x56000` file-to-VM displacement. For example, `__KLD` has file offset `0x400000` but VM address `0x80457000`; `__PRELINK_INFO` has file offset `0x12eb000` but VM address `0x81342000`. Copying the whole file to `0x80001000` would place these segments too low.
+
+`tools/flatten_iphone_kernelcache.py` now validates all non-empty ARM V7S segments, maps each file-backed region to its declared VM address, zero-fills segment tails and gaps, and rejects overlap or truncated input. Against the local kernelcache SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`, it produced a local-only flat image of `20,918,272` bytes (`0x13f3000`) spanning `0x80001000–0x813f3fff`; the entry is at flat offset `0x6084`. If that flat blob were placed at the verified ramdisk load address `0x82200000`, it would end at `0x835f3000`, still within the first System RAM range. This is a layout calculation, not a tested ABOOT payload or iOS boot.
+
+The broad staging envelope and flat-image layout now fit without overlapping each other, and the first 40 KiB page-table footprint is known from the iOS binary. The next offline gate is to define the iOS 10 boot-args fields, `physBase`/`virtBase`/`memSize`, and the required Apple Device Tree for Aries, then allocate every object within the candidate envelope. Do not boot a guessed internal layout.
 
 ## Reproduction
 

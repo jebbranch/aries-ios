@@ -18,6 +18,7 @@ from aries_bootimg import (
     inspect as inspect_aries_bootimg,
 )
 from aries_chainprobe import MARKER, PREFIX_SIZE, build as build_aries_chainprobe
+from flatten_iphone_kernelcache import flatten as flatten_iphone_kernelcache
 
 
 def minimal_arm_macho():
@@ -44,6 +45,32 @@ def minimal_arm_macho():
     return header + commands + text
 
 
+def segmented_arm_macho():
+    first = struct.pack(
+        "<II16s8I", 1, 56, b"__TEXT\0" + bytes(9),
+        0x80001000, 0x120, 0, 0x120, 5, 5, 0, 0,
+    )
+    second = struct.pack(
+        "<II16s8I", 1, 56, b"__DATA\0" + bytes(9),
+        0x80002000, 0x20, 0x120, 0x10, 3, 3, 0, 0,
+    )
+    prelink = struct.pack(
+        "<II16s8I", 1, 56, b"__PRELINK_TEXT\0" + bytes(2),
+        0x80003000, 0x30, 0x130, 8, 3, 3, 0, 0,
+    )
+    registers = [0] * 17
+    registers[15] = 0x80001020
+    thread = struct.pack("<IIII", 5, 84, 1, 17) + struct.pack("<17I", *registers)
+    commands = first + second + prelink + thread
+    header = struct.pack("<7I", 0xFEEDFACE, 12, 11, 2, 4, len(commands), 0)
+    data = bytearray(0x138)
+    data[:len(header)] = header
+    data[len(header):len(header) + len(commands)] = commands
+    data[0x120:0x130] = bytes(range(16))
+    data[0x130:0x138] = b"PRELINK!"
+    return bytes(data)
+
+
 class KernelToolTests(unittest.TestCase):
     def test_lzss_literal_and_back_reference(self):
         pos = 4096 - 18
@@ -58,6 +85,25 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(result["entry_file_offset"], 0)
         self.assertEqual(result["segments"][0]["name"], "__TEXT")
         self.assertEqual(result["uuid"], bytes(range(16)).hex())
+
+    def test_flatten_iphone_kernelcache_maps_segments_by_vmaddr(self):
+        flat, report = flatten_iphone_kernelcache(segmented_arm_macho())
+
+        self.assertEqual(report["load_base"], "0x80001000")
+        self.assertEqual(report["load_end_exclusive"], "0x80003030")
+        self.assertEqual(report["entry_offset"], "0x20")
+        self.assertEqual(len(flat), 0x2030)
+        self.assertEqual(flat[0x1000:0x1010], bytes(range(16)))
+        self.assertEqual(flat[0x1010:0x1020], bytes(16))
+        self.assertEqual(flat[0x2000:0x2008], b"PRELINK!")
+        self.assertEqual(flat[0x2008:0x2030], bytes(0x28))
+
+    def test_flatten_iphone_kernelcache_rejects_overlapping_virtual_segments(self):
+        data = bytearray(segmented_arm_macho())
+        # The second LC_SEGMENT starts after the first 56-byte segment command.
+        struct.pack_into("<I", data, 28 + 56 + 24, 0x80001100)
+        with self.assertRaisesRegex(ValueError, "virtual segments overlap"):
+            flatten_iphone_kernelcache(bytes(data))
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:
