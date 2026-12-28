@@ -14,7 +14,15 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch source snapshot (GitHub SHA-256 repository)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/aries-ios-${GITHUB_SHA}.tar.gz"
+          curl --fail --location --retry 3 \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/tarball/${GITHUB_SHA}" \
+            --output "$archive"
+          mkdir -p "$GITHUB_WORKSPACE"
+          tar -xzf "$archive" --strip-components=1 -C "$GITHUB_WORKSPACE"
 
       - uses: actions/setup-python@v5
         with:
