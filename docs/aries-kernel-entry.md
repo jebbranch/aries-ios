@@ -21,7 +21,7 @@ This is enough to reject direct Android Linux handoff: the Linux 3.4 ARM entry c
 
 The entry reads MIDR at `0x8000735c` and branches on its decoded field at `0x80007370`/`0x80007388`. The first implementation-defined `p15,c15` access occurs at `0x80007378`; the alternate `0x20` path begins similar accesses at `0x80007394`. Subsequent reads/writes continue through `0x80007448`, followed by more generic CP15 setup. This is not a single removable instruction: each branch must be understood and replaced or bypassed without losing required cache, MMU, or exception setup.
 
-Do not infer that a MIDR comparison will select a Krait-safe path. The exact branch outcomes on the Mi 2S and the meaning of these Apple system-register operations on APQ8064 have not been device-tested. No kernelcache byte has been patched yet.
+Do not infer that a MIDR comparison will select a Krait-safe path. The exact branch outcomes on the Mi 2S and the meaning of these Apple system-register operations on APQ8064 have not been device-tested. `tools/patch_aries_kernelcache.py` produces a local CPU compatibility candidate only; see [the guarded Krait patch](iphone5-kernelcache.md#guarded-krait-patch-candidate).
 
 ## Load overlap and staging blocker
 

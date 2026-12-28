@@ -27,6 +27,7 @@ from aries_staging_probe import (
     STAGING_START,
     build as build_aries_staging_probe,
 )
+from patch_aries_kernelcache import a32_branch as encode_aries_a32_branch
 
 
 def minimal_arm_macho():
@@ -112,6 +113,11 @@ class KernelToolTests(unittest.TestCase):
         struct.pack_into("<I", data, 28 + 56 + 24, 0x80001100)
         with self.assertRaisesRegex(ValueError, "virtual segments overlap"):
             flatten_iphone_kernelcache(bytes(data))
+
+    def test_aries_krait_skip_branch_encoding(self):
+        self.assertEqual(encode_aries_a32_branch(0x80007378, 0x8000744C), 0xEA000033)
+        with self.assertRaisesRegex(ValueError, "out of range"):
+            encode_aries_a32_branch(0x10000000, 0x20000000)
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:

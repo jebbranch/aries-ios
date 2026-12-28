@@ -35,3 +35,7 @@ That statically selects the non-`0x20` path at `0x80007370`, then the `<0x30` br
 This narrows review to the executed Krait branch but does not make its private registers safe: APQ8064/Krait semantics for those `p15,c15` accesses remain unverified. Do not NOP them as a group without establishing which cache, SMP, coherency, or power-control behavior each operation supplies.
 
 The extracted artifacts are kept under `firmware/extracted/` and ignored by the project. The original IPSW is also ignored; only its published checksum and audit metadata belong in project documentation.
+
+## Guarded Krait patch candidate
+
+For source SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`, `tools/patch_aries_kernelcache.py` checks the image identity, entry, and both instruction words before changing one word at `0x80007378` (file `0x6378`) from `0xee7fbf70` to `0xea000033` (`b 0x8000744c`). The destination is the original `ISB SY`. The result SHA-256 is `f33c5d5b54e185e1974a917fd5ee0cc86ccfa4f2e4c8b7696858196cb30f7866`. Disassembly and byte comparison verified the single replacement offline. This branch is only a Krait candidate for the observed selector; the original alternate `0x20` path still exists, and the cache-maintenance loops before the branch still use Swift geometry. This is not a boot image and does not establish that the generic continuation can run on Krait.
