@@ -3,7 +3,21 @@ name: aries-ios CI
 on:
   push:
     branches: [main]
+    paths:
+      - "kernel/**"
+      - "patches/**"
+      - "kernel-patches/**"
+      - "shim/kernel/**"
+      - "tools/build_kernel*"
+      - "tools/apply_kernel_patches*"
   pull_request:
+    paths:
+      - "kernel/**"
+      - "patches/**"
+      - "kernel-patches/**"
+      - "shim/kernel/**"
+      - "tools/build_kernel*"
+      - "tools/apply_kernel_patches*"
   workflow_dispatch:
 
 permissions:
