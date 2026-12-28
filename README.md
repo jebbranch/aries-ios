@@ -117,4 +117,4 @@
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 在 `0x81600000` 改写 marker、链回原 Android 并完整启动；后续 v3 已验证 iOS A32 entry 和初始页表。详细内存图与结果边界见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)、[docs/aries-staging-probe.md](docs/aries-staging-probe.md) 和 entry probe 文档。
 
-下一阶段目标是进入 Thumb `arm_init` 并取得不依赖返回 Android/ATAG 的持续执行证据。首选外部串口，但先要确认设备 TX/RX pads 和电气规格。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。
+下一阶段目标是从 `0x80007518` 持续执行到 Thumb `arm_init` `0x800d6150`，并保留现场可观察的输出。当前 HSL console 只有 stock Linux 软件配置证据，没有已确认的 Mi 2S TX/RX/GND 测试点或电平；ABOOT framebuffer 的地址、布局和持续扫描也未证实，所以不能猜接线或地址。先取得一个物理上可证的 UART/显示通道，再构建不返回 Android 的持续观测候选；精确 cold path 和通道门槛见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。其后按 Aries ADT、APQ8064 GIC/timer、存储和 rootfs 分阶段推进；目前仍未支持正常 XNU 启动或 iOS 用户态。
