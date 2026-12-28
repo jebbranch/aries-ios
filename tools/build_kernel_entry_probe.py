@@ -38,13 +38,13 @@ CHECKPOINT_MARKERS = tuple(
 )
 
 
-def assemble(clang: str, definitions: dict[str, int]) -> bytes:
+def assemble(clang: str, definitions: dict[str, int], source: Path = SOURCE) -> bytes:
     with tempfile.TemporaryDirectory() as temporary:
         obj = Path(temporary) / "entry.o"
         subprocess.run([
             clang, "-target", "armv7-none-eabi", "-mcpu=krait", "-marm",
             *(f"-D{name}={value:#x}" for name, value in definitions.items()),
-            "-c", str(SOURCE), "-o", str(obj),
+            "-c", str(source), "-o", str(obj),
         ], check=True)
         elf = obj.read_bytes()
     if elf[:7] != b"\x7fELF\x01\x01\x01" or struct.unpack_from("<HH", elf, 16) != (1, 40):

@@ -34,6 +34,17 @@ from build_kernel_entry_probe import (
     HIGH_VECTOR_PTE_OFFSET,
     make_table_model,
 )
+from build_kernel_mmu_probe import (
+    MMU_PATCH,
+    PAGE as MMU_PROBE_PAGE,
+    PRE_PATCH,
+    KRAIT_PATCH,
+    PHYS_BASE as MMU_PROBE_PHYS_BASE,
+    VIRT_BASE as MMU_PROBE_VIRT_BASE,
+    XNU_CONTINUE,
+    patch_flat as patch_mmu_probe_flat,
+    patch_plan as build_mmu_patch_plan,
+)
 
 
 def minimal_arm_macho():
@@ -139,6 +150,54 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual((0x84004000 | 0x412), 0x84004412)
         with self.assertRaisesRegex(ValueError, "whole 1 MiB"):
             make_table_model(0x80000000, 0x84001000, 0x03000000, 0x84007084)
+
+    def test_aries_mmu_probe_patch_plan_is_guarded_and_identity_relative(self):
+        plan = build_mmu_patch_plan()
+        self.assertEqual([item["vm_address"] for item in plan], [0x800072FC, 0x80007378, 0x800074B4])
+        self.assertEqual([item["expected_word"] for item in plan], [0xE3A0B000, 0xEE7FBF70, 0xEE112F50])
+        self.assertEqual([item["replacement_word"] for item in plan], [0xEAFFE3CF, 0xEA000033, 0xEAFFE3D1])
+        runtime_targets = []
+        for item in plan:
+            source_pa = MMU_PROBE_PHYS_BASE + item["vm_address"] - MMU_PROBE_VIRT_BASE
+            word = item["replacement_word"]
+            offset = (word & 0xFFFFFF) << 2
+            if offset & (1 << 25):
+                offset -= 1 << 26
+            runtime_targets.append(source_pa + 8 + offset)
+        self.assertEqual(runtime_targets, [0x84000240, 0x8400744C, 0x84000400])
+        self.assertEqual((PRE_PATCH[2], XNU_CONTINUE), (0x80000240, 0x8000733C))
+        self.assertEqual(KRAIT_PATCH[2], 0x8000744C)
+        self.assertEqual(MMU_PATCH[2], 0x80000400)
+
+    def test_aries_mmu_probe_flat_patches_only_guarded_sites(self):
+        vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
+        continuation = (XNU_CONTINUE + 0x110) - vm_base
+        size = max(item[0] - vm_base for item in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH)) + 4
+        size = max(size, (0x8000744C - vm_base) + 4)
+        original = bytearray(size)
+        for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
+            struct.pack_into("<I", original, address - vm_base, expected)
+        struct.pack_into("<I", original, 0x8000744C - vm_base, 0xF57FF06F)
+
+        patched, plan = patch_mmu_probe_flat(bytes(original))
+        self.assertEqual(len(patched), len(original))
+        self.assertEqual(len(plan), 3)
+        self.assertEqual(
+            [struct.unpack_from("<I", patched, item["vm_address"] - vm_base)[0] for item in plan],
+            [item["replacement_word"] for item in plan],
+        )
+        self.assertEqual(struct.unpack_from("<I", patched, 0x8000744C - vm_base)[0], 0xF57FF06F)
+
+        for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
+            mutated = bytearray(original)
+            struct.pack_into("<I", mutated, address - vm_base, expected ^ 1)
+            with self.subTest(site=hex(address)), self.assertRaisesRegex(ValueError, "unexpected instruction"):
+                patch_mmu_probe_flat(bytes(mutated))
+
+        mutated = bytearray(original)
+        struct.pack_into("<I", mutated, 0x8000744C - vm_base, 0)
+        with self.assertRaisesRegex(ValueError, "after the guarded Krait c15 bypass"):
+            patch_mmu_probe_flat(bytes(mutated))
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:
