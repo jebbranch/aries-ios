@@ -110,6 +110,6 @@
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
-当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集；按候选 `virtBase=0x80000000`、`physBase=0x80200000` 映射，暂存窗口候选为物理地址 `0x81600000–0x821fffff`（12 MiB），但这组 base 仍待核实。已实现 iOS kernelcache 的离线 Mach‑O 段展开器，并准备了一个把 A32 探针搬到 `0x81600000`、修改 ATAG 命令行自报后链回原 Android zImage 的 RAM-only 验证镜像；尚未在手机上启动。细节见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
+当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 已在 `433a63de` 上通过：它在 `0x81600000` 执行、改写 ATAG marker，链回原 Android zImage 并到达 `sys.boot_completed=1`。这验证了 staging 地址可执行和回链，尚未验证 iOS kernelcache 的 `virtBase/physBase`、Apple Device Tree 或内核入口。详细内存图、段布局和测试记录见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
 
 尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、完整 iOS `boot_args`/Apple Device Tree 接口、页表与 staging 内部布局、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md)、[docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
