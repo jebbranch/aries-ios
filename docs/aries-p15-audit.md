@@ -128,7 +128,25 @@ Two user-provided point-map files were later inspected read-only without install
 
 The files share a proprietary binary signature and contain PCB/CAM metadata such as `DOC_TESTPOINTS`, `CAM_VERSION=V2007.0`, and `PPCB_NOT_CONNECTED_NET_NAME`. The M2 mobile file's `M2S_X…` names are real repeated objects, not just stray strings: for example `M2S_X51` at file offset `0xB4EE01` carries object ID `0x19F72`, repeated in another table at `0x5B41D1`; `M2S_X53/X54` have analogous cross-table IDs. This makes the file substantially more promising for Aries/Mi 2S than its filename suggests. It also contains `UART_RX` / `UART_TX` records at `0x1041725` / `0x1041795` and nearby `TP815`, `TP812`, and `TP806` records (IDs `0x1F992`, `0x1F993`, `0x1F994`). Those UART/TP object IDs are a different namespace from the `M2S_X` IDs, and no explicit connectivity edge between them has been identified. Text-table proximity does not prove those test points carry UART. The same file also contains `DEBUG_UART_RXD/TXD`, while the 2A file contains only those debug-UART names and no standalone `UART_RX/TX` pair.
 
-The raw evidence supports continuing to inspect the M2 mobile file without immediately downloading the 200+ MB Baidu viewer, but does not yet prove the board revision, connect any UART net to a physical pad, establish voltage, or certify the exact Mi 2S PCB. Those relationships still need a reliable decoder/viewer or seller-provided preview of the relevant board layer. Do not wire from the strings alone. The viewer has not been downloaded or run.
+The raw evidence supports continuing to inspect the M2 mobile file without immediately downloading the 200+ MB Baidu viewer, but does not yet prove the board revision, connect any UART net to a physical pad, establish voltage, or certify the exact Mi 2S PCB. Those relationships still need a reliable decoder/viewer or seller-provided preview of the relevant board layer. Do not wire from the strings alone. The large Baidu viewer has not been downloaded or run.
+
+#### Local partial viewer test
+
+To test whether a small open-source decoder could display this file, the user-authorized local preview page `out/pcb-viewer/index.html` was built with the MIT-licensed [tscircuit/padsts](https://github.com/tscircuit/padsts) parser bundle. No 200+ MB viewer was installed. Served only on loopback at `http://127.0.0.1:8765/out/pcb-viewer/index.html`, it loaded both local files as PADS native binary `0x2027`. The parser output is useful as a **placement-only coordinate view**:
+
+| File | Parsed placements | Parsed paths / pads / holes | Parser geometry warnings |
+| --- | ---: | ---: | --- |
+| M2 mobile | 1,176 | 0 / 0 / 0 | 214,958 unassigned vertex candidates; outline not decoded for 0x2027; route marker not identified; 170 text candidates rejected. |
+| Mi 2A comparison | 1,052 | 0 / 0 / 0 | 214,393 unassigned vertex candidates; outline not decoded for 0x2027; route marker not identified; 149 text candidates rejected. |
+
+In the M2 mobile placement records, `UART_RX` is at the experimental parser coordinate `(-48.14, 12.48) mm` and `UART_TX` at `(-49.26, 12.49) mm`. Nearest TP-* placement labels by Euclidean distance in that same parser output are:
+
+| UART placement | Nearby TP placement labels | Parser-coordinate distances |
+| --- | --- | --- |
+| UART_RX | TP809, TP610, TP805 | 2.52 mm, 2.65 mm, 3.54 mm |
+| UART_TX | TP809, TP610, TP805 | 3.57 mm, 3.61 mm, 4.35 mm |
+
+The page displays this as “坐标邻近度（不是连通性）”. These are distances between experimental **placement origins**, not pad-center measurements. The parser's section-24 connection records are explicitly experimental; it recovered zero connections for this file. It also decoded zero pads, zero board outline paths, and zero copper/route paths. Thus the page can support visual triage of placement neighborhoods but cannot prove TP809/TP610/TP805 is on either UART signal, show where to solder, or report electrical levels. No pad/net connectivity was inferred from proximity. The page and bundled parser stay under ignored `out/pcb-viewer/`; the source M2 and 2A files stay under ignored `pcb/`.
 
 Once either channel is supported by physical evidence, add output that can remain active from the loader through the Thumb entry and the next platform call. Until then, do not guess a UART pin/voltage or framebuffer address, and do not drop the Android return path for a supposedly observable boot.
 
