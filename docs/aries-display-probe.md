@@ -2,11 +2,11 @@
 
 ## Current result
 
-The display-progress code is an offline-only, opt-in extension of the RAM MMU probe. No physical framebuffer address has been established for the current Aries ABOOT handoff, so no usable screen profile exists and this feature has not been run on the phone. The MMU v3 result itself was verified via generated ATAG status; the candidate did not draw any screen marker.
+The display-progress code remains opt-in and has not been run on the phone. The installed ABOOT is now available locally and has supplied a static Mi-Two command-panel layout (`0x89100000`, 720×1280 RGB888, stride 2160) plus a refresh path. An independent stock control now implements guarded command refresh; the exact artifact and predeclared visual acceptance test are in [aries-aboot-display.md](aries-aboot-display.md). No handoff has yet passed that test. MMU v3 itself was verified via generated ATAG status and drew no screen marker.
 
-Fresh unprivileged reads now confirm that the installed Android display is a **MIPI DSI command-mode panel** (`msm_fb_type=mipi dsi cmd panel`, debugfs type 9). The current pixel writer does not trigger MDP/DSI transfers. Before using it, independently prove that the same ABOOT handoff keeps updating the buffer, or implement and validate the required refresh path. A retained fastboot frame is not that evidence. Installed-Linux extraction, live readings and the ABOOT investigation plan are recorded in [aries-display-handoff.md](aries-display-handoff.md).
+Fresh unprivileged reads confirm that the installed Android display is a **MIPI DSI command-mode panel** (`msm_fb_type=mipi dsi cmd panel`, debugfs type 9). The shared MMU pixel writer does not trigger MDP/DSI transfers, so the MMU builder currently rejects command-mode profiles. A retained fastboot frame is not refresh evidence. Installed-Linux extraction and live readings are recorded in [aries-display-handoff.md](aries-display-handoff.md).
 
-The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp) is not an ABOOT video contract. The public Aries Linux board code allocates a framebuffer during Linux machine setup (`apq8064_allocate_fb_region()` / `apq8064_init_fb()` in `board-aries-display.c`), so its address and pixel layout cannot be attributed to the earlier bootloader. Workspace searches found no matching ABOOT/LK binary and no bootloader-provided scanout metadata in the saved device reports. The Marble note in [display-notes.md](display-notes.md) documents the useful sequencing idea, not values that can be copied.
+The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp) is not an ABOOT video contract. The public Aries Linux board code allocates a framebuffer during Linux machine setup (`apq8064_allocate_fb_region()` / `apq8064_init_fb()` in `board-aries-display.c`), so its address and pixel layout cannot be attributed to the earlier bootloader. The new profile comes from the authorized installed ABOOT copy rather than Linux framebuffer values. The Marble note in [display-notes.md](display-notes.md) documents the useful sequencing idea, not values that can be copied.
 
 ## Offline implementation
 
@@ -24,7 +24,7 @@ The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp)
 
 These are finite checkpoints, not a live PC trace. A frozen checker only proves the shim got far enough to draw it; a frozen horizontal split means XNU reached the pre-MMU callback but has not returned a post-MMU result. A held quadrant or diagonal pattern identifies an `m01`–`m05` descriptor mismatch; the vertical pattern means all five checks passed. Lack of ADB, the static fastboot page, or the absence of a shape cannot identify an exact faulting instruction.
 
-The writer is ARMv7 code and performs no allocation, stack access, timer/MMIO access, panel reset, or backlight operation. It accepts only opaque linear RGB formats with word-aligned row pitch and a full, non-overlapping reserved range. The MMU probe also refuses a profile whose `stock_probe_sha256` does not match the exact stock control image that the profile builds. This binds later XNU visual output to the stock display probe that must first be visibly confirmed.
+The shared pixel writer is ARMv7 code and performs no allocation, stack access, timer/MMIO access, panel reset, or backlight operation. It accepts only opaque linear RGB formats with word-aligned row pitch and a full, non-overlapping reserved range. The **stock-only command extension** additionally reads four audited DMA registers and writes two fixed refresh triggers; it cannot be enabled with an arbitrary layout or ABOOT digest. For autonomous profiles the MMU probe also requires `stock_probe_sha256` to match the visibly confirmed stock control; this does not yet enable command refresh inside XNU.
 
 ## Required profile and test order
 
@@ -38,6 +38,8 @@ The builder has no default framebuffer address or geometry. `--screen-profile` m
   "height": 0,
   "row_bytes": 0,
   "pixel_format": "rgbx8888",
+  "refresh_mode": "autonomous",
+  "aboot_sha256": null,
   "evidence": "same-ABOOT source or direct handoff evidence",
   "stock_probe_sha256": null
 }
@@ -45,7 +47,7 @@ The builder has no default framebuffer address or geometry. `--screen-profile` m
 
 Values must come from the same ABOOT image / boot mode being tested and must establish that the panel is scanning this range, its geometry/format/pitch, and the complete range's ownership. Linux `/dev/fb0` values are not acceptable evidence for those fields. The first profile leaves `stock_probe_sha256` null. Build a stock display probe, run it only after the normal serial/product identity and same-session stock positive-control checks, and update the profile with its SHA-256 only if the on-device checker is visibly confirmed and Android completes. The XNU display build then checks that SHA before adding any screen writes to the MMU carrier. If the stock image is not visibly confirmed, do not continue to the XNU display candidate.
 
-The current tree contains neither this profile nor same-ABOOT evidence for it. Therefore no screen-writing image has been emitted. The separately documented no-display MMU v3 did run and generated `aries.xnu=mm1`, but that result does not test framebuffer handoff. Resolving the address by guessing or by substituting Android's `fb0` is explicitly out of scope. Once the profile is available, the next screen test is the independent stock positive control followed by the stock display probe in the same one-device session; only a visibly confirmed stock marker can unlock the XNU screen build.
+There is now a same-ABOOT **command-mode candidate profile** under local `out/`, and a stock screen-writing candidate has been built. Neither has passed a visual test. The separately documented no-display MMU v3 did generate `aries.xnu=mm1`, which does not test framebuffer handoff. Resolving addresses by guessing or substituting Android's `fb0` remains out of scope. The next test is the independent stock positive control followed by the command-panel stock display probe in one device session. A positive result is required before porting refresh into continuing XNU execution.
 
 ## Validation already performed
 

@@ -21,6 +21,9 @@ X, Y, WIDTH, HEIGHT = (16, 16, 64, 32)
 KERNEL_LOAD = boot.BASE + boot.KERNEL_OFFSET
 TAGS = boot.BASE + boot.TAGS_OFFSET
 RAMDISK_LOAD = boot.BASE + boot.RAMDISK_OFFSET
+ABOOT_SHA256 = "fe8d8bb01f7716b39706219df72603c46a0edc0da727865911ddc0448327c3b6"
+ARIES_COMMAND_MODE = "aries-aboot-dsi-cmd-v1"
+COMMAND_INPUT_MARKER = "aries.display=aboot-cmd-v1"
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,8 @@ class Scanout:
     pixel_format: str
     evidence: str
     stock_probe_sha256: str | None = None
+    refresh_mode: str = "autonomous"
+    aboot_sha256: str | None = None
 
     @classmethod
     def read(cls, path: Path) -> "Scanout":
@@ -73,11 +78,23 @@ class Scanout:
             raise ValueError("scanout range exceeds the A32 physical address space")
         if any(self.physical_base < right and left < end for left, right in protected):
             raise ValueError("scanout range overlaps boot payload, tags, or XNU workspace")
-        return {
+        definitions = {
             "FB_MARK_ADDRESS": self.physical_base + Y * self.row_bytes + X * bpp,
             "FB_ROW_BYTES": self.row_bytes,
             "FB_HALF_WORDS": WIDTH // 2 * bpp // 4,
         }
+        if self.refresh_mode == ARIES_COMMAND_MODE:
+            if self.aboot_sha256 != ABOOT_SHA256:
+                raise ValueError("command refresh requires the audited installed ABOOT SHA-256")
+            if (
+                self.physical_base, self.reserved_bytes, self.width, self.height,
+                self.row_bytes, self.pixel_format,
+            ) != (0x89100000, 2160 * 1280, 720, 1280, 2160, "rgb888"):
+                raise ValueError("command refresh requires the exact audited ABOOT framebuffer layout")
+            definitions["FB_ARIES_DSI_CMD_V1"] = 1
+        elif self.refresh_mode != "autonomous":
+            raise ValueError("unsupported framebuffer refresh mode")
+        return definitions
 
     def report(self) -> dict:
         return {
@@ -89,6 +106,8 @@ class Scanout:
             "pixel_format": self.pixel_format,
             "evidence": self.evidence,
             "stock_probe_sha256": self.stock_probe_sha256,
+            "refresh_mode": self.refresh_mode,
+            "aboot_sha256": self.aboot_sha256,
         }
 
 
@@ -113,6 +132,14 @@ def build(stock: bytes, screen: Scanout, clang: str) -> tuple[bytes, dict]:
     ):
         raise ValueError("unexpected A32 display prefix header")
     header = bytearray(stock[:boot.PAGE_SIZE])
+    if screen.refresh_mode == ARIES_COMMAND_MODE:
+        if any(header[608:1632]):
+            raise ValueError("command screen control requires the pinned short stock cmdline")
+        original_cmdline = header[64:576].split(b"\0", 1)[0]
+        cmdline = original_cmdline + b" " + COMMAND_INPUT_MARKER.encode("ascii")
+        if len(cmdline) >= boot.CMDLINE_SIZE:
+            raise ValueError("command screen control marker does not fit the stock cmdline")
+        header[64:576] = cmdline.ljust(boot.CMDLINE_SIZE, b"\0")
     ramdisk_offset = boot.align(boot.PAGE_SIZE + kernel_size)
     ramdisk = stock[ramdisk_offset:ramdisk_offset + original["ramdisk_size"]]
     kernel = prefix + stock[boot.PAGE_SIZE:boot.PAGE_SIZE + kernel_size]
@@ -126,6 +153,7 @@ def build(stock: bytes, screen: Scanout, clang: str) -> tuple[bytes, dict]:
         "image_sha256": hashlib.sha256(result).hexdigest(),
         "screen": screen.report(),
         "marker": {"rect": [X, Y, WIDTH, HEIGHT], "pattern": "checker (opaque white/black)"},
+        "input_marker": COMMAND_INPUT_MARKER if screen.refresh_mode == ARIES_COMMAND_MODE else None,
     }
 
 

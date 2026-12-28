@@ -4,9 +4,9 @@
 
 The phone's primary display is confirmed as a **MIPI DSI command-mode panel in the installed Android kernel**. A fresh, unprivileged read of `/sys/class/graphics/fb0/msm_fb_type` returned `mipi dsi cmd panel`; `/sys/kernel/debug/msm_fb/0/type` returned `9`. This was collected on `aries` / `MI 2S`, both serial properties `433a63de`, kernel `3.4.113-perf-gd0a163f`, Android `sys.boot_completed=1`, and kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9`. No reboot, RAM boot, root, framebuffer write or display-register access was performed in this round. The RAM-boot count remains 17.
 
-This changes the immediate display implementation question: writing pixels into RAM alone is insufficient unless the inherited ABOOT path is independently proved to keep transferring them. A command-mode panel can retain an old frame without continuous host-memory scanout. The static fastboot picture therefore cannot establish that an ABOOT framebuffer is still being fetched after the kernel jump. The exact ABOOT configuration remains unknown; Android's command mode is not proof that ABOOT uses the same mode or shuts the hardware down in a particular way.
+This changes the immediate display implementation question: writing pixels into RAM alone is insufficient unless the inherited ABOOT path is independently proved to keep transferring them. A command-mode panel can retain an old frame without continuous host-memory scanout. The static fastboot picture therefore cannot establish that an ABOOT framebuffer is still being fetched after the kernel jump. Android's command mode alone does not prove ABOOT's setup. A subsequent authorized copy of this device's ABOOT has now supplied the static configuration and refresh path described in [aries-aboot-display.md](aries-aboot-display.md); its runtime handoff is still awaiting a stock visual test.
 
-The existing [display probe](aries-display-probe.md) only stores pixels and issues a barrier. It has no MDP/DSI transfer trigger. It remains gated and untested on hardware; no usable screen profile has been created.
+The original [display probe](aries-display-probe.md) only stored pixels and issued a barrier. A stock-only, same-ABOOT command-refresh extension and statically derived profile now exist; both remain untested on hardware. The MMU/XNU writer still lacks command refresh and rejects that profile.
 
 ## Reproducible extraction of the installed Linux kernel
 
@@ -68,7 +68,7 @@ The inventories were saved locally in `out/device-info-20261229_023645/` and `ou
 | debugfs `clk_rate` | 450,000,000 | Panel-info clock field; do not label it as a measured MDP/core clock. |
 | debugfs `panel_power_on`, `frame_count` | 0, 0 | Software-state readings at collection time, not ABOOT state or proof of a broken panel. |
 
-The ABOOT symlink resolves to `/dev/block/mmcblk0p8`. Its sysfs size is 8192 sectors, or **4,194,304 bytes**. It is `root:root`, mode `0600`; the ordinary ADB shell is UID 2000 and cannot read it. No privileged read was attempted.
+The ABOOT symlink resolves to `/dev/block/mmcblk0p8`. Its sysfs size is 8192 sectors, or **4,194,304 bytes**. It is `root:root`, mode `0600`; the ordinary ADB shell is UID 2000 and cannot read it. After these unprivileged readings the user explicitly authorized one read-only ABOOT acquisition; the validated local copy, transport details and static results are in [aries-aboot-display.md](aries-aboot-display.md).
 
 ## Public source cross-checks and limits
 
@@ -97,8 +97,8 @@ LK reference: [msm8916-mainline/lk2nd](https://github.com/msm8916-mainline/lk2nd
 
 ## Next gate
 
-1. Obtain an authorized, read-only copy of **this device's ABOOT**, store it only in `out/`, verify its byte count/hash, and statically trace its framebuffer setup, command-mode refresh and kernel-jump cleanup. No bootloader update is needed.
-2. Establish either an inherited autonomous updater or the minimal explicit, bounded MDP/DSI refresh needed by the existing drawing code, including clock state and buffer ownership. Any eventual MMIO addition needs its own instruction/register audit and stock-only control.
-3. First validate a stock screen-positive control visually, then carry the confirmed mechanism into XNU and across its MMU mappings. Keep `mm1` as the final Android-return XNU checkpoint; do not add another entry micro-checkpoint.
+1. **Completed offline:** obtained and pinned this device's ABOOT, traced Mi-Two framebuffer setup/refresh/cleanup, and built a bounded independent stock command-panel control. No bootloader update was needed.
+2. **Next:** run the predeclared stock positive control and visual test in [aries-aboot-display.md](aries-aboot-display.md). The runtime register guards are conservative checks, not a substitute for observing an updated screen.
+3. After a positive visual result, carry the confirmed mechanism into continuing XNU execution and across its MMU mappings. Keep `mm1` as the final Android-return XNU checkpoint; do not add another entry micro-checkpoint.
 
 UART remains an optional route with unresolved wiring/electrical gates. No headphone adapter or disassembly is needed for the software investigation described here.

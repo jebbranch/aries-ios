@@ -136,6 +136,8 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
     definitions = loader_definitions(image_span, source_offset, len(payload))
     screen_report = {}
     if screen is not None:
+        if screen.refresh_mode != "autonomous":
+            raise ValueError("command-panel refresh is currently limited to the independent stock display control")
         screen_defs = screen.definitions((
             (boot.BASE, RAMDISK_LOAD + boot.align(rsize, PAGE)),
             (PHYS_BASE, PHYS_BASE + MEM_SIZE),

@@ -46,15 +46,60 @@ probe_entry:
         cmpne   r3, #5
         bne     chain_stock
 
+#ifdef FB_ARIES_DSI_CMD_V1
+        @ Same-ABOOT command-mode control only. Confirm DMA configuration before
+        @ either painting its buffer or touching a transfer trigger. Registers
+        @ and values come from the pinned installed ABOOT, not Linux fb0.
+        load32  r4, 0x05190000
+        ldr     r5, [r4]
+        load32  r6, 0x0000123f
+        cmp     r5, r6
+        bne     chain_stock
+        ldr     r5, [r4, #4]
+        load32  r6, 0x050002d0
+        cmp     r5, r6
+        bne     chain_stock
+        ldr     r5, [r4, #8]
+        load32  r6, 0x89100000
+        cmp     r5, r6
+        bne     chain_stock
+        ldr     r5, [r4, #12]
+        load32  r6, 2160
+        cmp     r5, r6
+        bne     chain_stock
+#endif
+
 paint_marker:
         cpsid   if
         load32  r4, FB_MARK_ADDRESS
         mov     r10, #9                 @ White upper left and lower right.
         aries_display_mark
 
+#ifdef FB_ARIES_DSI_CMD_V1
+        @ Equivalent transfer order to installed ABOOT 0x88f0b0e8: barrier,
+        @ MDP DMA-P start, delay, barrier, DSI command trigger. This loop is a
+        @ bounded settling interval, not a calibrated millisecond timebase.
+        load32  r4, 0x0510000c
+        mov     r5, #1
+        str     r5, [r4]
+        dsb     sy
+        mov     r6, #0x1000000
+wait_for_mdp:
+        subs    r6, r6, #1
+        bne     wait_for_mdp
+        dsb     sy
+        load32  r4, 0x04700090
+        str     r5, [r4]
+        dsb     sy
+#endif
+
         @ Leave the marker visible briefly before Linux takes over. The loop is
-        @ bounded, not calibrated; it needs no timer registers, stack, or MMIO.
+        @ bounded, not calibrated; the hold itself needs no timer, stack or MMIO.
+#ifdef FB_ARIES_DSI_CMD_V1
+        mov     r3, #0x40000000
+#else
         mov     r3, #0x10000000
+#endif
 hold_marker:
         subs    r3, r3, #1
         bne     hold_marker

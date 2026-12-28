@@ -1,0 +1,85 @@
+# Installed Aries ABOOT: command-panel stock display control
+
+## Current result and limit
+
+An explicitly authorized, read-only copy of the installed ABOOT has now been obtained. Its Mi-Two display branch supplies a concrete **`0x89100000`, 720×1280, RGB888, 2160-byte row** configuration and an explicit MDP/DSI refresh sequence. This is same-binary static evidence, replacing the earlier lack of any matching ABOOT input. It is still **not a visually verified framebuffer handoff**.
+
+The independent stock screen control has been built and validated offline. It has **not been booted**. No XNU command-panel console has been implemented. `mm1` remains the last Android-return XNU checkpoint, and the RAM-boot count is still 17.
+
+## Acquisition and identity
+
+- Device rechecked as `aries`, `MI 2S`, both serials `433a63de`, Linux `3.4.113-perf-gd0a163f`, kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9`.
+- `/dev/block/platform/msm_sdcc.1/by-name/aboot` resolves to `/dev/block/mmcblk0p8`; sysfs reports 8192 sectors / 4,194,304 bytes. The ordinary ADB shell cannot open it.
+- The user explicitly approved this one ABOOT acquisition with `su`. A raw `exec-out` / `cat` attempt returned 4,201,069 bytes and was rejected; it was not treated as a valid binary. The same read-only acquisition was retried using `su -c 'base64 /dev/block/mmcblk0p8'`, with strict base64 decoding on the Mac. The decoded length is exactly 4,194,304 bytes. No heuristic byte stripping was used.
+- Local copy: `out/display-research/installed-aboot.bin`; SHA-256 **`fe8d8bb01f7716b39706219df72603c46a0edc0da727865911ddc0448327c3b6`**. Acquisition report: `out/display-research/aboot-read.json`. Firmware and raw derived disassembly remain ignored and local.
+- No partition write, reboot, new RAM boot, persistent adbd-root change or display-register access was performed during acquisition. A subsequent ordinary sysfs read returned SoC ID **109** at `/sys/devices/system/soc/soc0/id`.
+
+The copy has a 40-byte MBN header: image ID 5, version 3, load base `0x88f00000`, image/code size `0x1208d4`. A code VA maps to file offset **`40 + VA - 0x88f00000`**. The first A32 instruction branches from `0x88f00000` to `0x88f00020`. Do not decode jump tables, literals or the embedded display images as instructions.
+
+## Statically traced path
+
+Names below describe behavior inferred from the installed instructions and public LK reference; the ABOOT copy is not symbolized.
+
+| Installed ABOOT VA | Finding |
+| --- | --- |
+| `0x88f018b8–0x88f018c0` | Tests machine ID 4180 / Mi-Two and branches to `0x88f01708`. |
+| `0x88f01708–0x88f0176c` | Calls panel setup `0x88f15650`, stores framebuffer base `0x89100000` at panel-data `+0xcc`, width/stride in pixels from xres, height, depth, callbacks, then initializes display. |
+| `0x88f15650–0x88f15794` | Initializes width 720, height 1280, bpp 24 and panel type 9 / command mode. This is an ABOOT configuration, distinct from Android's 32-bit storage and stride 2944. |
+| `0x88f0e2ac` | Display configuration dispatcher. Its type-9 jump-table entry goes to `0x88f0e334`, which calls command DSI setup and `0x88f0c640`. |
+| `0x88f0c640–0x88f0c6dc` | Programs DMA-P config `0x123f`, dimensions `(1280 << 16) | 720`, buffer `0x89100000`, pitch `720*3=2160`. |
+| `0x88f0b0e8–0x88f0b114` | Performs barrier → DMA-P kickoff → delay → barrier → DSI command trigger → delay. |
+| `0x88f0c79c–0x88f0c7a8` | DMA-P kickoff is a write of 1 to `0x0510000c`. |
+| `0x88f0b100–0x88f0b10c` | DSI trigger is a write of 1 to `0x04700090`. |
+| `0x88f11dc4`, `0x88f11de4` | Kernel-jump routine calls platform cleanup, then eventually `BLX r5` to the kernel entry. |
+| `0x88f0196c → 0x88f01910 → 0x88f0e594` | Platform cleanup calls the display shutdown dispatcher. Its type-9 entry goes to `0x88f0e630`. |
+| `0x88f00a14–0x88f00a48` | Preservation predicate reads board SoC ID and returns 1 for 87, **109**, and 138–141; otherwise returns 0. Current Android's SoC ID 109 supports the preservation case, without directly measuring the bootloader's runtime global. |
+| `0x88f0c9dc`, `0x88f0b804` | Command shutdown honors that predicate: the preserve case avoids the MDP shutdown stores and disabling DSI control/PLL, although DSI interrupt/status registers are still written. |
+| `0x88f01168`, `0x88f011a4` | Mi-Two clock/power off callbacks also skip their disabling paths when the preservation predicate is true. |
+
+The framebuffer span used by that configuration is **`[0x89100000,0x893a3000)`**, 2,764,800 bytes. It is owned by this ABOOT display setup for the proposed pre-Linux test and does not overlap the tested stock carrier/tags/ramdisk or XNU workspace. This does not make it part of Linux's allocatable RAM map or prove its ownership after later XNU initialization. No evaluation-board framebuffer constant is substituted.
+
+## Independent stock control
+
+The existing standalone 4 KiB display prefix now has an opt-in `aries-aboot-dsi-cmd-v1` mode. It requires the exact ABOOT digest and exact layout above; arbitrary command-refresh addresses, geometry or register lists are not accepted. Existing autonomous/synthetic fixtures and the no-screen MMU build retain their previous bytes.
+
+After its existing SVC/endian/MMU/D-cache/load-address/ATAG guards, the command control reads four DMA-P registers and requires:
+
+| Physical register | Required value | Purpose |
+| --- | --- | --- |
+| `0x05190000` | `0x0000123f` | Expected DMA format/config. |
+| `0x05190004` | `0x050002d0` | Expected 1280×720 dimensions. |
+| `0x05190008` | `0x89100000` | Expected actual DMA source. |
+| `0x0519000c` | `0x00000870` | Expected 2160-byte pitch. |
+
+Any mismatch chains directly to stock without painting or writing a trigger. Matching state permits the same 64×32 monochrome checker at `(16,16)` used by the existing probe, starting at `0x89108730`. It then writes **only** the two audited transfer triggers, in ABOOT order with barriers and a bounded settling loop. It holds for a finite, uncalibrated busy loop, then chains to the byte-preserved stock zImage. It does not reset the panel, program its clocks/PHY, change brightness, poll indefinitely or call back into ABOOT code. The guard reads still rely on the statically traced preservation path leaving the display block accessible; they are not a bus-fault recovery mechanism.
+
+Boot-header input marker: **`aries.display=aboot-cmd-v1`**. It identifies the selected image after Android boots; it does not prove a guard passed, pixels were written or a transfer completed. This image contains no XNU payload. Command-mode profiles are currently rejected by the MMU builder until refresh is separately adapted for continuing XNU execution.
+
+## Rebuild and offline evidence
+
+```sh
+python3 tools/audit_aries_aboot_display.py \
+  out/display-research/installed-aboot.bin \
+  --profile-output out/display-research/aboot-command-profile.json \
+  > out/display-research/aboot-display-audit.json
+python3 tools/build_kernel_display_probe.py \
+  out/boot-probe/installed-android-boot.img \
+  --screen-profile out/display-research/aboot-command-profile.json \
+  -o out/boot-probe/aries-display-aboot-cmd-v1.img
+```
+
+The audit pins the complete ABOOT digest/header and checks selected instruction decodes before emitting the profile. `stock_probe_sha256` remains null until the exact control passes visual verification.
+
+- Candidate: **6,934,528 bytes**, SHA-256 **`b65d1dcbe2efa8b5a82528a5329285ec6949b1099e3cb55aa569fb5033b20016`**.
+- v0 inspect: page 2048, kernel `0x80208000`, ramdisk `0x82200000`, tags `0x80200100`; all original cmdline arguments retained and the unique input marker appended.
+- Stock zImage, ramdisk and all original section padding are preserved byte-for-byte after the new 4096-byte prefix; only the necessary header fields change.
+- **27 unit tests pass**, including command-mode profile rejection, prefix guards, the two ordered MMIO stores, preservation of r0–r2, no stack/call/CP15-write instructions, and relocation rejection by the shared assembler.
+- Python/shell syntax and ARMv7 smoke compilation pass. The original iPhone kernelcache audit was rerun. The no-screen MMU v3 rebuild remains SHA-256 `6eb4e3679d5582af2a072618d845ff88c529ed84052562477830c05dc5161115`.
+
+## Predeclared device test and acceptance
+
+Use one device session, explicit serial `433a63de`, verify product `MSM8960` before **each** RAM boot, and confirm the existing Vol Down + Power / recovery / battery recovery path. First RAM boot the unchanged stock image and require normal Android identity and `sys.boot_completed=1`. Only then RAM boot the command-panel stock control while the user watches the **top-left** of the phone. These are two intentional boots; neither writes a partition.
+
+Acceptance requires **both** a visibly observed white/black checker near the top-left edge **before Android** and a subsequent complete Android boot with matching identity, fresh boot ID and `aries.display=aboot-cmd-v1`. A visible marker would establish this bounded pre-Linux writer/refresh path; it would not prove continuous XNU drawing, timer/GIC, `arm_init` or iOS userland.
+
+No marker with a completed Android boot is inconclusive between guard rejection and an ineffective refresh; stop and record it, rather than guessing a new framebuffer address or treating the input marker as success. A hang or panic requires recovery and recording the result; do not blindly repeat boots. A missing/failed stock control cancels the candidate test. The XNU refresh port remains a separate next stage after a positive visual result.
