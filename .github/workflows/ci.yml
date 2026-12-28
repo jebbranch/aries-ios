@@ -1,0 +1,56 @@
+name: aries-ios CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-and-arm-toolchain:
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install audit dependency
+        run: python3 -m pip install -r requirements-ci.txt
+
+      - name: Check Python tools
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Inspect local test metadata
+        run: python3 tools/inspect_kernelcache.py --help
+
+      - name: Cross-compile ARMv7 shim probe
+        run: |
+          set -euo pipefail
+          xcrun --find clang
+          xcrun --find llvm-objdump
+          xcrun clang -target armv7-apple-ios10 -mcpu=krait \
+            -ffreestanding -fno-stack-protector -fno-builtin \
+            -c tests/armv7_probe.c -o "$RUNNER_TEMP/aries-armv7-probe.o"
+          xcrun llvm-objdump --macho --private-headers "$RUNNER_TEMP/aries-armv7-probe.o" \
+            | tee "$RUNNER_TEMP/aries-armv7-probe.headers"
+          grep -q 'ARM.*V7' "$RUNNER_TEMP/aries-armv7-probe.headers"
+
+      - name: Check shell tooling
+        run: |
+          bash -n tools/fastboot-aries-getvar.sh
+          python3 -m py_compile tools/extract_iphone_kernelcache.py tools/inspect_kernelcache.py
+
+      - name: Audit a supplied local kernelcache when available
+        run: |
+          if [ -f firmware/extracted/kernelcache.iphone5.macho ]; then
+            python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.macho > "$RUNNER_TEMP/kernelcache-audit.json"
+            cat "$RUNNER_TEMP/kernelcache-audit.json"
+          else
+            echo "No Apple firmware is checked into CI; local kernelcache audit remains local-only."
+          fi

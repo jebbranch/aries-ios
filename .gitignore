@@ -1,0 +1,11 @@
+# Apple firmware and extracted system payloads stay local.
+/__pycache__/
+**/__pycache__/
+*.py[cod]
+/tools/bin/
+/third_party/
+/firmware/*.ipsw
+/firmware/extracted/
+/firmware/kernelcache*
+/firmware/rootfs*
+/firmware/DeviceTree*

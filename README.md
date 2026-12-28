@@ -1,0 +1,46 @@
+# aries-ios
+
+实验目标：评估并尝试为 Xiaomi Mi 2S（`aries`）移植 iOS 10 时代的系统环境。标准 iPhone IPSW 不是可直接刷到 Mi 2S 的镜像；这需要 SoC、启动链、设备树、内核和外设驱动适配。
+
+当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
+
+当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计，并确认 Xcode Clang 可以编译 ARMv7/Krait smoke object；完整 SHIM 和 boot image 尚未实现。GitHub Actions 配置在 [.github/workflows/ci.yml](.github/workflows/ci.yml)，会跑解析器测试和 ARMv7 编译检查，禁止把 IPSW/kernelcache 放进 artifact。要实际触发 Actions，需要先把这个本地目录连到项目的 GitHub remote。
+
+## 已确认的设备事实
+
+通过 USB recovery 与后续无线 ADB 读取到：
+
+- `ro.product.device=aries`，`ro.board.platform=msm8960`，硬件标识 `MI 2`
+- 系统信息页和 ADB 都报告 Android 7.1.2 / SDK 25；页面 architecture 为 `armv7l`，Linux `3.4.113`，ARMv7-A，`idiva`/`idivt`/NEON/VFPv4；4 个 CPU，约 1.97 GiB 可见内存。build fingerprint 中的 `6.0.1/MMB29M` 是 ROM 基线字段，不覆盖实际 release `7.1.2`
+- recovery 另报告 Omni Aries / Android 5.1.1；这不是主系统版本
+- `ro.serialno` 和 `ro.boot.serialno` 均为 `433a63de`
+- USB ADB 可用；Mac USB 树报告 Android VID `18d1` / PID `4ee7`，USB 2 speed
+- 当前 `sys.usb.config=adb`、`sys.usb.state=adb`，没有 MTP；Finder 不显示手机存储符合当前 USB gadget 配置
+- 网络 ADB 曾在 `192.168.1.11:5555` 连通；正常重启后 TCP 端口连接超时，当前应使用 USB ADB 序列号 `433a63de`
+- 从 recovery 请求重启后，fastboot 枚举到序列号 `433a63de`；`fastboot getvar product` 返回 `MSM8960`
+- 设备 `/dev/block/platform/msm_sdcc.1/by-name` 中存在 `aboot`、`sbl1`、`sbl2`、`sbl3`、`boot`、`recovery` 等分区。fastboot 接口和 ABOOT 都存在；这不证明已解锁或支持 `fastboot boot`
+- `unlocked`、`secure` 变量为空；fastboot 未返回 boot/recovery 分区容量。不能据此推断 bootloader 已解锁或支持 `fastboot boot`
+- Mi 2S Linux 3.4.113 板级参考、GIC/MSM timer/SDCC 地址见 [docs/aries-hardware.md](docs/aries-hardware.md)。
+
+同一主机还出现过另一台 `marble` 设备；它不是目标设备。当前 Mi 2S 的 USB ADB 和 fastboot 序列号都是 `433a63de`，所有 ADB 调用也显式使用该序列号。每次进 fastboot 先核对这个序列号，再对所有检测或启动命令使用 `fastboot -s 433a63de ...`。禁止使用未绑定序列号的 fastboot 命令。只读查询脚本见 `tools/fastboot-aries-getvar.sh`。
+
+## 源码与案例
+
+- [Apple XNU `xnu-3789.70.16`（iOS 10 时代）](https://github.com/apple-oss-distributions/xnu/tree/xnu-3789.70.16)：公开树中没有 ARM32 `osfmk/arm` 或 ARM 配置，不能直接作为 Mi 2S ARMv7 内核构建基线。
+- [Apple XNU `xnu-3248.60.10`（iOS 9 时代）](https://github.com/apple-oss-distributions/xnu/tree/xnu-3248.60.10/osfmk)：同样只公开 `i386` 和 `x86_64`，没有 ARM 目录。
+- [XNU `xnu-4903.270.47` 的 ARM 代码](https://github.com/apple-oss-distributions/xnu/tree/xnu-4903.270.47/osfmk/arm)：代码识别 ARMv7/7s/7k 等变体，但当前 `ARMA7` 路径选 ARMv7k，且有 WatchOS 专属分支；没有 Mi 2S/Krait 配置，不能直接视作 iOS 10 或 Mi 2S 可用内核。与 iOS 10 用户态的兼容性尚未验证。
+- 本地 `xnu-4903.270.47` 快照及 ARMv7k/WatchOS ABI 证据见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
+- iPhone 5 kernelcache 的 ARMv7s subtype、入口 `0x80007084`、UDIV/SDIV 统计及 Apple `p15 c15` 启动访问见 [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md)。
+- [Mi 2 / `aries` 的 LineageOS 设备配置](https://github.com/LineageOS/android_device_xiaomi_aries)：记录了 ARM / Krait、`armv7-a-neon`、2048-byte boot image page 和设备分区布局。
+- [ios-sweet](https://github.com/dipa-studio/ios-sweet)：项目 README 报告在 Redmi Note 10 Pro / SM7150（ARM64）上启动 iOS 16 用户态。
+- [iOS16_on_mix2s](https://github.com/JaneAwA/iOS16_on_mix2s)：目标是 Mi MIX 2S / `polaris` / Snapdragon 845（ARM64），不是 Mi 2S / `aries`；README 状态显示 Apple 用户态仍待设备验证。
+- [PortQuarry](https://github.com/atomsprout/portquarry)：Android 7+ ARM64 上以解释器和兼容层运行 iOS 6 用户态，不是原生刷机，也不支持当前 ARMv7 目标。
+
+## 当前可继续的工作
+
+1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
+2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
+3. 为 kernelcache 的 Apple `p15 c15` 初始化写出明确的 Krait 替代/绕过策略，再完成 SHIM 和 Android boot image builder；本机编译遇到工具链差异时走 GitHub Actions。
+4. 离线产物检查通过后，才用序列号 `433a63de` 验证 RAM-only `fastboot boot`。
+
+截至目前只读取设备属性/分区链接、查询 fastboot 变量，并在 recovery 与系统间普通重启；没有刷写、擦除或修改任何设备分区。曾有一次未带 `-s` 的 fastboot 查询/重启，操作时列表仅有一个 fastboot 设备；之后已改成显式序列号和拒绝歧义目标的只读脚本。
