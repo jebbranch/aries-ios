@@ -28,7 +28,7 @@ from aries_staging_probe import (
     build as build_aries_staging_probe,
 )
 from patch_aries_kernelcache import a32_branch as encode_aries_a32_branch
-from build_kernel_entry_probe import make_table_model
+from build_kernel_entry_probe import CHECKPOINT_MARKERS, make_table_model
 
 
 def minimal_arm_macho():
@@ -121,6 +121,7 @@ class KernelToolTests(unittest.TestCase):
             encode_aries_a32_branch(0x10000000, 0x20000000)
 
     def test_aries_xnu_candidate_preserves_entry_identity_mapping(self):
+        self.assertTrue(all(len(marker) == 13 for marker in CHECKPOINT_MARKERS))
         old_layout = make_table_model(0x80000000, 0x80200000, 0x03000000, 0x80207084)
         self.assertEqual(old_layout[0x802], 0x80410402)  # The linear write clobbers identity.
         table = make_table_model(0x80000000, 0x84000000, 0x03000000, 0x84007084)

@@ -140,43 +140,71 @@ source_token:
 tables_checkpoint:
         @ The patched XNU branch arrives here after writing the initial tables,
         @ before cache maintenance, Apple CPU setup, or enabling the MMU.
+        adr     r4, marker_checkpoint
+        adr     lr, after_checkpoint_marker
+        b       write_marker
+after_checkpoint_marker:
         load32  r5, TABLE_BASE
         add     r4, r5, #0x1000
         ldr     r6, [r4, #0xffc]        @ VA 0x7ff00000 stays unmapped.
         cmp     r6, #0
-        bne     restore_stock
+        bne     fail_e01
         add     r5, r5, #0x2000
         ldr     r6, [r5]
         load32  r7, PHYS_BASE + 0x10402
         cmp     r6, r7
-        bne     restore_stock
+        bne     fail_e02
         ldr     r6, [r5, #((MEM_SIZE >> 18) - 4)]
         load32  r7, PHYS_BASE + MEM_SIZE - 0x100000 + 0x10402
         cmp     r6, r7
-        bne     restore_stock
+        bne     fail_e03
         ldr     r6, [r5, #((PHYS_BASE - VIRT_BASE) >> 18)]
         load32  r7, PHYS_BASE + 0x10402
         cmp     r6, r7
-        bne     restore_stock
+        bne     fail_e04
         add     r5, r5, #0x1000
         ldr     r6, [r5, #0xffc]
         load32  r7, TABLE_BASE + 0x9001
         cmp     r6, r7
-        bne     restore_stock
+        bne     fail_e05
         load32  r5, TABLE_BASE + 0x9ffc
         ldr     r6, [r5]
         load32  r7, PHYS_BASE + 0x4412
         cmp     r6, r7
-        bne     restore_stock
-        adr     r4, probe_token
+        bne     fail_e06
+        adr     r4, marker_pass
+        adr     lr, restore_stock
+        b       write_marker
+fail_e01:
+        adr     r4, marker_e01
+        b       fail_report
+fail_e02:
+        adr     r4, marker_e02
+        b       fail_report
+fail_e03:
+        adr     r4, marker_e03
+        b       fail_report
+fail_e04:
+        adr     r4, marker_e04
+        b       fail_report
+fail_e05:
+        adr     r4, marker_e05
+        b       fail_report
+fail_e06:
+        adr     r4, marker_e06
+fail_report:
+        adr     lr, restore_stock
+        b       write_marker
+write_marker:
         load32  r5, PHYS_BASE + STATE_OFFSET + 28
         ldr     r5, [r5]
         mov     r6, #13
-report:
+write_marker_loop:
         ldrb    r7, [r4], #1
         strb    r7, [r5], #1
         subs    r6, r6, #1
-        bne     report
+        bne     write_marker_loop
+        bx      lr
 restore_stock:
         load32  r5, PHYS_BASE + STATE_OFFSET
         ldmia   r5!, {r0-r2}
@@ -193,6 +221,21 @@ restore_stock:
         isb     sy
         b       chain_stock
 probe_token:
+marker_checkpoint:
+        .ascii  "aries.xnu=cp0"
+marker_e01:
+        .ascii  "aries.xnu=e01"
+marker_e02:
+        .ascii  "aries.xnu=e02"
+marker_e03:
+        .ascii  "aries.xnu=e03"
+marker_e04:
+        .ascii  "aries.xnu=e04"
+marker_e05:
+        .ascii  "aries.xnu=e05"
+marker_e06:
+        .ascii  "aries.xnu=e06"
+marker_pass:
         .ascii  "aries.xnu=pt1"
 
         .org STATE_OFFSET

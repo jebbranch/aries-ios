@@ -106,7 +106,7 @@
 
 ## 当前状态
 
-当前从 **P2 入口准备前推进到首个 iOS 入口检查点待测**：旧 `physBase=0x80200000` 布局已按 iOS 10.3.4 页表写入顺序否决，新的 RAM-only carrier 在离线构建和镜像检查中通过。它准备把 iPhone 5 kernelcache 交给 A32 入口，在初始页表构造完成、MMU 开启前自报并回 Android。ABOOT 对 26 MiB kernel section 的连续装载、该 iOS 入口检查点和之后的正常 XNU 启动都还没有真机证据。
+当前从 **P2 入口准备前推进到首个 iOS 入口检查点调试**：旧 `physBase=0x80200000` 布局已按 iOS 10.3.4 页表写入顺序否决。v1 RAM-only carrier 经 serial `433a63de` 接受并回到完整 Android，但没有生成检查点 marker，结果为 inconclusive；v2 增加了 callback 阶段/断言 marker，待跑同轮 stock 对照后重测。ABOOT 是否完整装载 26 MiB kernel section、iOS 入口和之后的正常 XNU 启动仍未证实。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 

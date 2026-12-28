@@ -29,6 +29,10 @@ STATE_OFFSET = 0x780
 BOOT_ARGS_OFFSET = 0x800
 PATCH_PC, PATCH_WORD = 0x800072FC, 0xE3A0B000
 TOKEN = b"aries.xnu=pt1"
+CHECKPOINT_MARKERS = tuple(
+    f"aries.xnu={suffix}".encode("ascii")
+    for suffix in ("cp0", "e01", "e02", "e03", "e04", "e05", "e06", "pt1")
+)
 
 
 def assemble(clang: str, definitions: dict[str, int]) -> bytes:
@@ -128,7 +132,9 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         (0xE1A00000,) * 8 + (0xEA000002, 0x016F2818, 0, image_span)
     ) or struct.unpack_from("<5I", prefix, BOOT_ARGS_OFFSET) != (
         0, VIRT_BASE, PHYS_BASE, MEM_SIZE, TABLE_BASE
-    ) or prefix.count(TOKEN) != 1 or TOKEN in stock[:boot.PAGE_SIZE]:
+    ) or prefix.count(TOKEN) != 1 or any(prefix.count(marker) != 1 for marker in CHECKPOINT_MARKERS):
+        raise ValueError("loader header, boot args, or checkpoint marker mismatch")
+    if any(marker in stock[:boot.PAGE_SIZE] for marker in CHECKPOINT_MARKERS):
         raise ValueError("loader header, boot args, or marker mismatch")
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])
