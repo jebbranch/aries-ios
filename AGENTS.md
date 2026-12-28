@@ -32,7 +32,7 @@
 | “ARMv7s kernelcache 只能在 A6/Swift 上跑，Krait 一定不行” | Krait 报告 `idiva`/`idivt`/NEON/VFPv4；`SDIV` 探针在两个 target 下一致。subtype 首先是 loader/ABI 选择问题，不是指令集拒绝；真正的风险在 `p15 c15` 等 Apple S5L8950X 启动访问，要逐条审计 |
 | “`fastboot boot` 能用 = bootloader 已解锁，可以顺手刷分区” | ABOOT 只证明接受标准 v0 RAM 镜像；`unlocked`/`secure` 变量为空，任何写入仍禁止 |
 | “Android 内核有 DTS，照抄就行” | 该 3.4 内核走 board files + ATAG 派生的 memory bank，不是 Mi 2S DTS；`0x80000000` 共享映射不是完整 DRAM 图，常量只是参考 |
-| “Android 内核能起来，iOS 用户态就差不多能跑” | 目前只到原 Android zImage 被链入并完成启动；kernelcache 入口、`boot_args`、CPU/平台补丁、驱动、rootfs、userland 全部未验证 |
+| “Android 内核能起来，iOS 用户态就差不多能跑” | 已验证 kernelcache A32 入口、初始页表和受限 post-MMU `mm1` 后返回 Android；真实 cache/c15、Thumb `arm_init`、板级初始化、驱动、rootfs 与 userland 仍未验证 |
 | “XNU 开源的，拿 `xnu-4903` 编一个就行” | `xnu-3789` / `xnu-3248` 公开树没有 ARM；`xnu-4903` 的 `ARMA7` 路径选 ARMv7k/WatchOS 且无 aries/Krait 配置，只能当代码参考 |
 | “同主机 fastboot 只有一台设备，不带 `-s` 也行” | 主机上出现过另一台 `marble`，并且曾有一次未带 `-s` 的查询/重启。所有 ADB/fastboot 命令必须显式绑定 `433a63de` 并核对 product |
 
@@ -129,6 +129,7 @@ fastboot -s 433a63de boot <out.img>
 - **内核基线**：`xnu-3789.70.16` / `xnu-3248.60.10` 无 ARM 目录；`xnu-4903.270.47` 仅作 ARM32 代码参考（`ARMA7` 走 ARMv7k/WatchOS 分支，无 aries/Krait 配置）。详见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
 - **启动链**：入口 v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。修正回调物理续行后的 MMU v3 image SHA-256 `6eb4e3679d5582af2a072618d845ff88c529ed84052562477830c05dc5161115` 在同一 serial 先过 stock 正对照，再写出 `aries.xnu=mm1`；kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9` 达到 `sys.boot_completed=1`。完整边界和 v1/v2/v3 记录见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。这不验证被跳过的 cache-maintenance loop、Apple c15 路径、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
+- **UART 图纸/软件参考**：用户提供的 Mi-Two 原理图把 APQ8064 GPIO82/83 `DEBUG_UART_TXD/RXD` 接入 U708 / ISL54062，再经 HPH 网到 J700 耳机座；公开 Aries Linux 参考将其对应到 GSBI7 / `ttyHSL0`，GPIO62 注释为 HIGH→UART、LOW→HS。独立 `UART_RX/TX` 属 MDM9215M 基带网，图中到 AP 网的串联位标 NM，不得按已装导通。PDF/位号图标 MI-TWO / `3501M2P4000`，**尚未匹配本机 Mi 2S PCB、实装、插头触点、电平或 ABOOT 交接状态**；不能据此接线或写 GPIO/MMIO。证据见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。
 - **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。`mm1` 只证明该探针绕过 cache/c15 后通过五项描述符检查并返回 Android。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
 
 ## 6. 环境与工具
