@@ -2,7 +2,7 @@
 
 ## Current result
 
-The display-progress code is an offline-only, opt-in extension of the RAM MMU probe. No physical framebuffer address has been established for the current Aries ABOOT handoff, so no usable screen profile exists and this feature has not been run on the phone.
+The display-progress code is an offline-only, opt-in extension of the RAM MMU probe. No physical framebuffer address has been established for the current Aries ABOOT handoff, so no usable screen profile exists and this feature has not been run on the phone. The MMU v3 result itself was verified via generated ATAG status; the candidate did not draw any screen marker.
 
 The observed Android mode (`msmfb44_90801`, 720×1280, 2944-byte stride, 32 bpp) is not an ABOOT video contract. The public Aries Linux board code allocates a framebuffer during Linux machine setup (`apq8064_allocate_fb_region()` / `apq8064_init_fb()` in `board-aries-display.c`), so its address and pixel layout cannot be attributed to the earlier bootloader. Workspace searches found no matching ABOOT/LK binary and no bootloader-provided scanout metadata in the saved device reports. The Marble note in [display-notes.md](display-notes.md) documents the useful sequencing idea, not values that can be copied.
 

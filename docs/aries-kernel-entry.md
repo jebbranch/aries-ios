@@ -1,6 +1,6 @@
 # iPhone 5 kernel entry contract on Aries
 
-This is the static entry/layout audit for the locally extracted iPhone 5,1 iOS 10.3.4 kernelcache, updated with the Mi 2S v3 A32 entry/initial-page-table result. It does not claim MMU-on continuation or normal XNU initialization. Source artifact: `firmware/extracted/kernelcache.iphone5.macho`, SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`; device evidence is in [aries-xnu-entry-probe.md](aries-xnu-entry-probe.md).
+This is the static entry/layout audit for the locally extracted iPhone 5,1 iOS 10.3.4 kernelcache, updated with the Mi 2S v3 A32 entry/initial-page-table result and the later v3 post-MMU `mm1` checkpoint. It does not claim normal XNU initialization or Thumb `arm_init` execution. Source artifact: `firmware/extracted/kernelcache.iphone5.macho`, SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`; device evidence is in [aries-xnu-entry-probe.md](aries-xnu-entry-probe.md) and [aries-xnu-mmu-probe.md](aries-xnu-mmu-probe.md).
 
 ## Entry and argument pointer
 
