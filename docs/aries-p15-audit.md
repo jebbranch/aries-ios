@@ -1,0 +1,102 @@
+# iPhone 5 iOS 10.3.4 ARM privileged-register census
+
+Input: `firmware/extracted/kernelcache.iphone5.macho`, SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`, ARMv7S, entry `0x80007084`. This is a static instruction census and control-flow review, not evidence that an instruction ran on Aries.
+
+## Count reconciliation and scanner limits
+
+“`p15,c15`” must mean coprocessor 15, **CRn=c15**. It is different from CRm=c15, which appears in encodings such as `mrc p15, #0, r6, c9, c15, #0`. The old substring scan counted either register field and hid that distinction. The corrected `tools/audit_arm_kernelcache.py` report separates the fields.
+
+| Audit pass | Result | Interpretation |
+| --- | ---: | --- |
+| Default nearest-symbol scan, ARM/Thumb modes from nlist, linear decode, skip-data off | 214 instructions | 32 with CRn=c15, 181 with CRn=c9/CRm=c15, and one `MRC2` symbol-gap literal at `0x80365370` with CRn=c12/CRm=c15. |
+| Same named-symbol pass with Capstone skip-data enabled | 245 candidates | Adds 23 entry-window A32 instructions, six unlabelled Thumb `c9,c15` instructions, and two suspicious `MRC2` gap decodes. |
+| Whole `__TEXT,__text` Thumb decode with skip-data | 222 candidates | 214 from the default symbol scan plus those six Thumb candidates and two suspicious `MRC2` decodes. One default-scan candidate is already identified as literal data. |
+| A32 decode of the full text section | 70 candidates | 23 are the real entry stream listed below; two are plausible unlabelled A32 helpers at `0x80002904` and `0x80002978`; the other 45 are Thumb bytes misdecoded as ARM. |
+
+The user's rough ~221 word-aligned count is consistent with a triage-scale scan, but no actual-code count follows from alignment alone. Symbols can span literals, local code can lack symbols, and decoding the Thumb section as A32 creates false positives. The exact candidate inventory below is the reproducible basis for deciding patches. The symbol scanner also stops linear decoding at embedded data in `_invalidate_icache` before it reaches the Mach-O entry, so the 23 A32 entry instructions require the separate direct window audit.
+
+Reproduce the named-symbol census:
+
+```sh
+python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.macho \
+  > out/boot-probe/aries-p15-audit.json
+```
+
+The checked-in scanner now reports CRn=c15 and CRm=c15 lists separately. The exact entry window is reviewed at `0x80007084–0x80007518` from `LC_UNIXTHREAD`, not inferred from adjacent symbol names.
+
+## Entry path and current probe boundary
+
+The A32 entry decodes the MIDR at `0x8000735c`. The Android-reported implementer/variant/part/revision tuple gives the static selector `0x10`; this is an input to branch analysis, not evidence that the iOS entry executed. Under that selector, the unpatched entry path is:
+
+1. At `0x800072fc`, `mov fp,#0` enters the Swift-geometry cache clean/invalidate loops `0x80007300–0x80007338` (`MCR p15,c7,c14,2` by set/way).
+2. `0x8000733c` clears TPIDRURO, `0x80007344–0x80007350` sets the initial stack, and `0x80007354–0x80007358` converts `r0` from PA to VA.
+3. `0x80007370` compares the selector with `0x20`; it does not match. The selected baseline c15 operations at `0x80007378/0x80007380` would run.
+4. `0x80007388` compares with `0x30`; `0x10 < 0x30`, so the path branches to `0x800073c4`, skipping the alternate `0x80007394–0x800073c0` block.
+5. It then executes the `0x800073c4/0x800073cc` pair and the common sequence through `0x80007448`. At `0x800074a8` it writes SCTLR with M/C and instruction-side settings, follows with DSB at `0x800074ac`, ISB at `0x800074b0`, then reaches CPACR read `0x800074b4`.
+
+The A32 entry contains these 23 CRn=c15 instructions across selector branches:
+
+| VM | Instruction | Selector `0x10` cold path |
+| --- | --- | --- |
+| `0x80007378` | `mrc p15,#3,r11,c15,c0,#3` | selected |
+| `0x80007380` | `mcr p15,#3,r11,c15,c0,#3` | selected |
+| `0x80007394` | `mrc p15,#1,r11,c15,c0,#4` | alternate `0x20` block |
+| `0x8000739c` | `mcr p15,#1,r11,c15,c0,#4` | alternate `0x20` block |
+| `0x800073a4` | `mrc p15,#3,r11,c15,c0,#3` | alternate `0x20` block |
+| `0x800073ac` | `mcr p15,#3,r11,c15,c0,#3` | alternate `0x20` block |
+| `0x800073b4` | `mrc p15,#3,r11,c15,c0,#2` | alternate `0x20` block |
+| `0x800073bc` | `mcr p15,#3,r11,c15,c0,#2` | alternate `0x20` block |
+| `0x800073c4` | `mrc p15,#4,r11,c15,c0,#4` | selected |
+| `0x800073cc` | `mcr p15,#4,r11,c15,c0,#4` | selected |
+| `0x800073d4` | `mrc p15,#1,r11,c15,c0,#2` | common |
+| `0x800073dc` | `mcr p15,#1,r11,c15,c0,#2` | common |
+| `0x800073e4` | `mrc p15,#1,r11,c15,c0,#1` | common |
+| `0x800073ec` | `mcr p15,#1,r11,c15,c0,#1` | common |
+| `0x800073f4` | `mrc p15,#1,r11,c15,c2,#2` | common |
+| `0x800073fc` | `mcr p15,#1,r11,c15,c2,#2` | common |
+| `0x80007410` | `mcr p15,#1,r11,c15,c2,#0` | common constant write |
+| `0x80007418` | `mrc p15,#1,r11,c15,c0,#1` | common |
+| `0x80007420` | `mcr p15,#1,r11,c15,c0,#1` | common |
+| `0x80007428` | `mrc p15,#1,r11,c15,c3,#6` | common |
+| `0x80007430` | `mcr p15,#1,r11,c15,c3,#6` | common |
+| `0x80007438` | `mrc p15,#1,r11,c15,c0,#3` | common |
+| `0x80007448` | `mcr p15,#1,r11,c15,c0,#3` | common |
+
+With selector `0x10`, the unpatched static path selects 17 of them: eight reads and nine writes. For selector `0x20`, the six alternate instructions run and then join the common code. For selector `>=0x30`, the `0x800073c4/0x800073cc` pair is skipped. None of these facts establishes the hardware meaning of Apple S5L8950X registers on Krait.
+
+The tested v3 carrier replaced `0x800072fc` with a branch to a pre-cache callback and returned to Android after validating initial tables. It therefore did not execute the cache loops, any c15 instruction, SCTLR.M enable, or MMU-on virtual fetch. The post-MMU v1 carrier is designed to test the next step: it replaces `0x72fc`, bypasses the c15 block at `0x7378`, and intercepts the first instruction after the SCTLR/DSB/ISB sequence at `0x74b4`. Its meaning is limited to **skipped cache loops + skipped c15 block + MMU/cache enable + virtual callback fetch + five table assertions**. A future `aries.xnu=mm1` would not establish that the real cache-by-way sequence is safe on Krait.
+
+At the time this document was updated, the v1 `fastboot boot` transfer returned OKAY after a stock positive control, but no post-boot ADB state or status marker was collected. Treat that run as **unobserved/inconclusive**, not as pass or fail. No further device command is issued by this audit.
+
+## Exact CRn=c15 candidates outside the A32 entry
+
+All 32 entries below came from the mode-correct, nearest-symbol Thumb scan. They are path candidates in the listed ranges, not statements that normal cold boot reaches each path.
+
+| Function/range | VM addresses | Candidate path classification |
+| --- | --- | --- |
+| `_flush_dcache` (`0x800d3fb2–0x800d4eb2`) | `0x800d40c2`, `0x800d40d8`, `0x800d4210`, `0x800d4226`, `0x800d42aa`, `0x800d44e8`, `0x800d4724`, `0x800d490c` | Cache-maintenance helper. Direct callers include memory-object/page operations, `pmap_find_phys`, `cpu_broadcast_xcall`, and other flush helpers. The separate A32 code island at `0x8000540c` contains `BLX 0x800d424e` into this function, but it is not on the `LC_UNIXTHREAD` flow from `0x80007084` through `BX LR` at `0x80007518`. Conditional runtime path; not proven as an `arm_init` cold-start call. |
+| `_ml_get_wake_timebase` (`0x800d5b0c–0x800d8d24`) | `0x800d5c04`, `0x800d5c0c` | Wake/timebase path. Calls enter internal offsets or may use indirect paths; not proven to be part of the first `arm_init` continuation. Conditional runtime path. |
+| `_clock_interval_to_absolutetime_interval` (`0x800df18c–0x800e0f5c`) | `0x800dfe6e`, `0x800dfe74`, `0x800dfe7a`, `0x800dfe80`, `0x800dfe86`, `0x800dfe8c`, `0x800dfe92`, `0x800dfe96`, `0x800dfe9a`, `0x800dfe9e`, `0x800dfea2`, `0x800e0288`, `0x800e02a0`, `0x800e02a4` | Clock/time conversion helper with direct callers including IOKit timer-event and time-conversion routines. Path-specific; no evidence that any block is on the first reset-to-`arm_init` path. |
+| `_kdp_register_callout` (`0x800e0f5c–0x800e2dbc`) | `0x800e1906`, `0x800e1914`, `0x800e191a`, `0x800e1920`, `0x800e19a0`, `0x800e19aa`, `0x800e19b0`, `0x800e19b6` | Debugger/KDP callout-registration cluster. No direct `BL` to the symbol entry was found in the reproduced scan; indirect registration/control flow remains possible. Do not mark unreachable. |
+
+The two additional unlabelled A32 writes are `0x80002904: mcr p15,0,r0,c15,c10,#2` and `0x80002978: mcr p15,0,r0,c15,c14,#2`. Each sits in a short DSB/MCR/DSB/return helper-shaped sequence, but neither has an nlist symbol or direct caller in the reproduced symbol-bounded scan. They are unresolved entry candidates, not proven reachable or dead.
+
+`0x80365370` decodes as an `MRC2` only because the `_ZN14IOPMrootDomainD0Ev` symbol range spans a literal pool: the bytes are `0xfffffe1c`, reached after a return/NOP context. Treat it as data, not a privileged-register instruction. Two further skip-data `MRC2` candidates at `0x80329a58` (after an unconditional branch) and `0x8036a498` sit in suspect symbol gaps. They are retained in the raw candidate count, not the patch list.
+
+The 181 other default-scan occurrences use CRn=c9, CRm=c15; they are not the Apple CRn=c15 set above. Six unlabelled Thumb instructions at `0x800bf8b0`, `b8be`, `b8ca`, `b8d6`, `b8e2`, and `b8ec` also use c9/c15. They merit separate cache/PMU review if a later path reaches them, but must not be patched as though they were part of the entry's Apple c15 block.
+
+## Classification result and next work
+
+- **Entry A32 block:** exact branch conditions are known. The current MMU probe bypasses it wholesale. The c15 system-register semantics and the skipped cache-by-way loop remain unvalidated on Krait.
+- **Other named Thumb functions:** real decoded, path-specific candidates; they require call-path review as startup advances. Their mere presence does not justify an unconditional patch.
+- **Unlabelled helper sequences and skip-data MRC2s:** unresolved or likely data as stated above; no new patch based only on the decode.
+- **No further micro-checkpoint after `mm1`:** after a clear post-MMU result, audit the full route into Thumb `arm_init` and obtain continuing evidence that does not depend on returning to Android to rewrite ATAG. A verified external UART console is the primary plan; the board's HSL UART port/pads and electrical pinout must first be independently identified. Current ROM config indicates `ttyHSL0,115200,n8` and `CONFIG_SERIAL_MSM_HSL_CONSOLE`, but this does not prove an accessible or connected Mi 2S UART. Do not treat black screen, USB drop, fastboot OKAY, or a panic/reboot without a captured trace as continued execution.
+
+After an `arm_init` path is observable, the smallest platform plan is:
+
+1. **Establish the exact handoff data.** Same-version iBoot statically writes `boot_args.Revision=2`, places `DeviceTree` pointer/length at offsets `+0x30/+0x34`, and obtains `Version` from a SoC MMIO field at `0x3f500000` (actual value not yet known). Preserve those observed field offsets; do not invent a fixed version or tree length.
+2. **Build a deliberately small Aries ADT.** Use the existing N41 parser only to learn Apple ADT serialization/property types. Add root identity, `/chosen/memory-map`, `/cpus` with Krait identity/state, and a bounded memory description consistent with this tested boot's `physBase=0x84000000`, `memSize=0x03000000`. Add `arm-io` ranges and master interrupt-controller/timer nodes for APQ8064. Avoid Swift/S5L8950X nodes and the 16 Apple `MemoryMapReserved-*` placeholders from N41. Do not emit frequency properties until source and encoding are verified.
+3. **Add an explicit APQ8064 platform path.** Later ARM XNU shows `PE_init_platform`→`DTInit`/machine identify, reads `arm-io/ranges`, and maps the master interrupt-controller and timer `reg` entries. Its generic timer selector has no APQ8064 branch. A minimal port therefore needs a QCOM-specific identify/map path plus timer/decrementer callbacks, rather than labeling Aries as an Apple SoC. Linux 3.4.113 sources corroborate GICD/GICC `0x02000000/0x02002000`, MSM timer `0x0200a000`, DGT/GPT `6.75 MHz/32768 Hz`, and PPI `17/18`.
+4. **Use continuing observation.** Before dropping the Android return path, identify Mi 2S UART TX/RX/GND pads and electrical levels, capture the existing HSL console or add a minimal UART writer for `ttyHSL0` at `115200`, then retain the physical capture during `arm_init`/timer tests. The stock kernel config's serial-console support is evidence for a software interface, not proof that the test pads are known or accessible.
+
+Exact iOS 10 ADT property encoding, active PExpert call sites, GIC interrupt tuples/acknowledgement, `tbd_ops` timer callbacks, and UART pad/pinout remain blockers. The iPhone N41AP ADT and Swift timer ops cannot be reused unchanged. First objective after `mm1` is sustained, externally observable entry into Thumb `arm_init`; do not add more return-to-ATAG micro-checkpoints.

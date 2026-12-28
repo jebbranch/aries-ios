@@ -9,6 +9,7 @@ from the LC_UNIXTHREAD PC and should be reviewed directly.
 
 import argparse
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -21,6 +22,20 @@ N_STAB = 0xE0
 N_TYPE = 0x0E
 N_SECT = 0x0E
 N_ARM_THUMB_DEF = 0x0008
+
+ARM_COPROCESSOR_REGISTERS = re.compile(
+    r"^(?:mrc|mrc2|mcr|mcr2)\s+p15,\s*[^,]+,\s*[^,]+,\s*"
+    r"c(?P<crn>\d+),\s*c(?P<crm>\d+),\s*#?(?P<opc2>[^,]+)$",
+    re.IGNORECASE,
+)
+
+
+def coprocessor_registers(mnemonic: str, op_str: str):
+    """Return (CRn, CRm) for explicit MRC/MCR p15 operands, else None."""
+    match = ARM_COPROCESSOR_REGISTERS.fullmatch(f"{mnemonic} {op_str}")
+    if match is None:
+        return None
+    return int(match.group("crn")), int(match.group("crm"))
 
 
 def mach_info(data: bytes):
@@ -116,7 +131,16 @@ def scan_symbols(data: bytes, info: dict):
     )
     symbols = sorted(read_symbols(data, info), key=lambda symbol: symbol["addr"])
     symbols = [symbol for symbol in symbols if text["addr"] <= symbol["addr"] < text["addr"] + text["size"]]
-    totals = {"symbols": 0, "decoded_instructions": 0, "sdiv": 0, "udiv": 0, "mrc_p15": 0, "mcr_p15": 0, "mrc_mcr_p15_c15": []}
+    totals = {
+        "symbols": 0,
+        "decoded_instructions": 0,
+        "sdiv": 0,
+        "udiv": 0,
+        "mrc_p15": 0,
+        "mcr_p15": 0,
+        "mrc_mcr_p15_crn15": [],
+        "mrc_mcr_p15_crm15": [],
+    }
     for index, symbol in enumerate(symbols):
         if index + 1 < len(symbols):
             end = min(symbols[index + 1]["addr"], text["addr"] + text["size"])
@@ -142,12 +166,24 @@ def scan_symbols(data: bytes, info: dict):
                 totals["udiv"] += 1
             if mnemonic in ("mrc", "mrc2", "mrrc") and insn.op_str.lower().startswith("p15"):
                 totals["mrc_p15"] += 1
-                if "c15" in insn.op_str.lower():
-                    totals["mrc_mcr_p15_c15"].append({"address": insn.address, "instruction": f"{mnemonic} {insn.op_str}"})
+                registers = coprocessor_registers(mnemonic, insn.op_str)
+                if registers is not None:
+                    crn, crm = registers
+                    record = {"address": insn.address, "instruction": f"{mnemonic} {insn.op_str}"}
+                    if crn == 15:
+                        totals["mrc_mcr_p15_crn15"].append(record)
+                    if crm == 15:
+                        totals["mrc_mcr_p15_crm15"].append(record)
             elif mnemonic in ("mcr", "mcr2", "mcrr") and insn.op_str.lower().startswith("p15"):
                 totals["mcr_p15"] += 1
-                if "c15" in insn.op_str.lower():
-                    totals["mrc_mcr_p15_c15"].append({"address": insn.address, "instruction": f"{mnemonic} {insn.op_str}"})
+                registers = coprocessor_registers(mnemonic, insn.op_str)
+                if registers is not None:
+                    crn, crm = registers
+                    record = {"address": insn.address, "instruction": f"{mnemonic} {insn.op_str}"}
+                    if crn == 15:
+                        totals["mrc_mcr_p15_crn15"].append(record)
+                    if crm == 15:
+                        totals["mrc_mcr_p15_crm15"].append(record)
     return totals
 
 

@@ -45,6 +45,7 @@ from build_kernel_mmu_probe import (
     patch_flat as patch_mmu_probe_flat,
     patch_plan as build_mmu_patch_plan,
 )
+from audit_arm_kernelcache import coprocessor_registers
 
 
 def minimal_arm_macho():
@@ -98,6 +99,11 @@ def segmented_arm_macho():
 
 
 class KernelToolTests(unittest.TestCase):
+    def test_p15_register_census_separates_crn_from_crm(self):
+        self.assertEqual(coprocessor_registers("mrc", "p15, #1, r4, c15, c0, #2"), (15, 0))
+        self.assertEqual(coprocessor_registers("mcr", "p15, #0, r0, c9, c15, #3"), (9, 15))
+        self.assertIsNone(coprocessor_registers("ldr", "r0, [r1]"))
+
     def test_lzss_literal_and_back_reference(self):
         pos = 4096 - 18
         encoded = bytes([0b00000111, ord("a"), ord("b"), ord("c"), pos & 0xFF, ((pos >> 4) & 0xF0)])

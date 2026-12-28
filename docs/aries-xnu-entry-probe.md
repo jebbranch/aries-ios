@@ -24,7 +24,7 @@ At the iOS entry the payload supplies `r0=0x84000800` and `r1=r2=0`; the first a
 
 If an assertion fails, its `aries.xnu=e01` through `e06` marker identifies which check did not match. If Linux handoff validation or ATAG/token validation fails before XNU entry, the prefix directly chains to stock Android without any generated marker. Thus a successful Android return without a generated marker is inconclusive. The generated marker is not in the boot-image header.
 
-Even with that marker, the only demonstrated iOS activity would be: entered the iOS 10 A32 kernelcache and executed its initial boot-argument reads and page-table construction through the injected pre-cache checkpoint, with the listed table assertions passing. This does not test the APQ8064 cache-by-way operations, the remaining CPU-private register path, MMU enable, Thumb `arm_init`, ADT, timer/GIC, storage, rootfs or userland.
+The v3 branch is at `0x800072fc`, immediately before the cache maintenance loop. It jumps to the loader and skips `0x80007300–0x80007338` (Swift-geometry D-cache clean/invalidate), the later Krait c15 block, and SCTLR.M/C enable. The v3 run demonstrated iOS 10 A32 kernelcache entry, initial boot-argument reads, page-table construction and six matching assertions through that pre-cache checkpoint. It did not test the APQ8064 cache-by-way operations, the remaining CPU-private register path, MMU enable, virtual fetch, Thumb `arm_init`, ADT, timer/GIC, storage, rootfs or userland. The next post-MMU candidate is the entry-stage probe in [aries-xnu-mmu-probe.md](aries-xnu-mmu-probe.md); any `mm1` result would be explicitly limited to skipping the cache loop and c15 block.
 
 ## Build and validation completed
 
@@ -42,9 +42,9 @@ This positively confirms: ABOOT accepted and ran the enlarged carrier far enough
 
 The builder checks section bounds, 4-byte count, boot header, branch range, descriptor model, 16 KiB table alignment, physical range ordering, flat Mach-O identity and the branch-site instruction. Its ELF reader rejects relocation sections, and `.org 0x200` rejects a prefix too large to reach the checkpoint. The unit suite also exercises the candidate L1 write model and proves slot `0x840` retains the physical entry mapping.
 
-The host-side section arithmetic was independently checked: the enlarged kernel range ends at `0x81aec000`, before the unchanged ramdisk at `0x82200000`; the original zImage still starts at `0x80209000`; the appended flat payload source is `[0x806f9000,0x81aec000)`. ABOOT has not yet been tested with this 26 MiB kernel section, so its contiguous load and the absence of unreported ABOOT reservations remain device questions.
+The host-side section arithmetic and v3 run agree: the enlarged kernel range ends at `0x81aec000`, before the unchanged ramdisk at `0x82200000`; the original zImage still starts at `0x80209000`; the appended flat payload source is `[0x806f9000,0x81aec000)`. Reaching the generated checkpoint after copying the flat payload demonstrates ABOOT made that tested source span available. It does not establish a complete ABOOT reservation map outside the tested ranges.
 
-Required preflight for the first test is to rebuild the image from the pinned files, inspect its header and exact hashes, recheck Android identity, and run a fresh stock positive control in the same device session before the candidate. Fastboot acceptance, silence, a disconnected device, panic without a report, or Android return without the generated marker is not a passing checkpoint. No partition write is part of this test.
+The v3 run already had a same-session stock positive control. For a later candidate, rebuild from pinned files, inspect its header and hashes, recheck Android identity, and run a fresh stock positive control before it. Fastboot acceptance, silence, USB disappearance, a temporary serial, panic without a report, or Android return without the generated marker is not a passing checkpoint. No partition write is part of these tests.
 
 Rebuild the local carrier with:
 
