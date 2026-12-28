@@ -162,7 +162,7 @@ pre_marker_return:
         load32  r3, PHYS_BASE + STATE_OFFSET + 0x40
         ldmia   r3!, {r0-r2}
         ldmia   r3, {r4-r12, lr}
-        load32  r3, PHYS_BASE + XNU_CONTINUE_PHYS
+        load32  r3, XNU_CONTINUE_PHYS  @ Already a physical address (includes PHYS_BASE).
         bx      r3
 write_pre_marker:
         load32  r5, PHYS_BASE + STATE_OFFSET + 28

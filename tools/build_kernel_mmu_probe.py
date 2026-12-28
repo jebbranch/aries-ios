@@ -75,6 +75,30 @@ def patch_flat(flat: bytes) -> tuple[bytes, tuple[dict, ...]]:
     return bytes(result), plan
 
 
+def loader_definitions(image_span: int, source_offset: int, payload_size: int) -> dict[str, int]:
+    return {
+        "ZIMAGE_TOTAL_SIZE": image_span,
+        "TAGS_ADDRESS": TAGS,
+        "PAYLOAD_ADDRESS": KERNEL_LOAD + source_offset,
+        "KERNEL_WORD_COUNT": payload_size // 4,
+        "STOCK_ENTRY": KERNEL_LOAD + PAGE,
+        "VIRT_BASE": VIRT_BASE,
+        "PHYS_BASE": PHYS_BASE,
+        "MEM_SIZE": MEM_SIZE,
+        "TABLE_BASE": TABLE_BASE,
+        "TABLE_VA": TABLE_VA,
+        "IOS_ENTRY_PHYS": PHYS_BASE + 0x7084,
+        "STATE_OFFSET": STATE_OFFSET,
+        "BOOT_ARGS_OFFSET": BOOT_ARGS_OFFSET,
+        "PRE_CALLBACK_OFFSET": PRE_CALLBACK_OFFSET,
+        "MMU_CALLBACK_OFFSET": MMU_CALLBACK_OFFSET,
+        "MMU_EXIT_OFFSET": MMU_EXIT_OFFSET,
+        "XNU_CONTINUE_PHYS": PHYS_BASE + (XNU_CONTINUE - VIRT_BASE),
+        "HIGH_VECTOR_PTE_OFFSET": HIGH_VECTOR_PTE_OFFSET,
+        "MARKER_OFFSET": MARKER_OFFSET,
+    }
+
+
 def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
     if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
         raise ValueError("expected the known stock Aries RAM boot image")
@@ -108,27 +132,7 @@ def build(stock: bytes, macho: bytes, clang: str) -> tuple[bytes, dict]:
         raise ValueError("bootstrap table lacks 16 KiB alignment")
     if not (VIRT_BASE <= TABLE_VA and TABLE_VA + 0xA000 <= VIRT_BASE + MEM_SIZE):
         raise ValueError("table alias lies outside the XNU linear map")
-    prefix = assemble(clang, {
-        "ZIMAGE_TOTAL_SIZE": image_span,
-        "TAGS_ADDRESS": TAGS,
-        "PAYLOAD_ADDRESS": KERNEL_LOAD + source_offset,
-        "KERNEL_WORD_COUNT": len(payload) // 4,
-        "STOCK_ENTRY": KERNEL_LOAD + PAGE,
-        "VIRT_BASE": VIRT_BASE,
-        "PHYS_BASE": PHYS_BASE,
-        "MEM_SIZE": MEM_SIZE,
-        "TABLE_BASE": TABLE_BASE,
-        "TABLE_VA": TABLE_VA,
-        "IOS_ENTRY_PHYS": PHYS_BASE + 0x7084,
-        "STATE_OFFSET": STATE_OFFSET,
-        "BOOT_ARGS_OFFSET": BOOT_ARGS_OFFSET,
-        "PRE_CALLBACK_OFFSET": PRE_CALLBACK_OFFSET,
-        "MMU_CALLBACK_OFFSET": MMU_CALLBACK_OFFSET,
-        "MMU_EXIT_OFFSET": MMU_EXIT_OFFSET,
-        "XNU_CONTINUE_PHYS": PHYS_BASE + (XNU_CONTINUE - VIRT_BASE),
-        "HIGH_VECTOR_PTE_OFFSET": HIGH_VECTOR_PTE_OFFSET,
-        "MARKER_OFFSET": MARKER_OFFSET,
-    }, SOURCE)
+    prefix = assemble(clang, loader_definitions(image_span, source_offset, len(payload)), SOURCE)
     if struct.unpack_from("<12I", prefix) != (
         (0xE1A00000,) * 8 + (0xEA000002, 0x016F2818, 0, image_span)
     ) or struct.unpack_from("<5I", prefix, BOOT_ARGS_OFFSET) != (

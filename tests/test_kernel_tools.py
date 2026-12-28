@@ -37,11 +37,15 @@ from build_kernel_entry_probe import (
 from build_kernel_mmu_probe import (
     MMU_PATCH,
     PAGE as MMU_PROBE_PAGE,
+    PRE_CALLBACK_OFFSET as MMU_PRE_CALLBACK_OFFSET,
     PRE_PATCH,
     KRAIT_PATCH,
     PHYS_BASE as MMU_PROBE_PHYS_BASE,
+    SOURCE as MMU_PROBE_SOURCE,
     VIRT_BASE as MMU_PROBE_VIRT_BASE,
     XNU_CONTINUE,
+    assemble as assemble_mmu_loader,
+    loader_definitions as mmu_loader_definitions,
     patch_flat as patch_mmu_probe_flat,
     patch_plan as build_mmu_patch_plan,
 )
@@ -174,6 +178,35 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual((PRE_PATCH[2], XNU_CONTINUE), (0x80000240, 0x8000733C))
         self.assertEqual(KRAIT_PATCH[2], 0x8000744C)
         self.assertEqual(MMU_PATCH[2], 0x80000400)
+
+    def test_aries_mmu_probe_pre_checkpoint_returns_to_physical_continuation(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+        expected = MMU_PROBE_PHYS_BASE + XNU_CONTINUE - MMU_PROBE_VIRT_BASE
+        self.assertEqual(expected, 0x8400733C)
+        prefix = assemble_mmu_loader(
+            clang, mmu_loader_definitions(0x600000, 0x500000, 0x1400000), MMU_PROBE_SOURCE,
+        )
+        disassembler = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
+        start = MMU_PRE_CALLBACK_OFFSET
+        instructions = list(disassembler.disasm(
+            prefix[start:start + 0x80], start,
+        ))
+        matches = [
+            index
+            for index, instruction in enumerate(instructions[:-2])
+            if instruction.mnemonic == "movw" and instruction.op_str == "r3, #0x733c"
+            and instructions[index + 1].mnemonic == "movt"
+            and instructions[index + 1].op_str == "r3, #0x8400"
+            and instructions[index + 2].mnemonic == "bx"
+            and instructions[index + 2].op_str == "r3"
+        ]
+        self.assertEqual(len(matches), 1)
+        self.assertNotIn(b"\x3c\x73\x00\x08", prefix[:4])
 
     def test_aries_mmu_probe_flat_patches_only_guarded_sites(self):
         vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
