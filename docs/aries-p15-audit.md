@@ -66,7 +66,7 @@ With selector `0x10`, the unpatched static path selects 17 of them: eight reads 
 
 The tested v3 carrier replaced `0x800072fc` with a branch to a pre-cache callback and returned to Android after validating initial tables. It therefore did not execute the cache loops, any c15 instruction, SCTLR.M enable, or MMU-on virtual fetch. The post-MMU v1 carrier is designed to test the next step: it replaces `0x72fc`, bypasses the c15 block at `0x7378`, and intercepts the first instruction after the SCTLR/DSB/ISB sequence at `0x74b4`. Its meaning is limited to **skipped cache loops + skipped c15 block + MMU/cache enable + virtual callback fetch + five table assertions**. A future `aries.xnu=mm1` would not establish that the real cache-by-way sequence is safe on Krait.
 
-At the time this document was updated, the v1 `fastboot boot` transfer returned OKAY after a stock positive control, but no post-boot ADB state or status marker was collected. Treat that run as **unobserved/inconclusive**, not as pass or fail. No further device command is issued by this audit.
+The first v1 transfer returned fastboot OKAY without an immediate observation. A later same-image run after a stock control returned Android to completion with the original `user_debug=31` and no generated marker; it is **inconclusive** for the MMU path. v2 only relaxes the IRQ/FIQ entry guard and must be evaluated as a new carrier after its own stock control.
 
 ## Exact CRn=c15 candidates outside the A32 entry
 

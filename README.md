@@ -4,7 +4,7 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。v3 在设备上输出 `aries.xnu=pt1`，证明 iOS A32 入口和初始页表检查执行；26,099,712 字节 kernel section 已在该 carrier 上运行到 marker。post-MMU v1 离线镜像 SHA-256 为 `3cc4aebaf1e6fe40ad9d4d4925ed15505343f659d519190bd31c30ad50e025a1`；它曾获 fastboot OKAY，但尚无设备端状态/marker 观测，结果 inconclusive。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
+已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。v3 证明 A32 入口和初始页表检查执行；26,099,712 字节 kernel section 已在该 carrier 上运行到 marker。post-MMU v1 两次都返回 Android；第二次达到 `sys.boot_completed=1`，但无 `pre`/MMU marker，结论 inconclusive。v2 只放宽 IRQ/FIQ handoff guard，离线 hash 为 `65bb5bac937652e267e41f32d72ff0130fe9d074632581e3219244e5a1feb38f`。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
@@ -12,7 +12,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  v3 已验证 kernelcache A32 入口和初始页表检查；post-MMU v1 获 fastboot OKAY，但无 marker/ADB 观测；尚未确认 Thumb `arm_init` 或正常 XNU 初始化。
+  v3 已验证 kernelcache A32 入口和初始页表检查；post-MMU v1 返回完整 Android 但没有 marker；尚未确认 MMU 过渡、Thumb `arm_init` 或正常 XNU 初始化。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -107,7 +107,7 @@
 
 ## 当前状态
 
-当前 **P2 已验证 iOS kernelcache 入口与初始页表**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 入口，检查 `0x854093c0` 的高向量 PTE 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。post-MMU v1 是入口阶段最后一个 checkpoint 候选：它跳过 cache-by-way 循环和 Krait c15 块，在 SCTLR.M/C 与 DSB/ISB 后测试 identity/linear aliases；fastboot OKAY 后没有采到设备端结果，故 inconclusive。完整边界见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)，全内核 c15 分类和后续 arm_init/ADT/QCOM timer 路线见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
+当前 **P2 已验证 iOS kernelcache 入口与初始页表**：v3 在 serial `433a63de` 上检查高向量 PTE 后写出 `aries.xnu=pt1` 并回完整 Android。post-MMU v1 两次回 Android；第二次 boot ID `9474c284-1b9b-477b-a49b-f950ff7ea133` 达到 `sys.boot_completed=1`，但命令行仍是原 `user_debug=31`，没有 generated marker，所以没有证据说它到过 pre 或 post-MMU callback。v2 放宽 IRQ/FIQ entry guard 后待同轮 stock 对照重试。完整边界见 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)，全内核 c15 分类和 arm_init/ADT/QCOM timer 路线见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 

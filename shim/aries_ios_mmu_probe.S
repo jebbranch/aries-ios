@@ -20,9 +20,6 @@ probe_entry:
         mrs     r12, cpsr
         mov     r11, sp                @ Restore the original physical Linux stack.
         cpsid   if
-        and     r4, r12, #0xc0
-        cmp     r4, #0xc0              @ Linux handoff keeps IRQ and FIQ masked.
-        bne     chain_stock
         and     r4, r12, #0x1f
         cmp     r4, #0x13               @ Require the Linux SVC handoff.
         bne     chain_stock
@@ -114,6 +111,7 @@ copy_shim:
         mrc     p15, 0, r9, c2, c0, 2
         mrc     p15, 0, r10, c1, c0, 0
         stmia   r5!, {r7-r10}           @ TTBR0, TTBR1, TTBCR, SCTLR.
+        orr     r12, r12, #0xc0         @ Return to Linux with IRQ/FIQ still masked.
         str     r12, [r5, #4]           @ State +0x20: original CPSR.
         mrc     p15, 0, r7, c3, c0, 0
         str     r7, [r5, #8]            @ DACR.

@@ -21,7 +21,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配思路；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-启动链路已用 RAM-only v3 进入 iOS 10.3.4 A32 kernelcache，并在初始页表/高向量 PTE 检查通过后回到 stock Android；26,099,712-byte kernel section 已在该 carrier 上实际运行。post-MMU v1 经一次 stock 对照后 fastboot 返回 OKAY，但没有取得 ADB/marker 结果，不能当作 MMU checkpoint 通过或失败。这**不等于**被跳过的 cache/c15 路径、Thumb `arm_init`、ADT、驱动或用户态已验证。全程不写任何分区。
+启动链路已用 RAM-only v3 进入 iOS 10.3.4 A32 kernelcache，并在初始页表/高向量 PTE 检查通过后回到 stock Android；26,099,712-byte kernel section 已在该 carrier 上实际运行。post-MMU v1 返回 Android 并达到 boot_completed，但没有 generated marker，结果 inconclusive；v2 调整 guard 后还未运行。这**不等于**被跳过的 cache/c15 路径、Thumb `arm_init`、ADT、驱动或用户态已验证。全程不写任何分区。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -129,7 +129,7 @@ fastboot -s 433a63de boot <out.img>
 - **内核基线**：`xnu-3789.70.16` / `xnu-3248.60.10` 无 ARM 目录；`xnu-4903.270.47` 仅作 ARM32 代码参考（`ARMA7` 走 ARMv7k/WatchOS 分支，无 aries/Krait 配置）。详见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
 - **启动链**：v3 在 serial `433a63de` 上执行 iOS 10.3.4 A32 kernelcache 入口和初始页表写入；读取/比较高向量 PTE `0x854093c0 == 0x84004412` 后写出 `aries.xnu=pt1`，再回 Android 并达到 `sys.boot_completed=1`。v1/v2 结论与修复经过、26,099,712-byte kernel section、逐轮启动日志见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。这不验证被跳过的 cache-maintenance loop、MMU-on 虚拟取指、Thumb `arm_init`、ADT 或正常 XNU 初始化。**从未执行 flash 或 erase**。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
-- **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、MMU-on probe 的设备端 marker、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。v3 的 `pt1` 是真实 kernelcache 入口/初始页表证据；post-MMU v1 只收到了 fastboot OKAY，设备结果未观察。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
+- **未验证（不要当已完成）**：真实 cache-maintenance 路径在 Krait 上是否安全、post-MMU marker、MMU 开启后能否继续进入 Thumb `arm_init`、Aries ADT、APQ8064 GIC/timer、storage/display/touch 驱动、rootfs 和用户态。v3 的 `pt1` 是真实 kernelcache 入口/初始页表证据；post-MMU v1 返回 Android 但无 generated marker，结果 inconclusive；v2 还未运行。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会覆盖物理 PC 恒等项，已否定。详见 `docs/aries-xnu-entry-probe.md`、`docs/aries-xnu-mmu-probe.md` 和 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
 
 ## 6. 环境与工具
 
