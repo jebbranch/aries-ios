@@ -26,4 +26,12 @@ python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.ma
 python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.macho --window-address 0x80007378 --window-bytes 208
 ```
 
+## Krait entry branch
+
+The running Aries reports CPU implementer `0x51`, variant `0x1`, part `0x06f`, revision `0`. In the kernelcache entry, the MIDR is read at `0x8000735c`; the code clears MIDR bits `7:4` and `19:16`, rotates the value by 16, ORs it with the original, and masks to eight bits. For these CPU fields this yields selector `0x10` (variant in the high nibble, revision in the low nibble).
+
+That statically selects the non-`0x20` path at `0x80007370`, then the `<0x30` branch at `0x80007388`. It executes the pair at `0x80007378`/`0x80007380` (`MRC/MCR p15, op1=3, c15, c0, opc2=3`), the pair at `0x800073c4`/`0x800073cc` (`MRC/MCR p15, op1=4, c15, c0, opc2=4`), and then the common c15 sequence from `0x800073d4` through `0x80007448`. The alternate selector-`0x20` setup at `0x80007394–0x800073c0` is skipped; the selector-`>=0x30` branch that skips the `0x800073c4` pair is also not taken for these reported Krait fields.
+
+This narrows review to the executed Krait branch but does not make its private registers safe: APQ8064/Krait semantics for those `p15,c15` accesses remain unverified. Do not NOP them as a group without establishing which cache, SMP, coherency, or power-control behavior each operation supplies.
+
 The extracted artifacts are kept under `firmware/extracted/` and ignored by the project. The original IPSW is also ignored; only its published checksum and audit metadata belong in project documentation.

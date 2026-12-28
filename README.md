@@ -4,7 +4,7 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照；旧 ABOOT 已用精确序列号 `433a63de` 接受标准 RAM 启动，并重新启动同一 Android 7.1.2 ROM。`tools/aries_chainprobe.py` 可离线在匹配的 PIC zImage 前增加一个 4 KiB ARMv7 无状态链式跳转探针；它保留原内核和 ramdisk，沿用原 cmdline 并加上 `aries.ram_probe=a32-chain-v1` 标记。探针镜像也已 RAM 启动；设备以该标记完成同一 Android 内核和用户态启动。GitHub Actions #7 已通过；后续自动 runner 仅由 kernel/patch 路径变化触发，也可手动启动。探针不是 iOS SHIM，也不会改写任何分区。IPSW/kernelcache 不上传 artifact。
+当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。Mi 2S 当前 ROM 的 boot 分区已只读复制为正对照。旧 ABOOT 的 RAM-only 路径已验证三次：stock 正对照、链入原 Android zImage、以及 relocated staging/ATAG 自报探针；第三次在 `0x81600000` 写出 `aries.probe=1` 后完整回到 Android。iOS kernelcache 本身仍未进入。GitHub Actions #7 已通过；后续自动 runner 仅由 kernel/patch 路径变化触发，也可手动启动。所有 RAM 镜像都未写入分区。IPSW/kernelcache 不上传 artifact。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
@@ -102,11 +102,11 @@
 - `tools/aries_bootimg.py` 按 aries 的 2 KiB page、`0x80200000` base 和 ramdisk offset 构造/检查旧式 Android boot image v0；它只验证容器布局，不证明 kernel payload 可执行。
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
-截至目前读取了设备属性、查询 fastboot 变量，并只读复制了当前 boot 分区作正对照；用同一序列号进行两次标准 RAM-only `fastboot boot` 和几次普通模式重启。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载和写入其文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
+截至目前读取了设备属性、查询 fastboot 变量，并只读复制了当前 boot 分区作正对照；用同一序列号进行了三次标准 RAM-only `fastboot boot` 和几次普通模式重启。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载和写入其文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
 
 ## 当前状态
 
-当前只到 **P2 入口准备前**：设备事实、iPhone 5 kernelcache 静态审计、v0 boot image 打包/检查器和 4 KiB A32 链式探针均已离线验证；ABOOT 已确认接受标准 RAM boot 镜像并启动原 Android ROM（正对照 + 探针各一次）。
+当前只到 **P2 入口准备前**：设备事实、iPhone 5 kernelcache 静态审计、v0 boot image 打包/检查器和两个 A32 RAM-only 探针均已验证；relocated probe 在 `0x81600000` 自报后完成 Android 启动。尚未进入 iOS kernelcache。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
