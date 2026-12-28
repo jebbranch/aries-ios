@@ -59,6 +59,20 @@ The local Apple Device Tree `DeviceTree.n41ap` describes `arm-io,s5l8950x`, Swif
 
 The platform-expert boundary is wider than a tree parser. In the later ARM XNU reference, [`pe_arm_map_interrupt_controller`](https://github.com/apple-oss-distributions/xnu/blob/xnu-4903.270.47/pexpert/arm/pe_identify_machine.c#L546-L584) expects a master interrupt-controller entry and a timer entry under `arm-io`, each with `reg` offsets interpreted relative to the SoC `ranges` base. [`pe_arm_init_timer`](https://github.com/apple-oss-distributions/xnu/blob/xnu-4903.270.47/pexpert/arm/pe_identify_machine.c#L602-L697) only selects timer operations for a list of known Apple/BCM device types; an unknown type returns without configuring a timer. The exact iOS 10 kernelcache contains the relevant `arm-io`, `device_type`, `ranges`, and clock-property strings, although its stripped ARM symbols do not identify the exact call graph. Aries already has independently documented APQ8064 GIC/timer addresses, but that does not make the Apple timer routines compatible with them. A real kernel patch must provide an APQ8064 interrupt/timer path (or an evidence-backed safe early-boot bypass) in addition to an Aries ADT.
 
+The APQ8064 reference values are specific enough to define that patch interface. The Linux 3.4.113 Aries board files map GIC distributor `0x02000000`, GIC CPU interface `0x02002000`, and MSM timer base `0x0200a000`; `timer.c` places GPT at timer base `+0x4` and DGT at `+0x24`, uses `DGT_CLK_CTL` at `+0x34` with divide-by-four, and assigns DGT `6,750,000 Hz` and GPT `32,768 Hz` for APQ8064. Its IRQ header assigns the debug timer to PPI `17` and general-purpose timer to PPI `18`. These are source-derived inputs for a QCOM implementation, not proof that Apple `tbd_ops` or FIQ acknowledgements already match.
+
+| Aries Linux source item | Value / contract |
+| --- | --- |
+| [`msm_iomap-8960.h`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/mach-msm/include/mach/msm_iomap-8960.h) GICD / GICC | `0x02000000` / `0x02002000` |
+| Same header timer base / TMR0 | `0x0200a000` / `0x0208a000` |
+| [`timer.c`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/mach-msm/timer.c) GPT / DGT base offset | `+0x4` / `+0x24` |
+| Timer register offsets | match `+0x00`, count `+0x04`, enable `+0x08`, clear `+0x0c`, status `+0x88`, DGT clock control `+0x34` |
+| APQ8064 DGT/GPT rates | `6,750,000 Hz` / `32,768 Hz` |
+| [`irqs-8960.h`](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/mach-msm/include/mach/irqs-8960.h) timer PPIs | debug/DGT `17`; GP/GPT `18` |
+| XNU timer callback interface | `tbd_ops`: FIQ handler, get decrementer, set decrementer; [later ARM XNU declaration](https://github.com/apple-oss-distributions/xnu/blob/xnu-4903.270.47/osfmk/arm/machine_routines.h#L249-L256) |
+
+The remaining implementation work is not just filling these addresses into an ADT: a QCOM-specific `tbd_ops`/interrupt acknowledgement path must be reconciled with the iOS 10 binary's actual `PE_init_platform` path. The open XNU 4903 implementation is guidance only because the iOS 10 ARM source is not public.
+
 ## Segment flattening
 
 The Mach-O file is not a flat memory image. After `__DATA`, its remaining segments use a consistent `0x56000` file-to-VM displacement. For example, `__KLD` has file offset `0x400000` but VM address `0x80457000`; `__PRELINK_INFO` has file offset `0x12eb000` but VM address `0x81342000`. Copying the whole file to `0x80001000` would place these segments too low.
