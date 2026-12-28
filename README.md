@@ -108,4 +108,6 @@
 
 当前只到 **P2 入口准备前**：设备事实、iPhone 5 kernelcache 静态审计、v0 boot image 打包/检查器和 4 KiB A32 链式探针均已离线验证；ABOOT 已确认接受标准 RAM boot 镜像并启动原 Android ROM（正对照 + 探针各一次）。
 
-尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、iOS `boot_args`、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
+本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
+
+尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、完整 iOS `boot_args` 和 Aries 内存/carveout 图、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md)、[docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
