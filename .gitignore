@@ -10,3 +10,6 @@
 /firmware/kernelcache*
 /firmware/rootfs*
 /firmware/DeviceTree*
+
+# Local workbuddy workspace memory, not for the public repo.
+/.workbuddy/
