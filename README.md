@@ -106,10 +106,12 @@
 
 ## 当前状态
 
-当前只到 **P2 入口准备前**：设备事实、iPhone 5 kernelcache 静态审计、v0 boot image 打包/检查器和两个 A32 RAM-only 探针均已验证；relocated probe 在 `0x81600000` 自报后完成 Android 启动。尚未进入 iOS kernelcache。
+当前从 **P2 入口准备前推进到首个 iOS 入口检查点待测**：旧 `physBase=0x80200000` 布局已按 iOS 10.3.4 页表写入顺序否决，新的 RAM-only carrier 在离线构建和镜像检查中通过。它准备把 iPhone 5 kernelcache 交给 A32 入口，在初始页表构造完成、MMU 开启前自报并回 Android。ABOOT 对 26 MiB kernel section 的连续装载、该 iOS 入口检查点和之后的正常 XNU 启动都还没有真机证据。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 已在 `433a63de` 上通过：它在 `0x81600000` 执行、改写 ATAG marker，链回原 Android zImage 并到达 `sys.boot_completed=1`。这验证了 staging 地址可执行和回链，尚未验证 iOS kernelcache 的 `virtBase/physBase`、Apple Device Tree 或内核入口。详细内存图、段布局和测试记录见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
 
-尚未开始/验证：Mi 2S shim 本体、kernelcache 的 `p15 c15` 启动绕过、完整 iOS `boot_args`/Apple Device Tree 接口、页表与 staging 内部布局、GIC/timer/storage/display/touch 驱动、iOS rootfs 与用户态。风险与下一步见 [AGENTS.md](AGENTS.md)、[docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) 与 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。
+当前离线候选、阶段定义和通过/失败判据见 [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。它不代表 MMU 切换、PExpert、APQ8064 的 GIC/timer、存储/显示驱动、rootfs 或 iOS 用户态已经适配。
+
+The first iOS entry and page-table checkpoint carrier is documented in [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md).

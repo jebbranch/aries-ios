@@ -28,6 +28,7 @@ from aries_staging_probe import (
     build as build_aries_staging_probe,
 )
 from patch_aries_kernelcache import a32_branch as encode_aries_a32_branch
+from build_kernel_entry_probe import make_table_model
 
 
 def minimal_arm_macho():
@@ -118,6 +119,18 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(encode_aries_a32_branch(0x80007378, 0x8000744C), 0xEA000033)
         with self.assertRaisesRegex(ValueError, "out of range"):
             encode_aries_a32_branch(0x10000000, 0x20000000)
+
+    def test_aries_xnu_candidate_preserves_entry_identity_mapping(self):
+        old_layout = make_table_model(0x80000000, 0x80200000, 0x03000000, 0x80207084)
+        self.assertEqual(old_layout[0x802], 0x80410402)  # The linear write clobbers identity.
+        table = make_table_model(0x80000000, 0x84000000, 0x03000000, 0x84007084)
+        self.assertEqual(table[0x800], 0x84010402)
+        self.assertEqual(table[0x82F], 0x86F10402)
+        self.assertEqual(table[0x840], 0x84010402)
+        self.assertEqual(table[0xFFF], 0x85409001)
+        self.assertEqual((0x84004000 | 0x412), 0x84004412)
+        with self.assertRaisesRegex(ValueError, "whole 1 MiB"):
+            make_table_model(0x80000000, 0x84001000, 0x03000000, 0x84007084)
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:

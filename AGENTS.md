@@ -76,6 +76,7 @@ xcrun clang -target armv7-apple-ios10 -mcpu=krait \
 python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.macho
 python3 tools/aries_bootimg.py inspect out/boot-probe/aries-a32-chain-v1.img
 python3 tools/aries_chainprobe.py out/boot-probe/installed-android-boot.img -o <out.img>
+python3 tools/build_kernel_entry_probe.py out/boot-probe/installed-android-boot.img firmware/extracted/kernelcache.iphone5.macho -o out/boot-probe/aries-xnu-tables-v1.img
 
 # 真机（必须显式 -s，并先核对 product=MSM8960）
 bash tools/aries_device_inventory.sh               # ADB 只读采集
@@ -126,7 +127,7 @@ fastboot -s 433a63de boot <out.img>
 - **内核基线**：`xnu-3789.70.16` / `xnu-3248.60.10` 无 ARM 目录；`xnu-4903.270.47` 仅作 ARM32 代码参考（`ARMA7` 走 ARMv7k/WatchOS 分支，无 aries/Krait 配置）。详见 [docs/kernel-baseline.md](docs/kernel-baseline.md)。
 - **启动链**：ABOOT 已接受标准 v0 RAM 镜像（3 次：stock repack 正对照、A32 链式探针、relocated staging/ATAG 自报探针）。第三次在 `0x81600000` 执行并写出 `aries.probe=1`，随后同一 Android 内核到达 `sys.boot_completed=1`，boot_id `219720bb-4d5e-48ea-9d9b-27c549ff1ea4`。首个 A32 链式探针的 boot_id 是 `f7de0c38-…`。boot 分区只读副本 31,457,280 字节，SHA-256 `6d5d494d…5b447da`；header 参数 page 2048 / kernel `0x80208000` / ramdisk `0x82200000` / tags `0x80200100`。**从未执行 flash 或 erase**。详见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md) 和 [docs/aries-staging-probe.md](docs/aries-staging-probe.md)。
 - **板级地址**：GIC distributor `0x02000000`、CPU interface `0x02002000`、MSM timer `0x0200A000`、TMR0 `0x0208A000`；DGT 6.75 MHz / GPT 32,768 Hz；SDCC1 内部 eMMC、SDCC3 外置卡。来自第三方 board files，**只是参考，用前独立复核**。详见 [docs/aries-hardware.md](docs/aries-hardware.md)。
-- **未验证（不要当已完成）**：进入/适配 iPhone 5 kernelcache、iOS `boot_args`、Krait 的 `p15 c15` 替代/绕过、GIC/timer/storage/display/touch 驱动、rootfs 挂载、iOS 用户态。docs 中“fastboot boot 未测试 / 不支持”的说法早于 2026-12-28 的 RAM boot 结论，以后者为准。
+- **未验证（不要当已完成）**：进入/适配 iPhone 5 kernelcache、iOS `boot_args`、Krait 的 `p15 c15` 替代/绕过、GIC/timer/storage/display/touch 驱动、rootfs 挂载、iOS 用户态。低地址 `virtBase=0x80000000` / `physBase=0x80200000` 会因线性映射覆盖物理 PC 恒等项而失败；离线诊断镜像用 `physBase=0x84000000` 测到页表构造检查点，尚未做真机验证。详见 `docs/aries-xnu-entry-probe.md`。docs 中“fastboot boot 未测试 / 不支持”的说法早于 2026-12-28 的 RAM boot 结论，以后者为准。
 
 ## 6. 环境与工具
 
@@ -142,7 +143,7 @@ fastboot -s 433a63de boot <out.img>
 - 测试：`python3 -m unittest discover -s tests -v`；shell 语法 `bash -n`；Python 语法 `py_compile`；交叉编译探针见 §2。
 - CI（`.github/workflows/ci.yml`）：push `main` / PR 仅当改动命中 `kernel/**`、`patches/**`、`kernel-patches/**`、`shim/kernel/**`、`tools/build_kernel*`、`tools/apply_kernel_patches*`，也可 `workflow_dispatch` 手动触发。Job 在 `macos-15` 上跑单测、ARMv7 交叉编译、脚本语法和本地 kernelcache 审计（CI 不含固件，缺文件时跳过审计）。当前公开 XNU 源码缺 iOS 10 ARM32 内核构建输入，所以 workflow 还没有完整 kernel build 步骤。
 - CI 拉源码走 GitHub tarball API 快照；`Job is waiting for a hosted runner` 表示尚未开始构建，先看日志，不要乱改代码。本地 preflight 全过再推。
-- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`aries_staging_probe.py`（relocated A32/ATAG self-report probe）、`flatten_iphone_kernelcache.py`（Mach-O segments → VM-layout flat blob）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`。
+- 工具清单：`adt.py`（Apple ADT/IM4P dump，来自 marble）、`fdt_dump.py`（Linux DTB → DTS-like，来自 marble）、`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py`（4 KiB A32 链式探针）、`aries_staging_probe.py`（relocated A32/ATAG self-report probe）、`build_kernel_entry_probe.py`（iOS 入口/页表检查点 RAM carrier）、`patch_aries_kernelcache.py`（有 SHA 和指令保护的 Krait 分支候选）、`flatten_iphone_kernelcache.py`（Mach-O segments → VM-layout flat blob）、`aries_device_inventory.sh`（ADB 只读采集）、`fastboot-aries-getvar.sh`（fastboot 只读白名单查询）、`extract_iphone_kernelcache.py`、`inspect_kernelcache.py`、`audit_arm_kernelcache.py`。
 
 ## 7. 目录与产物
 
