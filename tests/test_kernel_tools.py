@@ -1,5 +1,7 @@
 import hashlib
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from extract_iphone_kernelcache import lzss_decode
 from inspect_kernelcache import inspect_macho
 from aries_bootimg import build as build_aries_bootimg, inspect as inspect_aries_bootimg
+from aries_chainprobe import MARKER, PREFIX_SIZE, build as build_aries_chainprobe
 
 
 def minimal_arm_macho():
@@ -78,6 +81,42 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(report["cmdline"], "console=ttyHSL0,115200,n8 root=/dev/ram0")
         self.assertTrue(report["padding_valid"])
         self.assertFalse(report["kernel_payload_executable"])
+
+    def test_aries_chainprobe_wraps_a_position_independent_zimage(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source_path = Path(temporary) / "stock-aries-boot.img"
+            source_kernel = bytearray(0x2000)
+            struct.pack_into("<III", source_kernel, 36, 0x016F2818, 0, len(source_kernel))
+            source_ramdisk = b"\x1f\x8b\x08fixture ramdisk"
+            build_aries_bootimg(
+                bytes(source_kernel), source_ramdisk, source_path,
+                command_line="console=ttyHSL0,115200,n8 androidboot.hardware=aries",
+            )
+
+            result, report = build_aries_chainprobe(source_path.read_bytes(), clang)
+
+        kernel_size = len(source_kernel)
+        wrapped_size = kernel_size + PREFIX_SIZE
+        self.assertEqual(report["entry_address"], "0x80208000")
+        self.assertEqual(report["chained_zimage_address"], "0x80209000")
+        self.assertEqual(result[2048 + PREFIX_SIZE:2048 + wrapped_size], source_kernel)
+        self.assertEqual(
+            result[2048 + 32:2048 + 48],
+            struct.pack("<IIII", 0xEA0003F6, 0x016F2818, 0, PREFIX_SIZE + kernel_size),
+        )
+        self.assertEqual(struct.unpack_from("<I", result, 8)[0], wrapped_size)
+        self.assertIn(MARKER, result[64:576])
+        self.assertIn(b"androidboot.hardware=aries", result[64:576])
+        inspected = inspect_aries_bootimg(result)
+        self.assertEqual(inspected["kernel_size"], wrapped_size)
+        self.assertEqual(inspected["ramdisk_sha256"], hashlib.sha256(source_ramdisk).hexdigest())
 
 
 if __name__ == "__main__":
