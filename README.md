@@ -51,4 +51,4 @@
 - `tools/aries_bootimg.py` 按 aries 的 2 KiB page、`0x80200000` base 和 ramdisk offset 构造/检查旧式 Android boot image v0；它只验证容器布局，不证明 kernel payload 可执行。
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
-截至目前只读取设备属性/分区链接、查询 fastboot 变量，并在 recovery 与系统间普通重启；没有刷写、擦除或修改任何设备分区。曾有一次未带 `-s` 的 fastboot 查询/重启，操作时列表仅有一个 fastboot 设备；之后已改成显式序列号和拒绝歧义目标的只读脚本。
+截至目前读取了设备属性、查询 fastboot 变量，并只读复制了当前 boot 分区作正对照；用同一序列号进行两次标准 RAM-only `fastboot boot` 和几次普通模式重启。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载和写入其文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
