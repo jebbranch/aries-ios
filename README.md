@@ -4,7 +4,7 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计，并确认 Xcode Clang 可以编译 ARMv7/Krait smoke object；完整 SHIM 和 boot image 尚未实现。GitHub Actions 配置在 [.github/workflows/ci.yml](.github/workflows/ci.yml)，会跑解析器测试和 ARMv7 编译检查，禁止把 IPSW/kernelcache 放进 artifact。要实际触发 Actions，需要先把这个本地目录连到项目的 GitHub remote。
+当前已完成 iOS 10.3.4 kernelcache 结构/入口静态审计、Xcode Clang ARMv7/Krait smoke compile，以及 Android boot image v0 打包/检查器；builder 已与 AOSP `mkbootimg.py` 做逐字节 fixture 对照。真正的 ARMv7 启动 SHIM 还未实现，不能把 raw kernelcache 填进去试启动。GitHub Actions run 4 已通过；CI 用 GitHub source archive 获取 SHA-256 commit，绕开 checkout 的对象格式冲突。IPSW/kernelcache 不上传 artifact。
 
 ## 已确认的设备事实
 
@@ -40,7 +40,7 @@
 
 1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
 2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. 为 kernelcache 的 Apple `p15 c15` 初始化写出明确的 Krait 替代/绕过策略，再完成 SHIM 和 Android boot image builder；本机编译遇到工具链差异时走 GitHub Actions。
+3. 为 kernelcache 的 Apple `p15 c15` 初始化写出明确的 Krait 替代/绕过策略，再实现兼容 Linux ARM 入口约定的 32 位 shim；将它与 kernelcache 的 boot_args 适配后再用 `tools/aries_bootimg.py` 打包。
 4. 离线产物检查通过后，才用序列号 `433a63de` 验证 RAM-only `fastboot boot`。
 
 ## 从 marble-ios 复用的通用工具
@@ -48,6 +48,7 @@
 - `tools/adt.py` 来自 `marble-ios/work/xnu-gh/scripts/adt.py`，已直接用于 dump 本地 iPhone 5 `N41AP` Apple Device Tree；它处理 Apple ADT/IM4P，不是 Linux FDT。
 - `tools/fdt_dump.py` 来自 `marble-ios/scripts/fdt_dump.py`，用于今后从 Mi 2S Android boot image 提取 Linux DTB 后输出 DTS-like 文本；目前还没有 Aries Linux DTB 输入。
 - `tools/aries_device_inventory.sh` 是 Aries 专用重写，ADB 全程绑定 `433a63de`、确认 MI 2S/aries 后才采集，不运行 `su`、不重启、不读分区内容、不保存序列号。
+- `tools/aries_bootimg.py` 按 aries 的 2 KiB page、`0x80200000` base 和 ramdisk offset 构造/检查旧式 Android boot image v0；它只验证容器布局，不证明 kernel payload 可执行。
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
 截至目前只读取设备属性/分区链接、查询 fastboot 变量，并在 recovery 与系统间普通重启；没有刷写、擦除或修改任何设备分区。曾有一次未带 `-s` 的 fastboot 查询/重启，操作时列表仅有一个 fastboot 设备；之后已改成显式序列号和拒绝歧义目标的只读脚本。

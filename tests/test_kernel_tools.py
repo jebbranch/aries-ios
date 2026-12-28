@@ -1,5 +1,7 @@
+import hashlib
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -8,6 +10,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from extract_iphone_kernelcache import lzss_decode
 from inspect_kernelcache import inspect_macho
+from aries_bootimg import build as build_aries_bootimg, inspect as inspect_aries_bootimg
 
 
 def minimal_arm_macho():
@@ -48,6 +51,33 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(result["entry_file_offset"], 0)
         self.assertEqual(result["segments"][0]["name"], "__TEXT")
         self.assertEqual(result["uuid"], bytes(range(16)).hex())
+
+    def test_aries_bootimg_v0_roundtrip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "aries-boot.img"
+            kernel = bytes(range(251)) * 7
+            ramdisk = b"ramdisk fixture"
+            build_aries_bootimg(
+                kernel,
+                ramdisk,
+                output,
+                command_line="console=ttyHSL0,115200,n8 root=/dev/ram0",
+            )
+            image = output.read_bytes()
+            report = inspect_aries_bootimg(image)
+        self.assertEqual(
+            hashlib.sha256(image).hexdigest(),
+            "c7a7d025f1169f4db37649097101d2836fd319090cf74bcc500a14e20e90321d",
+        )
+        self.assertEqual(report["board_name"], "aries")
+        self.assertEqual(report["header_version"], 0)
+        self.assertEqual(report["page_size"], 2048)
+        self.assertEqual(report["kernel_address"], "0x80208000")
+        self.assertEqual(report["ramdisk_address"], "0x82200000")
+        self.assertEqual(report["tags_address"], "0x80200100")
+        self.assertEqual(report["cmdline"], "console=ttyHSL0,115200,n8 root=/dev/ram0")
+        self.assertTrue(report["padding_valid"])
+        self.assertFalse(report["kernel_payload_executable"])
 
 
 if __name__ == "__main__":
