@@ -16,11 +16,11 @@ At this point the processor still fetches using physical-address-numbered PC val
 
 ## Checkpoint and return
 
-Before entering XNU, the loader saves the original Linux `r0-r2`, CPSR, TTBR0/1, TTBCR, SCTLR, DACR, PRRR, NMRR, TPIDRURO, CPACR, and the physical pointer to the unique `user_debug=31` ATAG token. The early callback writes `aries.xnu=pre`, saves the live XNU registers needed after `0x8000733c`, and resumes XNU. It preserves `r0-r2`, `r4-r12`, and LR; `r3` is scratch because the resumed path reinitializes it before use.
+Before entering XNU, the loader saves the original Linux `r0-r2`, CPSR, SVC SP, TTBR0/1, TTBCR, SCTLR, DACR, PRRR, NMRR, TPIDRURO, CPACR, and the physical pointer to the unique `user_debug=31` ATAG token. Its handoff guard requires SVC mode, IRQ/FIQ masked, and M/C disabled. The early callback writes `aries.xnu=pre`, saves the live XNU registers needed after `0x8000733c`, and resumes XNU. It preserves `r0-r2`, `r4-r12`, and LR; `r3` is scratch because the resumed path does not read it before reinitializing it at `0x800074b8`.
 
 After SCTLR.M/C enable, the second callback checks the first and final linear descriptors, the retained identity descriptor, the high-vector coarse descriptor, and its PTE through the linear alias. Its possible results are `aries.xnu=m01` through `m05`, or `aries.xnu=mm1` after every check passes. It branches under the still-active XNU page tables to the copied loader's identity alias at `0x84000600` before clearing M/C, so instruction fetch stays in the same physical section across the switch.
 
-The MMU-off tail restores the saved Linux table registers and the APQ8064's prior DACR/PRRR/NMRR/TPIDRURO values. It writes the final status into the original physical ATAG buffer only after D-cache and MMU are disabled, restores Linux `r0-r2` and CPSR, then branches to the original zImage at `0x80209000`. This avoids writing to the unmapped low physical ATAG address while XNU's MMU is on and avoids changing TTBRs under an active translation regime.
+The MMU-off tail restores the saved Linux table registers and the APQ8064's prior DACR/PRRR/NMRR/TPIDRURO values. It writes the final status into the original physical ATAG buffer only after D-cache and MMU are disabled, restores Linux `r0-r2`, SVC SP and CPSR, then branches to the original zImage at `0x80209000`. This avoids writing to the unmapped low physical ATAG address while XNU's MMU is on and avoids changing TTBRs under an active translation regime.
 
 ## Limits and acceptance
 
@@ -37,4 +37,4 @@ python3 tools/build_kernel_mmu_probe.py \
   -o out/boot-probe/aries-xnu-mmu-v1.img
 ```
 
-Offline v1 image after the current CPSR, SP, and physical-marker fixes is 27,854,848 bytes, SHA-256 `3cc4aebaf1e6fe40ad9d4d4925ed15505343f659d519190bd31c30ad50e025a1`. The image header inspection and 14 host unit tests pass. This candidate has not yet been run on the device; the prior real-device evidence stops at v3's pre-MMU `pt1` callback.
+Offline v1 image after the current CPSR, SP, and physical-marker fixes is 27,854,848 bytes, SHA-256 `3cc4aebaf1e6fe40ad9d4d4925ed15505343f659d519190bd31c30ad50e025a1`. The image header inspection and 15 host unit tests pass. This candidate has not yet been run on the device; the prior real-device evidence stops at v3's pre-MMU `pt1` callback.
