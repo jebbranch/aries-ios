@@ -40,7 +40,8 @@ ARM_INIT_ENTRY_BYTES = bytes.fromhex("f0 b5 03 af 2d e9 00 0d")
 ARM_INIT_HOOK_OFFSET = 0xC70
 ARM_INIT_PROGRESS_SITE = 0x800D61AE
 ARM_INIT_PROGRESS_BYTES = bytes.fromhex("4b f6 8e 60 c0 f2 2f 00")
-ARM_INIT_PROGRESS_HOOK_OFFSET = 0xE40
+ARM_INIT_PROGRESS_THUNK_OFFSET = 0xE40
+ARM_INIT_PROGRESS_HOOK_OFFSET = 0xE80
 ARM_INIT_PROGRESS_LINE = 0x8512A330
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
@@ -68,6 +69,23 @@ def patch_plan() -> tuple[dict, ...]:
         "replacement_word": a32_branch(address, target),
         "target_vm_address": target,
     } for address, expected, target in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH))
+
+
+def thumb_branch_w(source: int, target: int) -> bytes:
+    """Encode an unconditional Thumb-2 B.W, preserving Thumb state."""
+    if source & 1 or target & 1:
+        raise ValueError("Thumb branch addresses must be halfword aligned")
+    offset = target - (source + 4)
+    if offset & 1 or not -(1 << 24) <= offset < (1 << 24):
+        raise ValueError("Thumb B.W target is out of range or unaligned")
+    sign = (offset >> 24) & 1
+    i1 = (offset >> 23) & 1
+    i2 = (offset >> 22) & 1
+    j1 = 1 ^ (i1 ^ sign)
+    j2 = 1 ^ (i2 ^ sign)
+    first = 0xF000 | (sign << 10) | ((offset >> 12) & 0x03FF)
+    second = 0x9000 | (j1 << 13) | (j2 << 11) | ((offset >> 1) & 0x07FF)
+    return struct.pack("<HH", first, second)
 
 
 def patch_flat(
@@ -126,8 +144,8 @@ def patch_flat(
                 "unexpected Thumb arm_init continuation at "
                 f"0x{ARM_INIT_PROGRESS_SITE:08x}: {observed.hex()}"
             )
-        hook_target = PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET
-        replacement = bytes.fromhex("df f8 00 f0") + struct.pack("<I", hook_target)
+        hook_target = VIRT_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET
+        replacement = thumb_branch_w(ARM_INIT_PROGRESS_SITE, hook_target)
         result[hook_offset:hook_offset + len(replacement)] = replacement
         extended_plan.append({
             "vm_address": ARM_INIT_PROGRESS_SITE,
@@ -136,14 +154,16 @@ def patch_flat(
             "expected_bytes": ARM_INIT_PROGRESS_BYTES.hex(),
             "replacement_bytes": replacement.hex(),
             "target_vm_address": hook_target,
-            "runtime_identity_target_pa": hook_target,
-            "kind": "Thumb LDR.W PC literal to identity-mapped A32 post-platform hook",
+            "runtime_identity_target_pa": PHYS_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET,
+            "kind": "Thumb B.W to mapped Thumb trampoline and A32 post-platform hook",
             "emulated_instructions": [
                 "movw r0, #0xbe8e",
                 "movt r0, #0x2f00",
             ],
             "resume_vm_address": "0x800d61b6",
             "checkpoint": "after first platform-dependent arm_init call returns and 0x800d61ac store completes",
+            "thumb_trampoline_vm_address": hex(hook_target),
+            "a32_hook_pa": hex(PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET),
         })
     return bytes(result), tuple(extended_plan)
 
@@ -342,6 +362,7 @@ def build(
             "arm_init_hook_pa": hex(PHYS_BASE + ARM_INIT_HOOK_OFFSET),
             "arm_init_progress_site": hex(ARM_INIT_PROGRESS_SITE) if arm_init_progress else None,
             "arm_init_progress_hook_pa": hex(PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET) if arm_init_progress else None,
+            "arm_init_progress_thunk_va": hex(VIRT_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET) if arm_init_progress else None,
             "arm_init_progress": arm_init_progress,
             "table_entries": {hex(index): hex(value) for index, value in CONSOLE_TABLE_ENTRIES.items()},
             "exception_vector_patch": False,

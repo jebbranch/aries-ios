@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
+from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, CS_MODE_THUMB, Cs
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -46,6 +46,7 @@ from build_kernel_mmu_probe import (
     ARM_INIT_PROGRESS_HOOK_OFFSET,
     ARM_INIT_PROGRESS_LINE,
     ARM_INIT_PROGRESS_SITE,
+    ARM_INIT_PROGRESS_THUNK_OFFSET,
     CONSOLE_PROGRESS_INPUT_MARKER,
     CONSOLE_TABLE_ENTRIES,
     MMU_PATCH,
@@ -62,6 +63,7 @@ from build_kernel_mmu_probe import (
     loader_definitions as mmu_loader_definitions,
     patch_flat as patch_mmu_probe_flat,
     patch_plan as build_mmu_patch_plan,
+    thumb_branch_w as encode_thumb_branch_w,
 )
 from audit_arm_kernelcache import coprocessor_registers
 
@@ -432,9 +434,22 @@ class KernelToolTests(unittest.TestCase):
         self.assertEqual(len(plan), 5)
         self.assertEqual(
             patched[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 8],
-            bytes.fromhex("df f8 00 f0")
-            + struct.pack("<I", MMU_PROBE_PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET),
+            encode_thumb_branch_w(
+                ARM_INIT_PROGRESS_SITE,
+                MMU_PROBE_VIRT_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET,
+            ) + ARM_INIT_PROGRESS_BYTES[4:],
         )
+        self.assertEqual(
+            plan[-1]["target_vm_address"],
+            MMU_PROBE_VIRT_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET,
+        )
+        patched_branch = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            patched[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 4],
+            ARM_INIT_PROGRESS_SITE | 1,
+        ))
+        self.assertEqual(len(patched_branch), 1)
+        self.assertEqual((patched_branch[0].mnemonic, patched_branch[0].op_str),
+                         ("b.w", "#0x80000e41"))
         self.assertEqual(plan[-1]["resume_vm_address"], "0x800d61b6")
         self.assertEqual(plan[-1]["emulated_instructions"], ["movw r0, #0xbe8e", "movt r0, #0x2f00"])
 
@@ -514,16 +529,37 @@ class KernelToolTests(unittest.TestCase):
         progress_prefix = assemble_mmu_loader(clang, progress_definitions, MMU_PROBE_SOURCE)
         self.assertIn(b"ARM_INIT RESUMED\0", progress_prefix)
         self.assertEqual(CONSOLE_PROGRESS_INPUT_MARKER, "aries.xnu_console=con3")
-        progress_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
-            progress_prefix[0xE40:0xF10], 0xE40,
+        progress_thumb = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            progress_prefix[0xE40:0xE80], 0xE41,
         ))
-        progress_decoded = [(item.mnemonic, item.op_str) for item in progress_hook]
-        self.assertIn(("mrs", "r3, apsr"), progress_decoded)
-        self.assertIn(("msr", "apsr_nzcvq, r3"), progress_decoded)
-        self.assertIn(("movw", "r0, #0xbe8e"), progress_decoded)
-        self.assertIn(("movt", "r0, #0x2f00"), progress_decoded)
-        self.assertIn(("movw", "ip, #0x61b7"), progress_decoded)
-        self.assertIn(("movt", "ip, #0x800d"), progress_decoded)
+        progress_thumb_decoded = [(item.mnemonic, item.op_str) for item in progress_thumb]
+        self.assertIn("push.w", [item.mnemonic for item in progress_thumb])
+        self.assertIn("pop.w", [item.mnemonic for item in progress_thumb])
+        self.assertIn(("mrs", "r3, apsr"), progress_thumb_decoded)
+        self.assertIn(("msr", "apsr_nzcvq, r3"), progress_thumb_decoded)
+        self.assertIn(("blx", "ip"), progress_thumb_decoded)
+        self.assertIn(("movw", "r0, #0xbe8e"), progress_thumb_decoded)
+        self.assertIn(("movt", "r0, #0x2f00"), progress_thumb_decoded)
+        self.assertIn(("ldr.w", "pc, [pc, #4]"), progress_thumb_decoded)
+        resume_load = next(item for item in progress_thumb if item.mnemonic == "ldr.w" and item.op_str == "pc, [pc, #4]")
+        resume_load_address = resume_load.address & ~1
+        resume_literal_offset = ((resume_load_address + 4) & ~3) + 4
+        self.assertEqual(
+            struct.unpack_from("<I", progress_prefix, resume_literal_offset)[0],
+            0x800D61B7,
+        )
+        pop_index = next(i for i, item in enumerate(progress_thumb) if item.mnemonic == "pop.w")
+        movw_index = next(i for i, item in enumerate(progress_thumb)
+                          if item.mnemonic == "movw" and item.op_str == "r0, #0xbe8e")
+        self.assertLess(pop_index, movw_index)
+        self.assertEqual(len(progress_prefix), 0x1000)
+        progress_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            progress_prefix[0xE80:0xF20], 0xE80,
+        ))
+        progress_hook_decoded = [(item.mnemonic, item.op_str) for item in progress_hook]
+        self.assertIn(("push", "{r3, lr}"), progress_hook_decoded)
+        self.assertIn(("pop", "{r3, lr}"), progress_hook_decoded)
+        self.assertIn(("bx", "lr"), progress_hook_decoded)
         self.assertEqual(len(progress_prefix), 0x1000)
 
     def test_aries_bootimg_v0_roundtrip(self):

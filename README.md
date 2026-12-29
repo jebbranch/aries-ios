@@ -117,7 +117,7 @@
 
 ## 当前状态
 
-当前 **P2 已在真机验证到 Thumb `arm_init` 入口钩子**。Console v1 SHA-256 `a9e95be04e6aa223f7f949a52764d97b3a6fe872568895c266ad156f763248f1` 显示前三行；LR 修复后的 v2 SHA-256 `888a964916d56dc9ecb099bf2054b7f51993a9e93382941858fab0ba732f8539`、marker `aries.xnu_console=con2`，在 stock boot ID `92ab0e28-344e-4ba1-a8ff-ce807dfcec56` 达到 `sys.boot_completed=1` 后被 ABOOT 接受，用户确认四行含 `ARM_INIT ENTERED`。第四行在从 `0x800d6158` 续行之前绘制。v1/v2 后都是用户手动重启回 Android；成功路径无自动回退，v2 后 serial-bound ADB 仍未枚举，候选自报不可用。设备操作累计约 23 次 RAM boot。新的离线 v3 candidate marker `aries.xnu_console=con3`，SHA-256 `24adfd2fe7d810c1137cd7021040b30d60e8bfad50850c7112ed05288f08c538`，在 `0x800d61ae` 标记首个平台调用返回后继续到 `0x800d61b6`；目前未上机。v3 的检查点无法证明后续 `arm_init`/正常 XNU 启动。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+当前 **P2 已在真机验证到 Thumb `arm_init` 入口钩子**。Console v1 SHA-256 `a9e95be04e6aa223f7f949a52764d97b3a6fe872568895c266ad156f763248f1` 显示前三行；LR 修复后的 v2 SHA-256 `888a964916d56dc9ecb099bf2054b7f51993a9e93382941858fab0ba732f8539`、marker `aries.xnu_console=con2`，在 stock boot ID `92ab0e28-344e-4ba1-a8ff-ce807dfcec56` 达到 `sys.boot_completed=1` 后被 ABOOT 接受，用户确认四行含 `ARM_INIT ENTERED`。第四行在从 `0x800d6158` 续行之前绘制。v1/v2 后都是用户手动重启回 Android；成功路径无自动回退，v2 后 serial-bound ADB 仍未枚举，候选自报不可用。设备操作累计约 23 次 RAM boot。新的离线 v3 candidate marker `aries.xnu_console=con3`，SHA-256 `2c2471b9fdb90af3a5c7c665452014d6579d5eacb67ace09268b2d6a3982b7eb`，以 Thumb `B.W` trampoline 在 `0x800d61ae` 标记首个平台调用返回后继续到 `0x800d61b6`；目前未上机。v3 的检查点无法证明后续 `arm_init`/正常 XNU 启动。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 

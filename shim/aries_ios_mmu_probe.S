@@ -654,14 +654,38 @@ console_line4:
 console_progress_line:
         .asciz  "ARM_INIT RESUMED"
         .org    0xE40
+        .thumb
+console_arm_init_progress_thunk:
+        @ The post-platform patch site is only 2-byte aligned. A B.W reaches
+        @ this Thumb thunk without an inline-literal alignment assumption.
+        @ Save all GPRs/LR and APSR before calling the A32 drawing helper.
+        push.w  {r0-r12, lr}
+        sub     sp, #8
+        mrs     r3, apsr
+        str     r3, [sp, #4]
+        movw    r12, #0x0e80
+        movt    r12, #0x8400
+        blx     r12
+        ldr     r3, [sp, #4]
+        msr     APSR_nzcvq, r3
+        add     sp, #8
+        pop.w   {r0-r12, lr}
+        @ Emulate the two guarded MOVW/MOVT instructions at 0x800d61ae.
+        movw    r0, #0xbe8e
+        movt    r0, #0x2f00
+        .balign 4
+        ldr.w   pc, [pc, #4]
+        nop
+        nop
+        .word   0x800d61b7
+
+        .arm
+        .org    0xE80
 console_arm_init_progress_hook:
         @ Reached only after the initial args copy, processor helper, the
         @ platform-dependent call, and the original store at 0x800d61ac.
-        @ Preserve APSR and the caller LR; console_draw_line preserves r3-r11.
-        sub     sp, sp, #8
-        mrs     r3, cpsr
-        str     r3, [sp, #4]
-        str     lr, [sp]
+        @ The Thumb thunk owns full register/APSR preservation around this call.
+        push    {r3, lr}
         load32  r0, PHYS_BASE + 0xE24
         load32  r1, FB_LINE_4
         adr     lr, .Lconsole_progress_line_return
@@ -683,15 +707,8 @@ console_arm_init_progress_hook:
 .Lconsole_progress_dsi_delay:
         subs    r3, r3, #1
         bne     .Lconsole_progress_dsi_delay
-        ldr     r3, [sp, #4]
-        msr     cpsr_f, r3
-        ldr     lr, [sp]
-        add     sp, sp, #8
-        @ Emulate the two guarded MOVW/MOVT instructions at 0x800d61ae.
-        movw    r0, #0xbe8e
-        movt    r0, #0x2f00
-        load32  r12, 0x800d61b7
-        bx      r12
+        pop     {r3, lr}
+        bx      lr
 #endif
         .org    4096
 #endif
