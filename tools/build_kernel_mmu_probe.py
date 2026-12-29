@@ -46,7 +46,7 @@ MARKERS = tuple(
     for suffix in ("pre", "m01", "m02", "m03", "m04", "m05", "mm1")
 )
 CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
-CONSOLE_INPUT_MARKER = "aries.xnu_console=con1"
+CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
 CONSOLE_TABLE_ENTRIES = {
     0x047: 0x0471041E,  # Strongly-ordered, shareable, privileged RW, XN.
     0x051: 0x0511041E,

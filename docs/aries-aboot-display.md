@@ -4,7 +4,7 @@
 
 An explicitly authorized, read-only copy of the installed ABOOT supplies the Mi-Two **`0x89100000`, 720×1280, RGB888, 2160-byte row** configuration and an explicit MDP/DSI refresh sequence. The independent stock control has now **passed visual verification and completed Android boot** on the target device.
 
-The user reported “出现了” after the candidate RAM boot, confirming the checker appeared. The same candidate kernel boot ID subsequently reached `sys.boot_completed=1`. This proves the bounded pre-Linux framebuffer writer/refresh path, **not continuous XNU drawing**. No XNU command-panel console has yet been implemented. `mm1` remains the last Android-return XNU checkpoint; the RAM-boot count is now **19**.
+The user reported “出现了” after the candidate RAM boot, confirming the checker appeared. The same candidate kernel boot ID subsequently reached `sys.boot_completed=1`. This proves the bounded pre-Linux framebuffer writer/refresh path, **not a persistent XNU console**. A separate one-shot XNU console v1 later displayed three lines after the MMU transition; it did not produce an Android self-report, and its fourth line was absent. `mm1` remains the last XNU checkpoint with paired Android return evidence; the stock display-control milestone was recorded at RAM-boot count **19**.
 
 ## Acquisition and identity
 
@@ -53,7 +53,7 @@ After its existing SVC/endian/MMU/D-cache/load-address/ATAG guards, the command 
 
 Any mismatch chains directly to stock without painting or writing a trigger. Matching state permits the same 64×32 monochrome checker at `(16,16)` used by the existing probe, starting at `0x89108730`. It then writes **only** the two audited transfer triggers, in ABOOT order with barriers and a bounded settling loop. It holds for a finite, uncalibrated busy loop, then chains to the byte-preserved stock zImage. It does not reset the panel, program its clocks/PHY, change brightness, poll indefinitely or call back into ABOOT code. The guard reads still rely on the statically traced preservation path leaving the display block accessible; they are not a bus-fault recovery mechanism.
 
-Boot-header input marker: **`aries.display=aboot-cmd-v1`**. It identifies the selected image after Android boots; it does not prove a guard passed, pixels were written or a transfer completed. This image contains no XNU payload. The ordinary MMU probe still rejects command-mode profiles. A separate `--xnu-console` mode now accepts only this exact profile and integrates guarded MMU mappings, a one-shot text renderer and a Thumb `arm_init` entry hook; that candidate has not been tested on-device. See [docs/aries-xnu-console.md](aries-xnu-console.md).
+Boot-header input marker: **`aries.display=aboot-cmd-v1`**. It identifies the selected image after Android boots; it does not prove a guard passed, pixels were written or a transfer completed. This image contains no XNU payload. The ordinary MMU probe still rejects command-mode profiles. A separate `--xnu-console` mode accepts only this exact profile and integrates guarded MMU mappings, a one-shot text renderer and a Thumb `arm_init` entry hook. Its v1 showed three lines after MMU enable; its LR-preserving v2 is pending a device run. See [docs/aries-xnu-console.md](aries-xnu-console.md).
 
 ## Rebuild and offline evidence
 
@@ -82,7 +82,7 @@ Use one device session, explicit serial `433a63de`, verify product `MSM8960` bef
 
 Acceptance requires **both** a visibly observed white/black checker near the top-left edge **before Android** and a subsequent complete Android boot with matching identity, fresh boot ID and `aries.display=aboot-cmd-v1`. A visible marker would establish this bounded pre-Linux writer/refresh path; it would not prove continuous XNU drawing, timer/GIC, `arm_init` or iOS userland.
 
-No marker with a completed Android boot is inconclusive between guard rejection and an ineffective refresh; stop and record it, rather than guessing a new framebuffer address or treating the input marker as success. A hang or panic requires recovery and recording the result; do not blindly repeat boots. A missing/failed stock control cancels the candidate test. The XNU refresh port remains a separate next stage after a positive visual result.
+No marker with a completed Android boot is inconclusive between guard rejection and an ineffective refresh; stop and record it, rather than guessing a new framebuffer address or treating the input marker as success. A hang or panic requires recovery and recording the result; do not blindly repeat boots. A missing/failed stock control cancels the candidate test. This predeclared gate applied to the stock-only checker; the later one-shot XNU console result and v2 follow-up are recorded below and in [docs/aries-xnu-console.md](aries-xnu-console.md).
 
 ## Device result: stock and command control passed
 
@@ -95,4 +95,4 @@ Logs are local under `out/display-test-20261229_025122/`; the test used baseline
 
 The visual output, rather than the input cmdline marker, is the execution evidence. The candidate's later Android completion is paired with its new boot ID and exact image digest. There was no panic report, partition write or additional privileged acquisition in this test. Both RAM boots were deliberate; this was not an unexpected duplicate restart.
 
-The offline XNU console candidate is ready for its first device test. It writes the mappings before XNU enables M/C, relies on XNU's own TLB invalidation, then checks the descriptors at the post-MMU callback and resumes at `0x840074b8`. A fourth line is drawn from a guarded hook at Thumb `arm_init` entry. The candidate has not been RAM-booted; remaining assumptions and the test gate are recorded in [docs/aries-xnu-console.md](aries-xnu-console.md).
+The XNU console v1 has now been RAM-booted after a fresh stock positive control. The user saw its first three post-MMU text lines, giving bounded evidence for the mapped framebuffer and ordered MDP/DSI refresh; the fourth line was absent and the v1 LR bug found by static review means this run is not an `arm_init` result. v2 preserves the original LR and awaits its own stock control plus candidate test. The display path still does not establish buffer reservation through XNU startup or normal XNU initialization; remaining assumptions and the test gate are recorded in [docs/aries-xnu-console.md](aries-xnu-console.md).

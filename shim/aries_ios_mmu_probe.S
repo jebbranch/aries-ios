@@ -268,9 +268,11 @@ mmu_checkpoint:
         load32  r7, CONSOLE_TABLE_FB2
         cmp     r6, r7
         bne     fail_map
+        push    {r3, lr}               @ Keep XNU's arm_init target across the local call.
         adr     lr, .Lconsole_boot_return
         b       console_boot
 .Lconsole_boot_return:
+        pop     {r3, lr}
         @ The displaced instruction at 0x800074b4 reads CPACR into r2.
         mrc     p15, 0, r2, c1, c0, 2
         load32  r3, XNU_MMU_CONTINUE_PHYS

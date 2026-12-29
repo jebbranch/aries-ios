@@ -439,11 +439,12 @@ class KernelToolTests(unittest.TestCase):
         for text in (b"ARIES XNU 10\0", b"MMU ACTIVE\0", b"ARM_INIT 800D6151\0", b"ARM_INIT ENTERED\0"):
             self.assertIn(text, prefix)
         post = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
-            prefix[0x4EC:0x504], 0x4EC,
+            prefix[0x4EC:0x50C], 0x4EC,
         ))
         self.assertEqual(
             [(item.mnemonic, item.op_str) for item in post],
-            [("add", "lr, pc, #0"), ("b", "#0xaec"),
+            [("push", "{r3, lr}"), ("add", "lr, pc, #0"), ("b", "#0xaec"),
+             ("pop", "{r3, lr}"),
              ("mrc", "p15, #0, r2, c1, c0, #2"),
              ("movw", "r3, #0x74b8"), ("movt", "r3, #0x8400"),
              ("bx", "r3")],
@@ -453,7 +454,7 @@ class KernelToolTests(unittest.TestCase):
         ))
         self.assertEqual(
             [(item.mnemonic, item.op_str) for item in pre_fail],
-            [("movw", "ip, #0x75b"), ("movt", "ip, #0x8400"), ("b", "#0x548")],
+            [("movw", "ip, #0x75b"), ("movt", "ip, #0x8400"), ("b", "#0x550")],
         )
         arm_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
             prefix[0xC70:0xD00], 0xC70,
