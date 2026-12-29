@@ -53,7 +53,7 @@ After its existing SVC/endian/MMU/D-cache/load-address/ATAG guards, the command 
 
 Any mismatch chains directly to stock without painting or writing a trigger. Matching state permits the same 64×32 monochrome checker at `(16,16)` used by the existing probe, starting at `0x89108730`. It then writes **only** the two audited transfer triggers, in ABOOT order with barriers and a bounded settling loop. It holds for a finite, uncalibrated busy loop, then chains to the byte-preserved stock zImage. It does not reset the panel, program its clocks/PHY, change brightness, poll indefinitely or call back into ABOOT code. The guard reads still rely on the statically traced preservation path leaving the display block accessible; they are not a bus-fault recovery mechanism.
 
-Boot-header input marker: **`aries.display=aboot-cmd-v1`**. It identifies the selected image after Android boots; it does not prove a guard passed, pixels were written or a transfer completed. This image contains no XNU payload. Command-mode profiles are currently rejected by the MMU builder until refresh is separately adapted for continuing XNU execution.
+Boot-header input marker: **`aries.display=aboot-cmd-v1`**. It identifies the selected image after Android boots; it does not prove a guard passed, pixels were written or a transfer completed. This image contains no XNU payload. The ordinary MMU probe still rejects command-mode profiles. A separate `--xnu-console` mode now accepts only this exact profile and integrates guarded MMU mappings, a one-shot text renderer and a Thumb `arm_init` entry hook; that candidate has not been tested on-device. See [docs/aries-xnu-console.md](aries-xnu-console.md).
 
 ## Rebuild and offline evidence
 
@@ -95,4 +95,4 @@ Logs are local under `out/display-test-20261229_025122/`; the test used baseline
 
 The visual output, rather than the input cmdline marker, is the execution evidence. The candidate's later Android completion is paired with its new boot ID and exact image digest. There was no panic report, partition write or additional privileged acquisition in this test. Both RAM boots were deliberate; this was not an unexpected duplicate restart.
 
-Next work is offline XNU console integration: preserve the framebuffer and MMIO mappings across MMU setup, use an embedded bitmap font, and resume the real cold path into Thumb `arm_init`. The user requested no further device test until that next candidate is ready.
+The offline XNU console candidate is ready for its first device test. It writes the mappings before XNU enables M/C, relies on XNU's own TLB invalidation, then checks the descriptors at the post-MMU callback and resumes at `0x840074b8`. A fourth line is drawn from a guarded hook at Thumb `arm_init` entry. The candidate has not been RAM-booted; remaining assumptions and the test gate are recorded in [docs/aries-xnu-console.md](aries-xnu-console.md).

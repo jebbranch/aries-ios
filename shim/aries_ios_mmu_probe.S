@@ -180,6 +180,15 @@ pre_mmu_checkpoint:
         load32  r3, PHYS_BASE + STATE_OFFSET + 0x40
         stmia   r3!, {r0-r2}
         stmia   r3, {r4-r12, lr}
+#ifdef XNU_CONSOLE
+        @ The table is complete here, while SCTLR.M/C are still clear. Add
+        @ only the five display sections whose L1 entries were proved empty.
+        adr     lr, .Lconsole_map_return
+        b       console_map
+.Lconsole_map_return:
+        cmp     r0, #0
+        beq     console_map_failed_pre
+#endif
         load32  r4, PHYS_BASE + MARKER_OFFSET
         b       write_pre_marker
 pre_marker_return:
@@ -201,6 +210,11 @@ write_pre_marker_loop:
         subs    r6, r6, #1
         bne     write_pre_marker_loop
         b       pre_marker_return
+#ifdef XNU_CONSOLE
+console_map_failed_pre:
+        load32  r12, PHYS_BASE + MARKER_OFFSET + 7 * 13
+        b       enter_identity_exit    @ Restore pre-XNU Linux state before chaining.
+#endif
 
         .org MMU_CALLBACK_OFFSET
 mmu_checkpoint:
@@ -230,8 +244,44 @@ mmu_checkpoint:
         load32  r7, PHYS_BASE + 0x4412
         cmp     r6, r7
         bne     fail_m05
+#ifdef XNU_CONSOLE
+        @ Confirm that the early physical writes survived the XNU table setup.
+        load32  r4, TABLE_VA
+        ldr     r6, [r4, #0x11c]
+        load32  r7, CONSOLE_TABLE_DSI
+        cmp     r6, r7
+        bne     fail_map
+        ldr     r6, [r4, #0x144]
+        load32  r7, CONSOLE_TABLE_MDP
+        cmp     r6, r7
+        bne     fail_map
+        add     r4, r4, #0x2000
+        ldr     r6, [r4, #0x144]
+        load32  r7, CONSOLE_TABLE_FB0
+        cmp     r6, r7
+        bne     fail_map
+        ldr     r6, [r4, #0x148]
+        load32  r7, CONSOLE_TABLE_FB1
+        cmp     r6, r7
+        bne     fail_map
+        ldr     r6, [r4, #0x14c]
+        load32  r7, CONSOLE_TABLE_FB2
+        cmp     r6, r7
+        bne     fail_map
+        adr     lr, .Lconsole_boot_return
+        b       console_boot
+.Lconsole_boot_return:
+        @ The displaced instruction at 0x800074b4 reads CPACR into r2.
+        mrc     p15, 0, r2, c1, c0, 2
+        load32  r3, XNU_MMU_CONTINUE_PHYS
+        bx      r3
+fail_map:
+        load32  r12, PHYS_BASE + MARKER_OFFSET + 7 * 13
+        b       enter_identity_exit
+#else
         load32  r12, PHYS_BASE + MARKER_OFFSET + 0x4e
         b       enter_identity_exit
+#endif
 fail_m01:
         load32  r12, PHYS_BASE + MARKER_OFFSET + 0x0d
         b       enter_identity_exit
@@ -315,6 +365,10 @@ marker_m05:
         .ascii  "aries.xnu=m05"
 marker_mmu:
         .ascii  "aries.xnu=mm1"
+#ifdef XNU_CONSOLE
+marker_map:
+        .ascii  "aries.xnu=map"
+#endif
 
         .org STATE_OFFSET
         .space 0x80, 0
@@ -362,5 +416,236 @@ marker_mmu:
 chain_stock:
         load32  r4, STOCK_ENTRY
         bx      r4
+#endif
+#ifdef XNU_CONSOLE
+        .org    0xA00
+console_map:
+        @ Pre-MMU, the command-panel profile must still match the independent
+        @ ABOOT control before we add any translation-table entries.
+        load32  r3, 0x05190000
+        ldr     r4, [r3]
+        load32  r5, 0x0000123f
+        cmp     r4, r5
+        bne     .Lconsole_map_no
+        ldr     r4, [r3, #4]
+        load32  r5, 0x050002d0
+        cmp     r4, r5
+        bne     .Lconsole_map_no
+        ldr     r4, [r3, #8]
+        load32  r5, 0x89100000
+        cmp     r4, r5
+        bne     .Lconsole_map_no
+        ldr     r4, [r3, #0xc]
+        load32  r5, 0x00000870
+        cmp     r4, r5
+        bne     .Lconsole_map_no
+        load32  r3, TABLE_BASE
+        ldr     r4, [r3, #0x11c]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        ldr     r4, [r3, #0x144]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        add     r6, r3, #0x2000
+        ldr     r4, [r6, #0x144]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        ldr     r4, [r6, #0x148]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        ldr     r4, [r6, #0x14c]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        load32  r4, CONSOLE_TABLE_DSI
+        str     r4, [r3, #0x11c]
+        load32  r4, CONSOLE_TABLE_MDP
+        str     r4, [r3, #0x144]
+        load32  r4, CONSOLE_TABLE_FB0
+        str     r4, [r6, #0x144]
+        load32  r4, CONSOLE_TABLE_FB1
+        str     r4, [r6, #0x148]
+        load32  r4, CONSOLE_TABLE_FB2
+        str     r4, [r6, #0x14c]
+        mov     r0, #1
+        bx      lr
+.Lconsole_map_no:
+        mov     r0, #0
+        bx      lr
+
+console_boot:
+        push    {r4-r12, lr}
+        load32  r3, PHYS_BASE + STATE_OFFSET + 0x74
+        str     r0, [r3]
+        str     r1, [r3, #4]
+        str     lr, [r3, #8]
+        load32  r0, PHYS_BASE + 0xD00
+        load32  r1, FB_LINE_0
+        adr     lr, .Lconsole_line1_return
+        b       console_draw_line
+.Lconsole_line1_return:
+        load32  r0, PHYS_BASE + 0xD10
+        load32  r1, FB_LINE_1
+        adr     lr, .Lconsole_line2_return
+        b       console_draw_line
+.Lconsole_line2_return:
+        load32  r0, PHYS_BASE + 0xD20
+        load32  r1, FB_LINE_2
+        adr     lr, .Lconsole_line3_return
+        b       console_draw_line
+.Lconsole_line3_return:
+        dsb     sy
+        load32  r3, 0x0510000c
+        mov     r4, #1
+        str     r4, [r3]
+        dsb     sy
+        mov     r5, #0x01000000
+.Lconsole_dma_delay:
+        subs    r5, r5, #1
+        bne     .Lconsole_dma_delay
+        load32  r3, 0x04700090
+        str     r4, [r3]
+        dsb     sy
+        mov     r5, #0x01000000
+.Lconsole_dsi_delay:
+        subs    r5, r5, #1
+        bne     .Lconsole_dsi_delay
+        load32  r3, PHYS_BASE + STATE_OFFSET + 0x74
+        ldr     r0, [r3]
+        ldr     r1, [r3, #4]
+        ldr     lr, [r3, #8]
+        pop     {r4-r12, lr}
+        bx      lr
+
+console_draw_line:
+        push    {r3-r11, lr}
+        mov     r4, r0                  @ String pointer.
+        mov     r5, r1                  @ Top-left RGB888 destination.
+        adr     r6, console_font_map
+        adr     r10, console_font_data
+        movw    lr, #2160               @ ABOOT row pitch in bytes.
+.Lconsole_char:
+        ldrb    r7, [r4], #1
+        cmp     r7, #0
+        beq     .Lconsole_draw_done
+        sub     r8, r7, #32
+        cmp     r8, #64
+        movhs   r8, #0
+        ldrb    r8, [r6, r8]
+        add     r9, r10, r8, lsl #3
+        mov     r8, #8                  @ Eight source rows.
+        mov     r12, r5
+.Lconsole_glyph_row:
+        ldrb    r11, [r9], #1
+        mov     r2, #2                  @ Double-height each glyph row.
+.Lconsole_glyph_y:
+        mov     r1, r12
+        mov     r3, r11
+        mov     r0, #8                  @ Eight source columns.
+.Lconsole_glyph_x:
+        tst     r3, #0x80
+        moveq   r7, #0
+        movne   r7, #0xff
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        lsl     r3, r3, #1
+        subs    r0, r0, #1
+        bne     .Lconsole_glyph_x
+        mov     r7, #0                  @ Two black spacing pixels.
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        strb    r7, [r1], #1
+        add     r12, r12, lr
+        subs    r2, r2, #1
+        bne     .Lconsole_glyph_y
+        subs    r8, r8, #1
+        bne     .Lconsole_glyph_row
+        add     r5, r5, #54             @ 16 pixels plus a two-pixel gap.
+        b       .Lconsole_char
+.Lconsole_draw_done:
+        pop     {r3-r11, pc}
+
+        .org    0xC70
+console_arm_init_hook:
+        @ Guarded Thumb entry patch preserves the first three arm_init prologue ops.
+        load32  r12, PHYS_BASE + STATE_OFFSET + 0x74
+        str     r0, [r12]               @ Keep boot_args outside the scratch area.
+        stmdb   sp!, {r4-r7, lr}
+        add     r7, sp, #0xc
+        stmdb   sp!, {r8, r10, r11}
+        load32  r0, PHYS_BASE + 0xE10
+        load32  r1, FB_LINE_3
+        adr     lr, .Lconsole_arm_init_line_return
+        b       console_draw_line
+.Lconsole_arm_init_line_return:
+        dsb     sy
+        load32  r12, 0x0510000c
+        mov     r2, #1
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_arm_init_dma_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_arm_init_dma_delay
+        load32  r12, 0x04700090
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_arm_init_dsi_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_arm_init_dsi_delay
+        load32  r12, PHYS_BASE + STATE_OFFSET + 0x74
+        ldr     r0, [r12]
+        ldr     lr, [sp, #28]          @ Original LR saved by the emulated prologue.
+        load32  r12, 0x800d6159
+        bx      r12
+
+        .org    0xD00
+console_line1:
+        .asciz  "ARIES XNU 10"
+console_line2:
+        .asciz  "MMU ACTIVE"
+console_line3:
+        .asciz  "ARM_INIT 800D6151"
+        .balign 4
+console_font_map:
+        .byte   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        .byte   14,15,0,0,0,16,17,0,18,0,0,0,0,0,0,0
+        .byte   0,1,0,2,3,4,0,0,0,5,0,0,0,6,7,0
+        .byte   0,0,8,9,10,11,12,0,13,0,0,0,0,0,0,19
+        .balign 4
+console_font_data:
+        @ Locally authored 8x8 glyphs. Glyph bytes are row masks, left pixel in bit 7.
+        @ Index 0 is blank; 1..19 are the characters used by the boot banner.
+        .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00 @ space
+        .byte 0x18,0x24,0x42,0x42,0x7e,0x42,0x42,0x00 @ A
+        .byte 0x3c,0x42,0x40,0x40,0x40,0x42,0x3c,0x00 @ C
+        .byte 0x78,0x44,0x42,0x42,0x42,0x44,0x78,0x00 @ D
+        .byte 0x7e,0x40,0x40,0x7c,0x40,0x40,0x7e,0x00 @ E
+        .byte 0x18,0x18,0x18,0x18,0x18,0x18,0x7e,0x00 @ I
+        .byte 0x42,0x66,0x5a,0x5a,0x42,0x42,0x42,0x00 @ M
+        .byte 0x42,0x62,0x52,0x4a,0x46,0x42,0x42,0x00 @ N
+        .byte 0x7c,0x42,0x42,0x7c,0x48,0x44,0x42,0x00 @ R
+        .byte 0x3c,0x42,0x40,0x3c,0x02,0x42,0x3c,0x00 @ S
+        .byte 0x7e,0x18,0x18,0x18,0x18,0x18,0x18,0x00 @ T
+        .byte 0x42,0x42,0x42,0x42,0x42,0x42,0x3c,0x00 @ U
+        .byte 0x42,0x42,0x42,0x42,0x42,0x24,0x18,0x00 @ V
+        .byte 0x42,0x24,0x18,0x18,0x18,0x24,0x42,0x00 @ X
+        .byte 0x3c,0x42,0x46,0x4a,0x52,0x62,0x3c,0x00 @ 0
+        .byte 0x18,0x38,0x18,0x18,0x18,0x18,0x7e,0x00 @ 1
+        .byte 0x7e,0x40,0x40,0x7c,0x02,0x42,0x3c,0x00 @ 5
+        .byte 0x3c,0x42,0x40,0x7c,0x42,0x42,0x3c,0x00 @ 6
+        .byte 0x3c,0x42,0x42,0x3c,0x42,0x42,0x3c,0x00 @ 8
+        .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x7e @ underscore
+        .org    0xE10
+console_line4:
+        .asciz  "ARM_INIT ENTERED"
+        .org    4096
 #endif
         .org 4096

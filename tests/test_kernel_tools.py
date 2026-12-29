@@ -39,7 +39,12 @@ from build_kernel_display_probe import (
     Scanout as DisplayScanout,
 )
 from build_kernel_mmu_probe import (
+    ARM_INIT_ENTRY,
+    ARM_INIT_ENTRY_BYTES,
+    ARM_INIT_HOOK_OFFSET,
+    CONSOLE_TABLE_ENTRIES,
     MMU_PATCH,
+    POST_MMU_CONTINUE,
     PAGE as MMU_PROBE_PAGE,
     PRE_CALLBACK_OFFSET as MMU_PRE_CALLBACK_OFFSET,
     PRE_PATCH,
@@ -367,6 +372,106 @@ class KernelToolTests(unittest.TestCase):
             struct.pack_into("<I", mutated, address - vm_base, 0)
             with self.subTest(continuation=hex(address)), self.assertRaisesRegex(ValueError, message):
                 patch_mmu_probe_flat(bytes(mutated))
+
+    def test_xnu_console_mapping_descriptors_are_nonoverlapping_and_xn(self):
+        self.assertEqual(CONSOLE_TABLE_ENTRIES, {
+            0x047: 0x0471041E,
+            0x051: 0x0511041E,
+            0x851: 0x89110416,
+            0x852: 0x89210416,
+            0x853: 0x89310416,
+        })
+        self.assertEqual(
+            [CONSOLE_TABLE_ENTRIES[index] & 0xFFF00000 for index in (0x851, 0x852, 0x853)],
+            [0x89100000, 0x89200000, 0x89300000],
+        )
+        self.assertTrue(all(value & 0x10 for value in CONSOLE_TABLE_ENTRIES.values()))
+        self.assertEqual(0x89100000 + 0x300000, 0x89400000)
+
+    def test_xnu_console_thumb_hook_is_guarded_and_emulates_the_original_prologue(self):
+        vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
+        size = max(ARM_INIT_ENTRY + 8, 0x800074B8 + 4) - vm_base
+        original = bytearray(size)
+        for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
+            struct.pack_into("<I", original, address - vm_base, expected)
+        struct.pack_into("<I", original, XNU_CONTINUE - vm_base, 0xE3A0B000)
+        struct.pack_into("<I", original, 0x8000744C - vm_base, 0xF57FF06F)
+        struct.pack_into("<I", original, 0x800074B8 - vm_base, 0xE3A0300F)
+        original[ARM_INIT_ENTRY - vm_base:ARM_INIT_ENTRY - vm_base + 8] = ARM_INIT_ENTRY_BYTES
+
+        patched, plan = patch_mmu_probe_flat(bytes(original), console=True)
+        self.assertEqual(len(plan), 4)
+        self.assertEqual(
+            patched[ARM_INIT_ENTRY - vm_base:ARM_INIT_ENTRY - vm_base + 8],
+            bytes.fromhex("df f8 00 f0") + struct.pack("<I", MMU_PROBE_PHYS_BASE + ARM_INIT_HOOK_OFFSET),
+        )
+        self.assertEqual(plan[-1]["resume_vm_address"], "0x800d6158")
+        mutated = bytearray(original)
+        mutated[ARM_INIT_ENTRY - vm_base] ^= 1
+        with self.assertRaisesRegex(ValueError, "unexpected Thumb arm_init prologue"):
+            patch_mmu_probe_flat(bytes(mutated), console=True)
+
+    def test_xnu_console_prefix_adds_guarded_maps_and_reaches_arm_init_hook(self):
+        clang = shutil.which("clang")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            clang = subprocess.check_output([xcrun, "--find", "clang"], text=True).strip()
+        if not clang:
+            self.skipTest("Clang is not installed")
+        definitions = mmu_loader_definitions(0x700000, 0x100000, 0x1400000)
+        definitions.update({
+            "XNU_CONSOLE": 1,
+            "FB_LINE_0": 0x85108730,
+            "FB_LINE_1": 0x85110E30,
+            "FB_LINE_2": 0x85119530,
+            "FB_LINE_3": 0x85121C30,
+            "CONSOLE_TABLE_DSI": CONSOLE_TABLE_ENTRIES[0x047],
+            "CONSOLE_TABLE_MDP": CONSOLE_TABLE_ENTRIES[0x051],
+            "CONSOLE_TABLE_FB0": CONSOLE_TABLE_ENTRIES[0x851],
+            "CONSOLE_TABLE_FB1": CONSOLE_TABLE_ENTRIES[0x852],
+            "CONSOLE_TABLE_FB2": CONSOLE_TABLE_ENTRIES[0x853],
+        })
+        prefix = assemble_mmu_loader(clang, definitions, MMU_PROBE_SOURCE)
+        self.assertEqual(len(prefix), 0x1000)
+        self.assertEqual(POST_MMU_CONTINUE, 0x800074B8)
+        for marker in (b"aries.xnu=pre", b"aries.xnu=mm1", b"aries.xnu=map"):
+            self.assertEqual(prefix.count(marker), 1)
+        for text in (b"ARIES XNU 10\0", b"MMU ACTIVE\0", b"ARM_INIT 800D6151\0", b"ARM_INIT ENTERED\0"):
+            self.assertIn(text, prefix)
+        post = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            prefix[0x4EC:0x504], 0x4EC,
+        ))
+        self.assertEqual(
+            [(item.mnemonic, item.op_str) for item in post],
+            [("add", "lr, pc, #0"), ("b", "#0xaec"),
+             ("mrc", "p15, #0, r2, c1, c0, #2"),
+             ("movw", "r3, #0x74b8"), ("movt", "r3, #0x8400"),
+             ("bx", "r3")],
+        )
+        pre_fail = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            prefix[0x2AC:0x2B8], 0x2AC,
+        ))
+        self.assertEqual(
+            [(item.mnemonic, item.op_str) for item in pre_fail],
+            [("movw", "ip, #0x75b"), ("movt", "ip, #0x8400"), ("b", "#0x548")],
+        )
+        arm_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            prefix[0xC70:0xD00], 0xC70,
+        ))
+        self.assertIn(("movw", "ip, #0x7f4"), [(item.mnemonic, item.op_str) for item in arm_hook])
+        self.assertIn(("ldr", "lr, [sp, #0x1c]"), [(item.mnemonic, item.op_str) for item in arm_hook])
+        self.assertNotIn(struct.pack("<I", 0x84000820), prefix)
+        stores = [index for index, item in enumerate(arm_hook)
+                  if item.mnemonic == "str" and item.op_str == "r2, [ip]"]
+        delays = [index for index, item in enumerate(arm_hook) if item.mnemonic == "bne"]
+        dsi_base = next(index for index, item in enumerate(arm_hook)
+                        if item.mnemonic == "movt" and item.op_str == "ip, #0x470")
+        self.assertEqual(len(stores), 2)
+        self.assertEqual(len(delays), 2)
+        self.assertLess(stores[0], delays[0])
+        self.assertLess(delays[0], dsi_base)
+        self.assertLess(dsi_base, stores[1])
+        self.assertLess(stores[1], delays[1])
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:

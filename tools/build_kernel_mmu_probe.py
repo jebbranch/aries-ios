@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a RAM-only probe for the iPhone 5 kernel's post-MMU entry point."""
+"""Build the post-MMU probe or a guarded command-panel text candidate."""
 
 import argparse
 import hashlib
@@ -34,6 +34,10 @@ STATE_OFFSET = 0x780
 BOOT_ARGS_OFFSET = 0x800
 MARKER_OFFSET = 0x700
 XNU_CONTINUE = 0x8000733C
+POST_MMU_CONTINUE = 0x800074B8
+ARM_INIT_ENTRY = 0x800D6150
+ARM_INIT_ENTRY_BYTES = bytes.fromhex("f0 b5 03 af 2d e9 00 0d")
+ARM_INIT_HOOK_OFFSET = 0xC70
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
 MMU_PATCH = (0x800074B4, 0xEE112F50, VIRT_BASE + MMU_CALLBACK_OFFSET)
@@ -41,6 +45,15 @@ MARKERS = tuple(
     f"aries.xnu={suffix}".encode("ascii")
     for suffix in ("pre", "m01", "m02", "m03", "m04", "m05", "mm1")
 )
+CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
+CONSOLE_INPUT_MARKER = "aries.xnu_console=con1"
+CONSOLE_TABLE_ENTRIES = {
+    0x047: 0x0471041E,  # Strongly-ordered, shareable, privileged RW, XN.
+    0x051: 0x0511041E,
+    0x851: 0x89110416,  # Normal non-cacheable, shareable, privileged RW, XN.
+    0x852: 0x89210416,
+    0x853: 0x89310416,
+}
 
 
 def patch_plan() -> tuple[dict, ...]:
@@ -52,7 +65,7 @@ def patch_plan() -> tuple[dict, ...]:
     } for address, expected, target in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH))
 
 
-def patch_flat(flat: bytes) -> tuple[bytes, tuple[dict, ...]]:
+def patch_flat(flat: bytes, console: bool = False) -> tuple[bytes, tuple[dict, ...]]:
     result = bytearray(flat)
     plan = patch_plan()
     for item in plan:
@@ -73,7 +86,30 @@ def patch_flat(flat: bytes) -> tuple[bytes, tuple[dict, ...]]:
     mmu_continue, = struct.unpack_from("<I", result, 0x800074B8 - (VIRT_BASE + PAGE))
     if mmu_continue != 0xE3A0300F:
         raise ValueError("unexpected XNU instruction after the post-MMU checkpoint")
-    return bytes(result), plan
+    extended_plan = list(plan)
+    if console:
+        hook_offset = ARM_INIT_ENTRY - (VIRT_BASE + PAGE)
+        observed = bytes(result[hook_offset:hook_offset + len(ARM_INIT_ENTRY_BYTES)])
+        if observed != ARM_INIT_ENTRY_BYTES:
+            raise ValueError(
+                f"unexpected Thumb arm_init prologue at 0x{ARM_INIT_ENTRY:08x}: {observed.hex()}"
+            )
+        hook_target = PHYS_BASE + ARM_INIT_HOOK_OFFSET
+        replacement = bytes.fromhex("df f8 00 f0") + struct.pack("<I", hook_target)
+        result[hook_offset:hook_offset + len(replacement)] = replacement
+        extended_plan.append({
+            "vm_address": ARM_INIT_ENTRY,
+            "expected_word": int.from_bytes(ARM_INIT_ENTRY_BYTES[:4], "little"),
+            "replacement_word": int.from_bytes(replacement[:4], "little"),
+            "target_vm_address": hook_target,
+            "runtime_identity_target_pa": hook_target,
+            "kind": "Thumb LDR.W PC literal to identity-mapped A32 console hook",
+            "expected_bytes": ARM_INIT_ENTRY_BYTES.hex(),
+            "replacement_bytes": replacement.hex(),
+            "emulated_prologue": "push {r4-r7,lr}; add r7,sp,#0xc; push.w {r8,r10,r11}",
+            "resume_vm_address": "0x800d6158",
+        })
+    return bytes(result), tuple(extended_plan)
 
 
 def loader_definitions(image_span: int, source_offset: int, payload_size: int) -> dict[str, int]:
@@ -95,12 +131,16 @@ def loader_definitions(image_span: int, source_offset: int, payload_size: int) -
         "MMU_CALLBACK_OFFSET": MMU_CALLBACK_OFFSET,
         "MMU_EXIT_OFFSET": MMU_EXIT_OFFSET,
         "XNU_CONTINUE_PHYS": PHYS_BASE + (XNU_CONTINUE - VIRT_BASE),
+        "XNU_MMU_CONTINUE_PHYS": PHYS_BASE + (POST_MMU_CONTINUE - VIRT_BASE),
         "HIGH_VECTOR_PTE_OFFSET": HIGH_VECTOR_PTE_OFFSET,
         "MARKER_OFFSET": MARKER_OFFSET,
     }
 
 
-def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None) -> tuple[bytes, dict]:
+def build(
+    stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None,
+    console: bool = False,
+) -> tuple[bytes, dict]:
     if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
         raise ValueError("expected the known stock Aries RAM boot image")
     original = boot.inspect(stock)
@@ -118,7 +158,7 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
         VIRT_BASE + PAGE, 0x80007084, 0x13F3000,
     ):
         raise ValueError("unexpected iOS flat image layout")
-    payload, patches = patch_flat(flat)
+    payload, patches = patch_flat(flat, console=console)
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -136,7 +176,9 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
     definitions = loader_definitions(image_span, source_offset, len(payload))
     screen_report = {}
     if screen is not None:
-        if screen.refresh_mode != "autonomous":
+        if screen.refresh_mode != "autonomous" and not (
+            console and screen.refresh_mode == "aries-aboot-dsi-cmd-v1"
+        ):
             raise ValueError("command-panel refresh is currently limited to the independent stock display control")
         screen_defs = screen.definitions((
             (boot.BASE, RAMDISK_LOAD + boot.align(rsize, PAGE)),
@@ -147,18 +189,40 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
         _, control = build_display_probe(stock, screen, clang)
         if screen.stock_probe_sha256 != control["image_sha256"]:
             raise ValueError("screen profile does not match the observed stock display probe image")
+        if console:
+            screen_defs = {key: value for key, value in screen_defs.items() if not key.startswith("FB_")}
         definitions.update(screen_defs)
+        if console:
+            if screen.refresh_mode != "aries-aboot-dsi-cmd-v1":
+                raise ValueError("XNU console requires the exact audited command-panel profile")
+            definitions.update({
+                "XNU_CONSOLE": 1,
+                "FB_LINE_0": 0x85108730,
+                "FB_LINE_1": 0x85110E30,
+                "FB_LINE_2": 0x85119530,
+                "FB_LINE_3": 0x85121C30,
+                "CONSOLE_TABLE_DSI": CONSOLE_TABLE_ENTRIES[0x047],
+                "CONSOLE_TABLE_MDP": CONSOLE_TABLE_ENTRIES[0x051],
+                "CONSOLE_TABLE_FB0": CONSOLE_TABLE_ENTRIES[0x851],
+                "CONSOLE_TABLE_FB1": CONSOLE_TABLE_ENTRIES[0x852],
+                "CONSOLE_TABLE_FB2": CONSOLE_TABLE_ENTRIES[0x853],
+            })
         screen_report = {
             "screen_progress": {
                 **screen.report(),
                 "marker": control["marker"]["rect"],
-                "patterns": {
+                "patterns": ({
+                    "text": ["ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED"],
+                    "meaning": "the post-MMU callback rendered through the added XNU mappings; the fourth line is drawn from the guarded Thumb arm_init entry hook",
+                } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
                     "vertical": "post-MMU descriptors matched; identity exit restored M/C off",
-                },
+                }),
             },
         }
+    elif console:
+        raise ValueError("XNU console requires a same-ABOOT screen profile")
     prefix = assemble(clang, definitions, SOURCE)
     if struct.unpack_from("<12I", prefix) != (
         (0xE1A00000,) * 8 + (0xEA000002, 0x016F2818, 0, image_span)
@@ -166,18 +230,30 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
         0, VIRT_BASE, PHYS_BASE, MEM_SIZE, TABLE_BASE
     ):
         raise ValueError("loader header or boot-args template mismatch")
-    if any(prefix.count(marker) != 1 for marker in MARKERS):
+    expected_markers = CONSOLE_MARKERS if console else MARKERS
+    if any(prefix.count(marker) != 1 for marker in expected_markers):
         raise ValueError("loader marker must appear once and be 13 bytes")
-    if any(len(marker) != 13 for marker in MARKERS):
+    if any(len(marker) != 13 for marker in expected_markers):
         raise ValueError("loader status markers must be equal length")
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])
+    if console:
+        if any(header[608:1632]):
+            raise ValueError("XNU console requires the pinned short stock cmdline")
+        original_cmdline = header[64:576].split(b"\0", 1)[0]
+        cmdline = original_cmdline + b" " + CONSOLE_INPUT_MARKER.encode("ascii")
+        if len(cmdline) >= boot.CMDLINE_SIZE:
+            raise ValueError("XNU console input marker does not fit the stock cmdline")
+        header[64:576] = cmdline.ljust(boot.CMDLINE_SIZE, b"\0")
     struct.pack_into("<I", header, 8, len(kernel))
     header[576:608] = boot.image_id([kernel, ramdisk, b""])
     image = bytes(header) + kernel + bytes(boot.align(len(kernel)) - len(kernel)) + stock[rstart:]
     inspected = boot.inspect(image)
+    expected_cmdline = (
+        original["cmdline"] + " " + CONSOLE_INPUT_MARKER if console else original["cmdline"]
+    )
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
-        original["cmdline"], original["ramdisk_sha256"],
+        expected_cmdline, original["ramdisk_sha256"],
     ):
         raise ValueError("stock ramdisk or command line changed")
     return image, {
@@ -191,9 +267,10 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
              "expected_word": hex(item["expected_word"]),
              "replacement_word": hex(item["replacement_word"]),
              "target_vm_address": hex(item["target_vm_address"]),
-             "runtime_identity_target_pa": hex(
-                 PHYS_BASE + item["target_vm_address"] - VIRT_BASE
-             )}
+             "runtime_identity_target_pa": hex(item.get(
+                 "runtime_identity_target_pa",
+                 PHYS_BASE + item["target_vm_address"] - VIRT_BASE,
+             ))}
             for item in patches
         ],
         "ios_entry_pa": hex(PHYS_BASE + 0x7084),
@@ -206,7 +283,18 @@ def build(stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None)
         "ios_high_vector_pte_expected": hex(PHYS_BASE + 0x4412),
         "ios_kernel_end_pa": hex(kernel_end),
         "stock_fallback_pa": hex(KERNEL_LOAD + PAGE),
-        "generated_status_markers": [marker.decode() for marker in MARKERS],
+        "generated_status_markers": [
+            marker.decode() for marker in (CONSOLE_MARKERS if console else MARKERS)
+        ],
+        "console": ({
+            "input_marker": CONSOLE_INPUT_MARKER,
+            "continuation_vm": hex(POST_MMU_CONTINUE),
+            "continuation_pa": hex(PHYS_BASE + POST_MMU_CONTINUE - VIRT_BASE),
+            "arm_init_thumb": hex(ARM_INIT_ENTRY | 1),
+            "arm_init_hook_pa": hex(PHYS_BASE + ARM_INIT_HOOK_OFFSET),
+            "table_entries": {hex(index): hex(value) for index, value in CONSOLE_TABLE_ENTRIES.items()},
+            "exception_vector_patch": False,
+        } if console else None),
         **screen_report,
     }
 
@@ -218,13 +306,17 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, required=True)
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--screen-profile", type=Path, help="scanout profile with a matching visible stock probe")
+    parser.add_argument("--xnu-console", action="store_true", help="add the guarded command-panel mappings and continue into Thumb arm_init")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
         parser.error("use a different output path from the probe inputs")
     try:
         screen = Scanout.read(args.screen_profile) if args.screen_profile else None
-        image, report = build(args.stock.read_bytes(), args.macho.read_bytes(), args.clang, screen)
+        image, report = build(
+            args.stock.read_bytes(), args.macho.read_bytes(), args.clang,
+            screen, console=args.xnu_console,
+        )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)
     except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
