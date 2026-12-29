@@ -102,7 +102,7 @@
 
 1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
 2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. no-console MMU v3 已验证 iOS kernelcache A32 entry/initial tables/post-MMU `mm1`。Console v1–v4 依次到达显示检查点；v3 第五行只证明到 `0x800d61ae` 绘制。v4 两次都显示 `ARM STATE`，证明重复到达 `0x800d63e2` renderer，但未证明 `0x800d63ea` 之后的指令；第一次后用户手动重启，Android boot ID `8258c3ff-1172-419f-89d9-75fb97e0e6e5` 达 `sys.boot_completed=1`，该 ID 属手动重启。第二次尚无 panic 或返回报告。没有 console candidate Android self-report。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+3. no-console MMU v3 已验证 iOS kernelcache A32 entry/initial tables/post-MMU `mm1`。Console v1–v4 依次到达显示检查点；v3 第五行只证明到 `0x800d61ae` 绘制。v4 两次都显示 `ARM STATE`，证明重复到达 `0x800d63e2` renderer，但未证明 `0x800d63ea` 之后的指令；第一次后用户手动重启，Android boot ID `8258c3ff-1172-419f-89d9-75fb97e0e6e5` 达 `sys.boot_completed=1`，该 ID 属手动重启。第二次用户也手动重启到 Android，boot ID 204acb7e-402a-4c63-865f-cdc5acd1d4f4 达 sys.boot_completed=1；两次都没有 panic 报告，也都不是 candidate self-report。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 4. ARMv7 链式探针和正对照均已离线审计，并以 `fastboot -s 433a63de boot` 临时启动通过；探针运行后观察到 `/proc/cmdline` 标记、Linux `3.4.113-perf-gd0a163f` 和 Android `sys.boot_completed=1`。离线正对照、镜像摘要和真机结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。无串口/ADB 枚举本身不算入口成功证据。
 
 ## 从 marble-ios 复用的通用工具
@@ -117,7 +117,7 @@
 
 ## 当前状态
 
-当前 **P2 已在真机验证到 `0x800d63e2` 屏幕检查点**。Console v1 到达 post-MMU 绘图阶段，v2 到达 guarded Thumb `arm_init` 入口；v3 第五行证明首个平台相关调用返回到 `0x800d61ae`，但之后审计发现其跳板错复现 `movt` 立即数，并在 APSR 恢复后运行改写 flags 的填充。V4 SHA-256 `e7c74375ebdb526a5a59dca7f64f20ba3fdf8979036c9b93605b68a23ce299ad` 首次通过 stock boot ID `2bfd9680-5c7c-4c7c-96d3-a4f40fcd423f`，再次通过 stock boot ID `3acad688-747a-4c5a-88c6-5f2f91dfa06f`；两轮 Android 均达 `sys.boot_completed=1`，两次候选都被 ABOOT 接受并显示第六行 `ARM STATE`。这证明重复到达 `0x800d63e2` renderer，不证明 hook 续行到 `0x800d63ea`。第一次后用户手动重启；Android boot ID `8258c3ff-1172-419f-89d9-75fb97e0e6e5` 达 `sys.boot_completed=1`，属于手动重启。第二次尚无 panic 或 Android 返回报告。设备 RAM boot 累计约 29 次。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+当前 **P2 已在真机验证到 `0x800d63e2` 屏幕检查点**。Console v1 到达 post-MMU 绘图阶段，v2 到达 guarded Thumb `arm_init` 入口；v3 第五行证明首个平台相关调用返回到 `0x800d61ae`，但之后审计发现其跳板错复现 `movt` 立即数，并在 APSR 恢复后运行改写 flags 的填充。V4 SHA-256 `e7c74375ebdb526a5a59dca7f64f20ba3fdf8979036c9b93605b68a23ce299ad` 首次通过 stock boot ID `2bfd9680-5c7c-4c7c-96d3-a4f40fcd423f`，再次通过 stock boot ID `3acad688-747a-4c5a-88c6-5f2f91dfa06f`；两轮 Android 均达 `sys.boot_completed=1`，两次候选都被 ABOOT 接受并显示第六行 `ARM STATE`。这证明重复到达 `0x800d63e2` renderer，不证明 hook 续行到 `0x800d63ea`。第一次后用户手动重启；Android boot ID `8258c3ff-1172-419f-89d9-75fb97e0e6e5` 达 `sys.boot_completed=1`，属于手动重启。第二次用户也手动重启到 Android，boot ID 204acb7e-402a-4c63-865f-cdc5acd1d4f4 达 sys.boot_completed=1；两次都没有 panic 报告，也都不是 candidate self-report。设备 RAM boot 累计约 29 次。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
