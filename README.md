@@ -6,9 +6,9 @@
 
 已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。入口 v3 证明 A32 入口和初始页表检查执行；26,099,712 字节 kernel section 已在该 carrier 上运行到 marker。MMU v1 两轮和 v2 一轮均未产生 status。修正 v2 回调回跳地址后，MMU v3 以 SHA-256 `6eb4e3679d5582af2a072618d845ff88c529ed84052562477830c05dc5161115` 在 `433a63de` 上生成 `aries.xnu=mm1`；同一 kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9` 随后达到 Android `sys.boot_completed=1`。这证明到达并通过 post-MMU 五项描述符检查后安全返回 stock zImage；不证明被跳过的 cache/c15 路径、Thumb `arm_init` 或正常 XNU 初始化。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
 
-机身显示已取得同一 ABOOT 的 scanout 布局和 stock 对照图案阳性结果。XNU console v1 显示 post-MMU 三行；v2 显示四行，包括 `ARM_INIT ENTERED`，证明 guarded Thumb 入口 hook 执行，但第四行发生在 XNU 从 `0x800d6158` 续行之前。v1/v2 后都是用户手动重启回 Android；探针成功路径不会自动返回。ADB 未重新枚举，候选自报不可用。离线 v3 加入 `0x800d61ae` 第五行检查点，候选未上机。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+机身显示已取得同一 ABOOT 的 scanout 布局和 stock 对照图案阳性结果。XNU console v1 显示 post-MMU 三行；v2 显示四行至 guarded Thumb `arm_init` 入口。v3 的第五行 `ARM_INIT RESUMED` 已出现，证明首个平台相关调用返回并到达 `0x800d61ae`。后续离线字节审计发现 v3 跳板将 `movt r0,#0x2f` 错复现为 `#0x2f00`，且有可能改写 APSR 的对齐填充；第五行在这些指令之前画出，因此不能证明它们或更后面的执行。v4 已实现 byte-exact replay，并增加 `0x800d63e2` CPU/TTBR 保存后的检查点，尚未上机。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 
-机身显示已取得首次真机阳性结果：本机 ABOOT 的 `0x89100000` / 720×1280 RGB888 / stride 2160 路径，配合明确的 MDP/DSI 刷新，在独立 stock 对照中显示黑白图案并由用户确认；该 stock-only checker 随后完整启动 Android。**这只验证 pre-Linux 绘制/刷新；XNU 跨 MMU 文字输出由后续独立 console v1 的三行结果证明，仍未验证 `arm_init`。** 见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md) 和 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
+机身显示已取得首次真机阳性结果：本机 ABOOT 的 `0x89100000` / 720×1280 RGB888 / stride 2160 路径，配合明确的 MDP/DSI 刷新，在独立 stock 对照中显示黑白图案并由用户确认；该 stock-only checker 随后完整启动 Android。**这只验证 pre-Linux 绘制/刷新；XNU 跨 MMU console v1–v3 后续分别证明三行、`arm_init` 入口 hook 和首个平台调用返回。** 见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md) 和 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
@@ -16,7 +16,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  v3 已验证 kernelcache A32 入口、初始页表和 post-MMU `mm1`。Console v1 显示 post-MMU 三行；v2 显示四行并触发 Thumb `arm_init` 入口钩子。v2 之后没有取得 Android 自报，`arm_init` 后续仍未验证。
+  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v3 通过第五行验证到首个平台相关调用返回。后续 `arm_init` 与平台初始化仍未验证。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -44,7 +44,7 @@
 |---|---|---|
 | P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
 | P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
-| P2 | iOS kernelcache early entry | 已验证 A32 entry + 初始页表 + console 四行至 `arm_init` 入口 hook；v3 离线准备在 `0x800d61ae` 观测首个平台调用返回，后续 XNU 初始化及候选自报仍未验证 |
+| P2 | iOS kernelcache early entry | 已验证 console 五行至首个平台相关调用返回；从 `0x800d61b6` 之后的 XNU 初始化及候选自报仍未验证 |
 | P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
 | P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
 
@@ -102,7 +102,7 @@
 
 1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
 2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. v3 已验证 iOS kernelcache A32 entry/initial tables/post-MMU `mm1`。XNU console v1 显示前三行；LR 修复后的 v2 显示第四行 `ARM_INIT ENTERED`，证明 guarded Thumb 入口 hook 执行。它不证明 `arm_init` 后续完成；v2 后没有取得 Android 自报。v1/v2 证据边界见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+3. no-console MMU v3 已验证 iOS kernelcache A32 entry/initial tables/post-MMU `mm1`。XNU console v1/v2/v3 分别到达三/四/五阶段屏幕检查点；v3 第五行证明首个平台相关调用返回到 `0x800d61ae`，但其跳板随后复现错 MOVT 立即数，并在 APSR 恢复后执行了会改 flags 的填充指令。v4 在本地补正 replay、显示字符串地址和第六检查点，尚未上机。没有 console candidate Android self-report。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 4. ARMv7 链式探针和正对照均已离线审计，并以 `fastboot -s 433a63de boot` 临时启动通过；探针运行后观察到 `/proc/cmdline` 标记、Linux `3.4.113-perf-gd0a163f` 和 Android `sys.boot_completed=1`。离线正对照、镜像摘要和真机结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。无串口/ADB 枚举本身不算入口成功证据。
 
 ## 从 marble-ios 复用的通用工具
@@ -117,10 +117,10 @@
 
 ## 当前状态
 
-当前 **P2 已在真机验证到 Thumb `arm_init` 入口钩子**。Console v1 SHA-256 `a9e95be04e6aa223f7f949a52764d97b3a6fe872568895c266ad156f763248f1` 显示前三行；LR 修复后的 v2 SHA-256 `888a964916d56dc9ecb099bf2054b7f51993a9e93382941858fab0ba732f8539`、marker `aries.xnu_console=con2`，在 stock boot ID `92ab0e28-344e-4ba1-a8ff-ce807dfcec56` 达到 `sys.boot_completed=1` 后被 ABOOT 接受，用户确认四行含 `ARM_INIT ENTERED`。第四行在从 `0x800d6158` 续行之前绘制。v1/v2 后都是用户手动重启回 Android；成功路径无自动回退，v2 后 serial-bound ADB 仍未枚举，候选自报不可用。设备操作累计约 23 次 RAM boot。新的离线 v3 candidate marker `aries.xnu_console=con3`，SHA-256 `2c2471b9fdb90af3a5c7c665452014d6579d5eacb67ace09268b2d6a3982b7eb`，以 Thumb `B.W` trampoline 在 `0x800d61ae` 标记首个平台调用返回后继续到 `0x800d61b6`；目前未上机。v3 的检查点无法证明后续 `arm_init`/正常 XNU 启动。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
+当前 **P2 已在真机验证到首个平台相关调用返回**。Console v1 显示三个阶段标签，LR 修复的 v2 显示四阶段到 guarded Thumb `arm_init` 入口。v3 SHA-256 `2c2471b9fdb90af3a5c7c665452014d6579d5eacb67ace09268b2d6a3982b7eb` 在 stock control boot ID `b5b6faa4-8559-4e4d-aaba-82a5714064c7` 达到 `sys.boot_completed=1` 后被 ABOOT 接受；用户确认第五行，证明首个平台相关调用返回至 `0x800d61ae`。随后静态字节审计发现 v3 跳板错复现 `movt` 立即数，并在 APSR 恢复后运行会改写 flags 的填充指令；第五行早于这两处，所以不证明 hook 续行。v4 已修复 replay 和显示字符串地址，加入 `0x800d63e2` CPU/TTBR 阶段第六行，离线构建 SHA-256 `e7c74375ebdb526a5a59dca7f64f20ba3fdf8979036c9b93605b68a23ce299ad`；未上机。v3 后 serial-bound ADB 未枚举，候选 boot ID/cmdline/`sys.boot_completed` 未取得。设备 RAM boot 累计约 25 次。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 
 本地对 iOS 10 kernelcache 入口完成了第一轮静态审计：`r0` 会被当作 boot-args 指针，`r1` 置零；地址空间重叠意味着引导代码必须先迁到经核实的安全内存区。布局与证据见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)。
 
 当前 Android 内核的 `/proc/iomem` 已用一次性、用户授权的 `su` 只读采集。RAM-only relocated staging probe 在 `0x81600000` 改写 marker、链回原 Android 并完整启动；后续 v3 已验证 iOS A32 entry 和初始页表。详细内存图与结果边界见 [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md)、[docs/aries-staging-probe.md](docs/aries-staging-probe.md) 和 entry probe 文档。
 
-下一步是同轮 stock 正对照后观察离线 v3 第五行 `ARM_INIT RESUMED`；它在 `0x800d61ae` 出现才表示首个平台相关调用已返回，然后会继续 XNU，没有自动回 Android 的分支。需要上机前再确认设备身份、serial/product、本地 preflight，并由用户观察屏幕。当前 ADB 自报仍缺失；完整 `arm_init`、ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。UART 候选仍有本机实装、触点、电平门槛，见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。静态 call-path 与边界见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。
+下一步先离线审计 `0x800d61b6–0x800d63e2` 的 CPU-data/TTBR 设置路径，并设计下一处有字节保护的可见检查点；v3 成功路径会继续留在 XNU，不会自动回 Android。当前候选 ADB 自报缺失；完整 `arm_init`、ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。UART 候选仍有本机实装、触点、电平门槛，见 [docs/aries-uart-notes.md](docs/aries-uart-notes.md)。静态 call-path 与边界见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)。

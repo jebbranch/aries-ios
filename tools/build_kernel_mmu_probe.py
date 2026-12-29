@@ -43,6 +43,11 @@ ARM_INIT_PROGRESS_BYTES = bytes.fromhex("4b f6 8e 60 c0 f2 2f 00")
 ARM_INIT_PROGRESS_THUNK_OFFSET = 0xE40
 ARM_INIT_PROGRESS_HOOK_OFFSET = 0xE80
 ARM_INIT_PROGRESS_LINE = 0x8512A330
+ARM_INIT_CPU_STATE_SITE = 0x800D63E2
+ARM_INIT_CPU_STATE_BYTES = bytes.fromhex("41 f2 9a 30 c0 f2 36 00")
+ARM_INIT_CPU_STATE_THUNK_OFFSET = 0xF00
+ARM_INIT_CPU_STATE_HOOK_OFFSET = 0xF80
+ARM_INIT_CPU_STATE_LINE = 0x85132A30
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
 MMU_PATCH = (0x800074B4, 0xEE112F50, VIRT_BASE + MMU_CALLBACK_OFFSET)
@@ -53,6 +58,7 @@ MARKERS = tuple(
 CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
 CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
+CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
     0x047: 0x0471041E,  # Strongly-ordered, shareable, privileged RW, XN.
     0x051: 0x0511041E,
@@ -88,9 +94,20 @@ def thumb_branch_w(source: int, target: int) -> bytes:
     return struct.pack("<HH", first, second)
 
 
+def console_input_marker(arm_init_progress: bool, arm_init_cpu_state: bool) -> str:
+    if arm_init_cpu_state:
+        return CONSOLE_CPU_STATE_INPUT_MARKER
+    if arm_init_progress:
+        return CONSOLE_PROGRESS_INPUT_MARKER
+    return CONSOLE_INPUT_MARKER
+
+
 def patch_flat(
     flat: bytes, console: bool = False, arm_init_progress: bool = False,
+    arm_init_cpu_state: bool = False,
 ) -> tuple[bytes, tuple[dict, ...]]:
+    if arm_init_cpu_state and not arm_init_progress:
+        raise ValueError("arm_init CPU-state progress requires the first progress hook")
     if arm_init_progress and not console:
         raise ValueError("arm_init progress requires the XNU console mappings")
     result = bytearray(flat)
@@ -158,12 +175,38 @@ def patch_flat(
             "kind": "Thumb B.W to mapped Thumb trampoline and A32 post-platform hook",
             "emulated_instructions": [
                 "movw r0, #0xbe8e",
-                "movt r0, #0x2f00",
+                "movt r0, #0x2f",
             ],
             "resume_vm_address": "0x800d61b6",
             "checkpoint": "after first platform-dependent arm_init call returns and 0x800d61ac store completes",
             "thumb_trampoline_vm_address": hex(hook_target),
             "a32_hook_pa": hex(PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET),
+        })
+    if arm_init_cpu_state:
+        hook_offset = ARM_INIT_CPU_STATE_SITE - (VIRT_BASE + PAGE)
+        observed = bytes(result[hook_offset:hook_offset + len(ARM_INIT_CPU_STATE_BYTES)])
+        if observed != ARM_INIT_CPU_STATE_BYTES:
+            raise ValueError(
+                "unexpected Thumb arm_init CPU-state continuation at "
+                f"0x{ARM_INIT_CPU_STATE_SITE:08x}: {observed.hex()}"
+            )
+        hook_target = VIRT_BASE + ARM_INIT_CPU_STATE_THUNK_OFFSET
+        replacement = thumb_branch_w(ARM_INIT_CPU_STATE_SITE, hook_target) + bytes.fromhex("00 bf 00 bf")
+        result[hook_offset:hook_offset + len(replacement)] = replacement
+        extended_plan.append({
+            "vm_address": ARM_INIT_CPU_STATE_SITE,
+            "expected_word": int.from_bytes(ARM_INIT_CPU_STATE_BYTES[:4], "little"),
+            "replacement_word": int.from_bytes(replacement[:4], "little"),
+            "expected_bytes": ARM_INIT_CPU_STATE_BYTES.hex(),
+            "replacement_bytes": replacement.hex(),
+            "kind": "Thumb B.W to mapped Thumb CPU-state trampoline and A32 screen hook",
+            "target_vm_address": hook_target,
+            "thumb_trampoline_vm_address": hex(hook_target),
+            "a32_hook_pa": hex(PHYS_BASE + ARM_INIT_CPU_STATE_HOOK_OFFSET),
+            "runtime_identity_target_pa": PHYS_BASE + ARM_INIT_CPU_STATE_THUNK_OFFSET,
+            "emulated_instructions": ["movw r0, #0x139a", "movt r0, #0x36"],
+            "resume_vm_address": "0x800d63ea",
+            "checkpoint": "after CPU data helper and TTBR0/TTBR1/TTBCR saves, before boot-argument parsing",
         })
     return bytes(result), tuple(extended_plan)
 
@@ -196,7 +239,10 @@ def loader_definitions(image_span: int, source_offset: int, payload_size: int) -
 def build(
     stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None,
     console: bool = False, arm_init_progress: bool = False,
+    arm_init_cpu_state: bool = False,
 ) -> tuple[bytes, dict]:
+    if arm_init_cpu_state and not arm_init_progress:
+        raise ValueError("arm_init CPU-state progress requires --arm-init-progress")
     if arm_init_progress and not console:
         raise ValueError("arm_init progress requires --xnu-console")
     if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
@@ -216,7 +262,10 @@ def build(
         VIRT_BASE + PAGE, 0x80007084, 0x13F3000,
     ):
         raise ValueError("unexpected iOS flat image layout")
-    payload, patches = patch_flat(flat, console=console, arm_init_progress=arm_init_progress)
+    payload, patches = patch_flat(
+        flat, console=console, arm_init_progress=arm_init_progress,
+        arm_init_cpu_state=arm_init_cpu_state,
+    )
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -260,6 +309,7 @@ def build(
                 "FB_LINE_2": 0x85119530,
                 "FB_LINE_3": 0x85121C30,
                 "FB_LINE_4": ARM_INIT_PROGRESS_LINE,
+                "FB_LINE_5": ARM_INIT_CPU_STATE_LINE,
                 "CONSOLE_TABLE_DSI": CONSOLE_TABLE_ENTRIES[0x047],
                 "CONSOLE_TABLE_MDP": CONSOLE_TABLE_ENTRIES[0x051],
                 "CONSOLE_TABLE_FB0": CONSOLE_TABLE_ENTRIES[0x851],
@@ -268,20 +318,37 @@ def build(
             })
             if arm_init_progress:
                 definitions["ARM_INIT_PROGRESS"] = 1
+            if arm_init_cpu_state:
+                definitions["ARM_INIT_CPU_STATE_PROGRESS"] = 1
+        screen_lines = [
+            "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
+        ]
+        if arm_init_progress:
+            screen_lines.append("ARM_INIT RESUMED")
+        if arm_init_cpu_state:
+            screen_lines.append("ARM STATE")
+        if arm_init_cpu_state:
+            screen_meaning = (
+                "the sixth line is drawn after the CPU-data helper and TTBR0/TTBR1/TTBCR saves at 0x800d63e2, "
+                "before boot-argument parsing; it does not prove later XNU initialization"
+            )
+        elif arm_init_progress:
+            screen_meaning = (
+                "the first three lines are post-MMU; ARM_INIT ENTERED is drawn before resuming at 0x800d6158; "
+                "ARM_INIT RESUMED is drawn after the boot-args copy, processor helper, and first platform-dependent call return"
+            )
+        else:
+            screen_meaning = (
+                "the post-MMU callback rendered through the added XNU mappings; "
+                "the fourth line is drawn from the guarded Thumb arm_init entry hook"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
                 "marker": control["marker"]["rect"],
                 "patterns": ({
-                    "text": [
-                        "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
-                    ] + (["ARM_INIT RESUMED"] if arm_init_progress else []),
-                    "meaning": (
-                        "the first three lines are post-MMU; ARM_INIT ENTERED is drawn before resuming at 0x800d6158; "
-                        "ARM_INIT RESUMED is drawn after the boot-args copy, processor helper, and first platform-dependent call return"
-                        if arm_init_progress else
-                        "the post-MMU callback rendered through the added XNU mappings; the fourth line is drawn from the guarded Thumb arm_init entry hook"
-                    ),
+                    "text": screen_lines,
+                    "meaning": screen_meaning,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -309,7 +376,7 @@ def build(
         if any(header[608:1632]):
             raise ValueError("XNU console requires the pinned short stock cmdline")
         original_cmdline = header[64:576].split(b"\0", 1)[0]
-        input_marker = CONSOLE_PROGRESS_INPUT_MARKER if arm_init_progress else CONSOLE_INPUT_MARKER
+        input_marker = console_input_marker(arm_init_progress, arm_init_cpu_state)
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
             raise ValueError("XNU console input marker does not fit the stock cmdline")
@@ -318,7 +385,7 @@ def build(
     header[576:608] = boot.image_id([kernel, ramdisk, b""])
     image = bytes(header) + kernel + bytes(boot.align(len(kernel)) - len(kernel)) + stock[rstart:]
     inspected = boot.inspect(image)
-    input_marker = CONSOLE_PROGRESS_INPUT_MARKER if arm_init_progress else CONSOLE_INPUT_MARKER
+    input_marker = console_input_marker(arm_init_progress, arm_init_cpu_state)
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
         expected_cmdline, original["ramdisk_sha256"],
@@ -355,7 +422,9 @@ def build(
             marker.decode() for marker in (CONSOLE_MARKERS if console else MARKERS)
         ],
         "console": ({
-            "input_marker": input_marker,
+            "input_marker": (
+                CONSOLE_CPU_STATE_INPUT_MARKER if arm_init_cpu_state else input_marker
+            ),
             "continuation_vm": hex(POST_MMU_CONTINUE),
             "continuation_pa": hex(PHYS_BASE + POST_MMU_CONTINUE - VIRT_BASE),
             "arm_init_thumb": hex(ARM_INIT_ENTRY | 1),
@@ -364,6 +433,9 @@ def build(
             "arm_init_progress_hook_pa": hex(PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET) if arm_init_progress else None,
             "arm_init_progress_thunk_va": hex(VIRT_BASE + ARM_INIT_PROGRESS_THUNK_OFFSET) if arm_init_progress else None,
             "arm_init_progress": arm_init_progress,
+            "arm_init_cpu_state_site": hex(ARM_INIT_CPU_STATE_SITE) if arm_init_cpu_state else None,
+            "arm_init_cpu_state_thunk_va": hex(VIRT_BASE + ARM_INIT_CPU_STATE_THUNK_OFFSET) if arm_init_cpu_state else None,
+            "arm_init_cpu_state_hook_pa": hex(PHYS_BASE + ARM_INIT_CPU_STATE_HOOK_OFFSET) if arm_init_cpu_state else None,
             "table_entries": {hex(index): hex(value) for index, value in CONSOLE_TABLE_ENTRIES.items()},
             "exception_vector_patch": False,
         } if console else None),
@@ -383,6 +455,10 @@ def main() -> None:
         "--arm-init-progress", action="store_true",
         help="after the entry hook, mark the return from arm_init's first platform-dependent call and continue XNU",
     )
+    parser.add_argument(
+        "--arm-init-cpu-state", action="store_true",
+        help="after arm_init initializes CPU data and saves TTBRs, draw a sixth line and continue to argument parsing",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -392,6 +468,7 @@ def main() -> None:
         image, report = build(
             args.stock.read_bytes(), args.macho.read_bytes(), args.clang,
             screen, console=args.xnu_console, arm_init_progress=args.arm_init_progress,
+            arm_init_cpu_state=args.arm_init_cpu_state,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

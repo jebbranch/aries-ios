@@ -47,7 +47,13 @@ from build_kernel_mmu_probe import (
     ARM_INIT_PROGRESS_LINE,
     ARM_INIT_PROGRESS_SITE,
     ARM_INIT_PROGRESS_THUNK_OFFSET,
+    ARM_INIT_CPU_STATE_BYTES,
+    ARM_INIT_CPU_STATE_HOOK_OFFSET,
+    ARM_INIT_CPU_STATE_LINE,
+    ARM_INIT_CPU_STATE_SITE,
+    ARM_INIT_CPU_STATE_THUNK_OFFSET,
     CONSOLE_PROGRESS_INPUT_MARKER,
+    CONSOLE_CPU_STATE_INPUT_MARKER,
     CONSOLE_TABLE_ENTRIES,
     MMU_PATCH,
     POST_MMU_CONTINUE,
@@ -60,6 +66,7 @@ from build_kernel_mmu_probe import (
     VIRT_BASE as MMU_PROBE_VIRT_BASE,
     XNU_CONTINUE,
     assemble as assemble_mmu_loader,
+    console_input_marker,
     loader_definitions as mmu_loader_definitions,
     patch_flat as patch_mmu_probe_flat,
     patch_plan as build_mmu_patch_plan,
@@ -445,13 +452,13 @@ class KernelToolTests(unittest.TestCase):
         )
         patched_branch = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
             patched[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 4],
-            ARM_INIT_PROGRESS_SITE | 1,
+            ARM_INIT_PROGRESS_SITE,
         ))
         self.assertEqual(len(patched_branch), 1)
         self.assertEqual((patched_branch[0].mnemonic, patched_branch[0].op_str),
-                         ("b.w", "#0x80000e41"))
+                         ("b.w", "#0x80000e40"))
         self.assertEqual(plan[-1]["resume_vm_address"], "0x800d61b6")
-        self.assertEqual(plan[-1]["emulated_instructions"], ["movw r0, #0xbe8e", "movt r0, #0x2f00"])
+        self.assertEqual(plan[-1]["emulated_instructions"], ["movw r0, #0xbe8e", "movt r0, #0x2f"])
 
         mutated = bytearray(original)
         mutated[ARM_INIT_PROGRESS_SITE - vm_base] ^= 1
@@ -460,6 +467,43 @@ class KernelToolTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "requires the XNU console mappings"):
             patch_mmu_probe_flat(bytes(original), arm_init_progress=True)
+
+    def test_xnu_cpu_state_hook_is_guarded_and_replays_pinned_bytes(self):
+        vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
+        size = max(ARM_INIT_CPU_STATE_SITE + 8, ARM_INIT_ENTRY + 8, 0x800074B8 + 4) - vm_base
+        original = bytearray(size)
+        for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
+            struct.pack_into("<I", original, address - vm_base, expected)
+        struct.pack_into("<I", original, XNU_CONTINUE - vm_base, 0xE3A0B000)
+        struct.pack_into("<I", original, 0x8000744C - vm_base, 0xF57FF06F)
+        struct.pack_into("<I", original, 0x800074B8 - vm_base, 0xE3A0300F)
+        original[ARM_INIT_ENTRY - vm_base:ARM_INIT_ENTRY - vm_base + 8] = ARM_INIT_ENTRY_BYTES
+        original[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 8] = ARM_INIT_PROGRESS_BYTES
+        original[ARM_INIT_CPU_STATE_SITE - vm_base:ARM_INIT_CPU_STATE_SITE - vm_base + 8] = ARM_INIT_CPU_STATE_BYTES
+
+        patched, plan = patch_mmu_probe_flat(
+            bytes(original), console=True, arm_init_progress=True, arm_init_cpu_state=True,
+        )
+        self.assertEqual(len(plan), 6)
+        branch = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            patched[ARM_INIT_CPU_STATE_SITE - vm_base:ARM_INIT_CPU_STATE_SITE - vm_base + 4],
+            ARM_INIT_CPU_STATE_SITE,
+        ))
+        self.assertEqual(len(branch), 1)
+        self.assertEqual((branch[0].mnemonic, branch[0].op_str), ("b.w", "#0x80000f00"))
+        self.assertEqual(
+            plan[-1]["target_vm_address"],
+            MMU_PROBE_VIRT_BASE + ARM_INIT_CPU_STATE_THUNK_OFFSET,
+        )
+        self.assertEqual(plan[-1]["resume_vm_address"], "0x800d63ea")
+        self.assertEqual(plan[-1]["emulated_instructions"], ["movw r0, #0x139a", "movt r0, #0x36"])
+
+        mutated = bytearray(original)
+        mutated[ARM_INIT_CPU_STATE_SITE - vm_base] ^= 1
+        with self.assertRaisesRegex(ValueError, "unexpected Thumb arm_init CPU-state continuation"):
+            patch_mmu_probe_flat(
+                bytes(mutated), console=True, arm_init_progress=True, arm_init_cpu_state=True,
+            )
 
     def test_xnu_console_prefix_adds_guarded_maps_and_reaches_arm_init_hook(self):
         clang = shutil.which("clang")
@@ -530,7 +574,7 @@ class KernelToolTests(unittest.TestCase):
         self.assertIn(b"ARM_INIT RESUMED\0", progress_prefix)
         self.assertEqual(CONSOLE_PROGRESS_INPUT_MARKER, "aries.xnu_console=con3")
         progress_thumb = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
-            progress_prefix[0xE40:0xE80], 0xE41,
+            progress_prefix[0xE40:0xE80], 0xE40,
         ))
         progress_thumb_decoded = [(item.mnemonic, item.op_str) for item in progress_thumb]
         self.assertIn("push.w", [item.mnemonic for item in progress_thumb])
@@ -539,7 +583,18 @@ class KernelToolTests(unittest.TestCase):
         self.assertIn(("msr", "apsr_nzcvq, r3"), progress_thumb_decoded)
         self.assertIn(("blx", "ip"), progress_thumb_decoded)
         self.assertIn(("movw", "r0, #0xbe8e"), progress_thumb_decoded)
-        self.assertIn(("movt", "r0, #0x2f00"), progress_thumb_decoded)
+        pinned_progress_bytes = bytes.fromhex("4b f6 8e 60 c0 f2 2f 00")
+        self.assertEqual(ARM_INIT_PROGRESS_BYTES, pinned_progress_bytes)
+        pinned_progress_instructions = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            pinned_progress_bytes, ARM_INIT_PROGRESS_SITE,
+        ))
+        self.assertEqual(
+            [(item.mnemonic, item.op_str) for item in pinned_progress_instructions],
+            [("movw", "r0, #0xbe8e"), ("movt", "r0, #0x2f")],
+        )
+        self.assertEqual(progress_prefix[0xE62:0xE6A], pinned_progress_bytes)
+        self.assertIn(("movt", "r0, #0x2f"), progress_thumb_decoded)
+        self.assertIn(("nop", ""), progress_thumb_decoded)
         self.assertIn(("ldr.w", "pc, [pc, #4]"), progress_thumb_decoded)
         resume_load = next(item for item in progress_thumb if item.mnemonic == "ldr.w" and item.op_str == "pc, [pc, #4]")
         resume_load_address = resume_load.address & ~1
@@ -548,10 +603,14 @@ class KernelToolTests(unittest.TestCase):
             struct.unpack_from("<I", progress_prefix, resume_literal_offset)[0],
             0x800D61B7,
         )
-        pop_index = next(i for i, item in enumerate(progress_thumb) if item.mnemonic == "pop.w")
-        movw_index = next(i for i, item in enumerate(progress_thumb)
-                          if item.mnemonic == "movw" and item.op_str == "r0, #0xbe8e")
-        self.assertLess(pop_index, movw_index)
+        post_restore = [(item.mnemonic, item.op_str) for item in progress_thumb
+                        if 0xE56 <= item.address < 0xE74]
+        self.assertEqual(post_restore, [
+            ("ldr", "r3, [sp, #4]"), ("msr", "apsr_nzcvq, r3"), ("add", "sp, #8"),
+            ("pop.w", "{r0, r1, r2, r3, r4, r5, r6, r7, r8, sb, sl, fp, ip, lr}"),
+            ("movw", "r0, #0xbe8e"), ("movt", "r0, #0x2f"), ("nop", ""),
+            ("ldr.w", "pc, [pc, #4]"), ("nop", ""), ("nop", ""),
+        ])
         self.assertEqual(len(progress_prefix), 0x1000)
         progress_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
             progress_prefix[0xE80:0xF20], 0xE80,
@@ -561,6 +620,54 @@ class KernelToolTests(unittest.TestCase):
         self.assertIn(("pop", "{r3, lr}"), progress_hook_decoded)
         self.assertIn(("bx", "lr"), progress_hook_decoded)
         self.assertEqual(len(progress_prefix), 0x1000)
+
+        cpu_definitions = dict(progress_definitions)
+        cpu_definitions.update({"ARM_INIT_CPU_STATE_PROGRESS": 1, "FB_LINE_5": ARM_INIT_CPU_STATE_LINE})
+        cpu_prefix = assemble_mmu_loader(clang, cpu_definitions, MMU_PROBE_SOURCE)
+        self.assertIn(b"ARM STATE\0", cpu_prefix)
+        self.assertNotIn(b"CPU STAT\0", cpu_prefix)
+        self.assertIn(b"ARIES XNU 10\0", cpu_prefix)
+        self.assertIn(b"MMU ACTIVE\0", cpu_prefix)
+        self.assertIn(b"ARM_INIT 800D6151\0", cpu_prefix)
+        console_boot = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            cpu_prefix[0xAEC:0xB50], 0xAEC,
+        ))
+        console_boot_ops = [(item.mnemonic, item.op_str) for item in console_boot]
+        for address in ("#0xd00", "#0xd0d", "#0xd18"):
+            index = console_boot_ops.index(("movw", f"r0, {address}"))
+            self.assertEqual(console_boot_ops[index + 1], ("movt", "r0, #0x8400"))
+        self.assertEqual(CONSOLE_CPU_STATE_INPUT_MARKER, "aries.xnu_console=con4")
+        self.assertEqual(console_input_marker(True, True), "aries.xnu_console=con4")
+        self.assertEqual(console_input_marker(True, False), "aries.xnu_console=con3")
+        self.assertEqual(console_input_marker(False, False), "aries.xnu_console=con2")
+        self.assertEqual(len(cpu_prefix), 0x1000)
+
+        cpu_thumb = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            cpu_prefix[0xF00:0xF40], 0xF00,
+        ))
+        cpu_decoded = [(item.mnemonic, item.op_str) for item in cpu_thumb]
+        pinned_cpu_bytes = bytes.fromhex("41 f2 9a 30 c0 f2 36 00")
+        self.assertEqual(ARM_INIT_CPU_STATE_BYTES, pinned_cpu_bytes)
+        pinned_cpu_instructions = list(Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN).disasm(
+            pinned_cpu_bytes, ARM_INIT_CPU_STATE_SITE,
+        ))
+        self.assertEqual(
+            [(item.mnemonic, item.op_str) for item in pinned_cpu_instructions],
+            [("movw", "r0, #0x139a"), ("movt", "r0, #0x36")],
+        )
+        self.assertEqual(cpu_prefix[0xF22:0xF2A], pinned_cpu_bytes)
+        self.assertIn(("movt", "r0, #0x36"), cpu_decoded)
+        self.assertIn(("nop", ""), cpu_decoded)
+        self.assertIn(("ldr.w", "pc, [pc, #4]"), cpu_decoded)
+        cpu_resume = next(item for item in cpu_thumb if item.mnemonic == "ldr.w" and item.op_str == "pc, [pc, #4]")
+        cpu_resume_literal = ((cpu_resume.address + 4) & ~3) + 4
+        self.assertEqual(struct.unpack_from("<I", cpu_prefix, cpu_resume_literal)[0], 0x800D63EB)
+        cpu_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            cpu_prefix[ARM_INIT_CPU_STATE_HOOK_OFFSET:0x1000], ARM_INIT_CPU_STATE_HOOK_OFFSET,
+        ))
+        self.assertEqual(cpu_hook[0].mnemonic, "push")
+        self.assertIn(("pop", "{r3, lr}"), [(item.mnemonic, item.op_str) for item in cpu_hook])
+        self.assertIn(("bx", "lr"), [(item.mnemonic, item.op_str) for item in cpu_hook])
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -485,12 +485,12 @@ console_boot:
         adr     lr, .Lconsole_line1_return
         b       console_draw_line
 .Lconsole_line1_return:
-        load32  r0, PHYS_BASE + 0xD10
+        load32  r0, PHYS_BASE + 0xD0D
         load32  r1, FB_LINE_1
         adr     lr, .Lconsole_line2_return
         b       console_draw_line
 .Lconsole_line2_return:
-        load32  r0, PHYS_BASE + 0xD20
+        load32  r0, PHYS_BASE + 0xD18
         load32  r1, FB_LINE_2
         adr     lr, .Lconsole_line3_return
         b       console_draw_line
@@ -653,6 +653,11 @@ console_line4:
         .org    0xE24
 console_progress_line:
         .asciz  "ARM_INIT RESUMED"
+#ifdef ARM_INIT_CPU_STATE_PROGRESS
+        .org    0xE36
+console_cpu_state_line:
+        .asciz  "ARM STATE"
+#endif
         .org    0xE40
         .thumb
 console_arm_init_progress_thunk:
@@ -672,13 +677,13 @@ console_arm_init_progress_thunk:
         pop.w   {r0-r12, lr}
         @ Emulate the two guarded MOVW/MOVT instructions at 0x800d61ae.
         movw    r0, #0xbe8e
-        movt    r0, #0x2f00
+        movt    r0, #0x2f
+        nop
         .balign 4
         ldr.w   pc, [pc, #4]
         nop
         nop
         .word   0x800d61b7
-
         .arm
         .org    0xE80
 console_arm_init_progress_hook:
@@ -709,6 +714,59 @@ console_arm_init_progress_hook:
         bne     .Lconsole_progress_dsi_delay
         pop     {r3, lr}
         bx      lr
+#ifdef ARM_INIT_CPU_STATE_PROGRESS
+        .thumb
+        .org    0xF00
+console_arm_init_cpu_state_thunk:
+        @ 0x800d63e2 is halfword-aligned; enter this mapped Thumb thunk by B.W.
+        @ Save all GPRs/LR and APSR while the A32 hook renders the sixth line.
+        push.w  {r0-r12, lr}
+        sub     sp, #8
+        mrs     r3, apsr
+        str     r3, [sp, #4]
+        movw    r12, #0x0f80
+        movt    r12, #0x8400
+        blx     r12
+        ldr     r3, [sp, #4]
+        msr     APSR_nzcvq, r3
+        add     sp, #8
+        pop.w   {r0-r12, lr}
+        movw    r0, #0x139a
+        movt    r0, #0x36
+        nop
+        .balign 4
+        ldr.w   pc, [pc, #4]
+        nop
+        nop
+        .word   0x800d63eb
+        .arm
+        .org    0xF80
+console_arm_init_cpu_state_hook:
+        push    {r3, lr}
+        load32  r0, PHYS_BASE + 0xE36
+        load32  r1, FB_LINE_5
+        adr     lr, .Lconsole_cpu_state_line_return
+        b       console_draw_line
+.Lconsole_cpu_state_line_return:
+        dsb     sy
+        load32  r12, 0x0510000c
+        mov     r2, #1
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_cpu_state_dma_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_cpu_state_dma_delay
+        load32  r12, 0x04700090
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_cpu_state_dsi_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_cpu_state_dsi_delay
+        pop     {r3, lr}
+        bx      lr
+#endif
 #endif
         .org    4096
 #endif
