@@ -648,6 +648,51 @@ console_font_data:
         .org    0xE10
 console_line4:
         .asciz  "ARM_INIT ENTERED"
+#ifdef ARM_INIT_PROGRESS
+        .balign 4
+        .org    0xE24
+console_progress_line:
+        .asciz  "ARM_INIT RESUMED"
+        .org    0xE40
+console_arm_init_progress_hook:
+        @ Reached only after the initial args copy, processor helper, the
+        @ platform-dependent call, and the original store at 0x800d61ac.
+        @ Preserve APSR and the caller LR; console_draw_line preserves r3-r11.
+        sub     sp, sp, #8
+        mrs     r3, cpsr
+        str     r3, [sp, #4]
+        str     lr, [sp]
+        load32  r0, PHYS_BASE + 0xE24
+        load32  r1, FB_LINE_4
+        adr     lr, .Lconsole_progress_line_return
+        b       console_draw_line
+.Lconsole_progress_line_return:
+        dsb     sy
+        load32  r12, 0x0510000c
+        mov     r2, #1
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_progress_dma_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_progress_dma_delay
+        load32  r12, 0x04700090
+        str     r2, [r12]
+        dsb     sy
+        mov     r3, #0x01000000
+.Lconsole_progress_dsi_delay:
+        subs    r3, r3, #1
+        bne     .Lconsole_progress_dsi_delay
+        ldr     r3, [sp, #4]
+        msr     cpsr_f, r3
+        ldr     lr, [sp]
+        add     sp, sp, #8
+        @ Emulate the two guarded MOVW/MOVT instructions at 0x800d61ae.
+        movw    r0, #0xbe8e
+        movt    r0, #0x2f00
+        load32  r12, 0x800d61b7
+        bx      r12
+#endif
         .org    4096
 #endif
         .org 4096

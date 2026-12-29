@@ -42,6 +42,11 @@ from build_kernel_mmu_probe import (
     ARM_INIT_ENTRY,
     ARM_INIT_ENTRY_BYTES,
     ARM_INIT_HOOK_OFFSET,
+    ARM_INIT_PROGRESS_BYTES,
+    ARM_INIT_PROGRESS_HOOK_OFFSET,
+    ARM_INIT_PROGRESS_LINE,
+    ARM_INIT_PROGRESS_SITE,
+    CONSOLE_PROGRESS_INPUT_MARKER,
     CONSOLE_TABLE_ENTRIES,
     MMU_PATCH,
     POST_MMU_CONTINUE,
@@ -411,6 +416,36 @@ class KernelToolTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected Thumb arm_init prologue"):
             patch_mmu_probe_flat(bytes(mutated), console=True)
 
+    def test_xnu_console_progress_hook_is_guarded_and_emulates_two_mov_instructions(self):
+        vm_base = MMU_PROBE_VIRT_BASE + MMU_PROBE_PAGE
+        size = max(ARM_INIT_PROGRESS_SITE + 8, ARM_INIT_ENTRY + 8, 0x800074B8 + 4) - vm_base
+        original = bytearray(size)
+        for address, expected, _ in (PRE_PATCH, KRAIT_PATCH, MMU_PATCH):
+            struct.pack_into("<I", original, address - vm_base, expected)
+        struct.pack_into("<I", original, XNU_CONTINUE - vm_base, 0xE3A0B000)
+        struct.pack_into("<I", original, 0x8000744C - vm_base, 0xF57FF06F)
+        struct.pack_into("<I", original, 0x800074B8 - vm_base, 0xE3A0300F)
+        original[ARM_INIT_ENTRY - vm_base:ARM_INIT_ENTRY - vm_base + 8] = ARM_INIT_ENTRY_BYTES
+        original[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 8] = ARM_INIT_PROGRESS_BYTES
+
+        patched, plan = patch_mmu_probe_flat(bytes(original), console=True, arm_init_progress=True)
+        self.assertEqual(len(plan), 5)
+        self.assertEqual(
+            patched[ARM_INIT_PROGRESS_SITE - vm_base:ARM_INIT_PROGRESS_SITE - vm_base + 8],
+            bytes.fromhex("df f8 00 f0")
+            + struct.pack("<I", MMU_PROBE_PHYS_BASE + ARM_INIT_PROGRESS_HOOK_OFFSET),
+        )
+        self.assertEqual(plan[-1]["resume_vm_address"], "0x800d61b6")
+        self.assertEqual(plan[-1]["emulated_instructions"], ["movw r0, #0xbe8e", "movt r0, #0x2f00"])
+
+        mutated = bytearray(original)
+        mutated[ARM_INIT_PROGRESS_SITE - vm_base] ^= 1
+        with self.assertRaisesRegex(ValueError, "unexpected Thumb arm_init continuation"):
+            patch_mmu_probe_flat(bytes(mutated), console=True, arm_init_progress=True)
+
+        with self.assertRaisesRegex(ValueError, "requires the XNU console mappings"):
+            patch_mmu_probe_flat(bytes(original), arm_init_progress=True)
+
     def test_xnu_console_prefix_adds_guarded_maps_and_reaches_arm_init_hook(self):
         clang = shutil.which("clang")
         xcrun = shutil.which("xcrun")
@@ -473,6 +508,23 @@ class KernelToolTests(unittest.TestCase):
         self.assertLess(delays[0], dsi_base)
         self.assertLess(dsi_base, stores[1])
         self.assertLess(stores[1], delays[1])
+
+        progress_definitions = dict(definitions)
+        progress_definitions.update({"ARM_INIT_PROGRESS": 1, "FB_LINE_4": ARM_INIT_PROGRESS_LINE})
+        progress_prefix = assemble_mmu_loader(clang, progress_definitions, MMU_PROBE_SOURCE)
+        self.assertIn(b"ARM_INIT RESUMED\0", progress_prefix)
+        self.assertEqual(CONSOLE_PROGRESS_INPUT_MARKER, "aries.xnu_console=con3")
+        progress_hook = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
+            progress_prefix[0xE40:0xF10], 0xE40,
+        ))
+        progress_decoded = [(item.mnemonic, item.op_str) for item in progress_hook]
+        self.assertIn(("mrs", "r3, apsr"), progress_decoded)
+        self.assertIn(("msr", "apsr_nzcvq, r3"), progress_decoded)
+        self.assertIn(("movw", "r0, #0xbe8e"), progress_decoded)
+        self.assertIn(("movt", "r0, #0x2f00"), progress_decoded)
+        self.assertIn(("movw", "ip, #0x61b7"), progress_decoded)
+        self.assertIn(("movt", "ip, #0x800d"), progress_decoded)
+        self.assertEqual(len(progress_prefix), 0x1000)
 
     def test_aries_bootimg_v0_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:
