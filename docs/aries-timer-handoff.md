@@ -10,9 +10,9 @@ exc3 已在真机报告 timebase panic 的原始实参 `R1=00000000`、`R2=00000
 2. **同机 ABOOT 在跳入 kernel entry 前明确关闭并清理 DGT。** 不能假设 LK 的计数器仍在运行，也不能只把 XNU timebase 分子填成 `6750000` 就判定已修复。
 3. 保存的 Linux 配置未启用 `CONFIG_ARM_ARCH_TIMER`。这说明这个内核没有通过该驱动使用 ARM architected timer，**不证明 Krait 没有实现、没有暴露或不能访问相应 CP15 寄存器**。
 4. 后续 `aries.xnu_timer=cnt1` 已到达三条 CP15 读取之后的主动 UDF：原始 CNTFRQ=`FF75AD8F`，两次 CNTPCT 的 u64 模差为零。它证明本次读取流程到达完成报告，未提供可用计数源、递增或频率校准的证据。
-5. installed Linux 的 APQ8064 路径明确使用 DGT STATUS mask `BIT(2)`、local bank 控制和 CPU0/global bank 读取，并为不稳定 COUNT 实现最多 17 次读取。下一功能步以这一固定二进制为依据，构建有界的最小 DGT clock provider；当前仍未验证新 provider、helper 返回或 timer 中断。
+5. installed Linux 的 APQ8064 路径明确使用 DGT STATUS mask `BIT(2)`、local bank 控制和 CPU0/global bank 读取，并为不稳定 COUNT 实现最多 17 次读取。后续 dgt1 以这一固定二进制为依据，已通过 local 配置、global COUNT 变化、原 helper 返回与微秒消费者的真机闭环；timer 中断与独立频率校准仍未验证。完整结果见 [dgt1 专题](aries-xnu-dgt-provider.md)。
 
-最初 timer 静态调查对应手动恢复 boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`，当时累计约 37 次 RAM boot。cnt1 之后用户再次手动恢复，最新已核验 Android boot ID 为 `3fa96138-2659-4242-b944-de40ca4a9904`，累计约 **39 次**；这些均是手动恢复结果，不是 candidate self-report。本页后续 DGT 指令审计没有新增设备访问、RAM boot、提权或 MMIO 写入。逐轮记录见 [chronology.md](chronology.md)。
+最初 timer 静态调查对应手动恢复 boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`，当时累计约 37 次 RAM boot。cnt1 之后用户再次手动恢复，当时已核验 Android boot ID 为 `3fa96138-2659-4242-b944-de40ca4a9904`，累计约 **39 次**；这些均是手动恢复结果，不是 candidate self-report。本页的离线 DGT 指令审计没有新增设备访问、RAM boot、提权或 MMIO 写入。后续 dgt1 真机轮累计约 41 次 RAM boot，手动恢复的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份与启动完成已核验；候选 21 行全部通过，不将手动恢复当自行返回。逐轮记录见 [chronology.md](chronology.md)。
 
 ## 固定输入与地址模型
 
@@ -178,7 +178,7 @@ Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff
 
 ### 最小 DGT provider 的受限设计
 
-以下设计已实现为 [dgt1 有界功能候选](aries-xnu-dgt-provider.md)，尚待真机验收；**不是已执行的硬件 MMIO 序列或真机结论**：
+以下设计已实现为 [dgt1 有界功能候选](aries-xnu-dgt-provider.md)，并完成本次早期窗口的真机验收；判据、原始报告及边界以该专题为准：
 
 1. 只实现 DGT 一种源。在已审计的空 L1 slot 加入 timer MMIO 映射，guard 原描述符与访问属性；不复用 Linux VA。
 2. 依据 installed Linux，向 local CLK_CTL 写 `3`，依次写 `ENABLE=0`、`CLEAR=0`、`MATCH=0xffffffff`，以 local STATUS mask `0x4` 检查等待，再 `ENABLE=1`。原 Linux 的一次无限等待必须改为固定上限并在耗尽时报告失败。读回 divider/enable、每步额外等待或屏障属于候选保护措施，应单列其设计依据，不能声称原 Linux 每写一步都等待。
@@ -201,4 +201,4 @@ Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff
 
 `0x800d643e` 已开始调用 boot-argument parser `0x8036e4f4`，该后续路径尚未验证。候选应在 `0x800d6424` 截断：setup 先经原 `_mach_absolute_time=0x800dea20`（经 veneer 到 `0x80007ff8`）完成两次样本与单位检查；原 helper 真实返回后，再由自有 hook 调用原微秒消费者 `0x800dea24` 完成第三次回调与逆算检查，验证 clockread 回调、27 MHz 单位和换算一致，最终交付一次完整报告并停止，不进入 parser 或默认 generic timer enable。函数是否返回和消费者是否正确，必须用候选自身可失败的报告字段分别验证，不能由无 panic 推断。
 
-上述静态证据足以支持实现受限功能候选，仍不等于频率已在真机独立校准、正常 XNU timebase/中断已工作或完整 `arm_init` 成功。
+上述静态证据支持的受限功能候选已由 dgt1 真机 21 行验收通过；原 helper 返回及读取/单位/微秒消费者闭环成立。它仍不等于频率已在真机独立校准、正常中断已工作或完整 `arm_init` 成功。

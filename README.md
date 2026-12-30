@@ -18,7 +18,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 证明其沿用的 hook 已续行并进入 timebase helper 的 panic 分支（exc3 确认实参 `0/1`）；helper 返回和 boot-argument parser 仍未验证。
+  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 证明其沿用的 hook 已续行并进入 timebase helper 的 panic 分支（exc3 确认实参 `0/1`）；dgt1 已在真机验证受限 DGT clock provider、原 helper 返回和微秒消费者，boot-argument parser 与完整 `arm_init` 仍未验证。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -46,7 +46,7 @@
 |---|---|---|
 | P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
 | P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
-| P2 | iOS kernelcache early entry | exc3 在真实路径确认 timebase 实参 `0/1` 并触发 `0x800de7d0` helper 的 invalid constant panic；helper 返回、完整 arm_init 与后续板级初始化尚未验证 |
+| P2 | iOS kernelcache early entry | dgt1 已完成受限 DGT clock provider、原版 timebase helper 返回及微秒消费者的真机闭环；完整 arm_init、后续板级/中断初始化尚未验证 |
 | P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
 | P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
 
@@ -126,7 +126,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`；cnt1 完成读取但 CNTPCT 模差为零。现已实现最小 DGT clock provider `aries.xnu_timer=dgt1`，把已审计的 DGT 配置、raw32/u64 读取、27 MHz 逻辑单位、CPUData 回调、原版 timebase helper 返回和微秒消费者合为一次有界功能验收，终点集中显示 21 行。它只配置 timer local bank，不进入 parser、GIC/decrementer 或中断路径。候选已通过 96 项测试及最终镜像原固件调用链重放，待同轮 stock 正对照后上机；不默认追加 generic-timer 元数据打点轮。冻结判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)，交接证据见 [timer handoff](docs/aries-timer-handoff.md)。
+2. **下一步主线**：dgt1 已完成 DGT 配置、实际计数变化、raw32/u64 与 ×4 逻辑单位、CPUData 回调、原版 timebase helper 返回和微秒消费者的真机闭环，用户手动恢复 Android 也已核验。接下来以已验证 provider 继续推进 `arm_init`：离线一次梳理 `800D6424` 后的 boot-input/ADT、追加页保留与 clock 接口依赖，配套实现后到下一稳定功能边界集中验收。原 decrementer 和 timer enable 尚未适配，不能直接放行正常中断初始化；不默认追加逐函数打点轮。完整证据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -147,10 +147,12 @@
 - 显示：同 ABOOT 的 `0x89100000` / 720×1280 RGB888 路径在 stock 对照中真机可见；console v1–v4 均出画，v4 到达 `0x800d63e2` CPU/TTBR renderer（画面在续行前生成）（[docs/aries-aboot-display.md](docs/aries-aboot-display.md)、[docs/aries-xnu-console.md](docs/aries-xnu-console.md)）。
 - 异常自报：und2 六行 / und3 九行冻结自测通过；无注入 exc2/exc3 在真实路径捕获同一 timebase constant 校验失败 panic（PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3`，FSR/FAR N/A），exc3 实测原始 `R0/R1/R2=80399293/0/1`（[docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)）。
 
-**边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
+- 时钟：dgt1 真机 21 行全部满足冻结判据，确认 DGT 配置/计数变化、CPUData 读取回调、64 位单位、原版 timebase helper 返回及微秒消费者闭环（[dgt1 专题](docs/aries-xnu-dgt-provider.md)）。
 
-**本轮现场**：dgt1 的 96 项离线测试、最终镜像重放及可复建核验通过。独立 stock 新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、身份、原 kernel/cmdline 和启动完成已核验。随后 dgt1 在相同 serial/product guard 下 RAM boot 一次，Sending/Booting OKAY；累计约 41 次 RAM boot。当前等待实际屏幕报告，尚不判定 DGT 或 helper 真机通过。
+**边界**：独立频率精度、长期时钟服务、FIQ/中断/decrementer、完整 `arm_init`、Aries ADT、驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**下一步**：保留 dgt1 画面，读取集中 21 行；若为自然异常、旧画面或仅启动标签，同样记录原样结果。不自动重发或重启；记录结论后用户手动恢复，再核验 Android 身份、新 boot ID 与启动完成。冻结判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)。
+**本轮现场**：dgt1 在同轮 stock 对照后仅 RAM boot 一次，用户照片全部 21 行通过：`DGT1=0/STATE=6`，raw 差 973、逻辑 tick 差 3892（×4），原 helper 返回 `800D6424`，微秒输出 151、回调三次。用户手动恢复后的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份、原 kernel/cmdline 和启动完成已核验。累计约 41 次 RAM boot。
+
+**下一步**：把已验证 provider 用于后续 `arm_init` 适配，先离线收敛启动输入/ADT、代码页保留和 clock 依赖，到下一稳定功能边界再集中验收；完整中断接口尚需实现。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 41 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

@@ -1,6 +1,6 @@
 # dgt1：最小 DGT clock provider 的有界功能候选
 
-本候选将硬件配置、真实计数读取、单位归一、CPUData 回调、原版 timebase helper 和微秒消费者作为一个功能步。它替代默认追加 generic-timer 元数据探测的做法；`cnt1` 的零差结论仍保持原边界。**本页先冻结实现与判据，真机结果另行追加；尚不能声称 helper 在真机返回。**
+本候选将硬件配置、真实计数读取、单位归一、CPUData 回调、原版 timebase helper 和微秒消费者作为一个功能步。它替代默认追加 generic-timer 元数据探测的做法；`cnt1` 的零差结论仍保持原边界。**本页保留上机前冻结实现与判据；dgt1 的 21 行真机报告全部通过，原版 helper 返回及微秒消费者闭环已验证。**
 
 ## 固定实现
 
@@ -89,7 +89,7 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 
 这里的 27 MHz 是参考配置与 raw×4 对应的逻辑单位，没有独立外部频率校准。仅 RAW A→B 显式排除零变化和大幅倒退/重置歧义；epoch→A 与 B→第三样本没有独立重置检测。即使本候选通过，也不能扩展为长期单调性或持续时钟服务证明。
 
-尚未对本候选发送设备命令，累计仍约 39 次 RAM boot；最新已核验的 Android 恢复 boot ID 属于 cnt1 轮 `3fa96138-2659-4242-b944-de40ca4a9904`，本轮不会将其借作新 stock 或候选结果。
+离线准备阶段尚未对本候选发送设备命令，累计当时约 39 次 RAM boot；最新已核验的 Android 恢复 boot ID 属于 cnt1 轮 `3fa96138-2659-4242-b944-de40ca4a9904`，本轮不会将其借作新 stock 或候选结果。
 
 
 最终验收：**96 项测试全部通过、无跳过（5.540 秒），其中 DGT 19 项**；包含实际 A/I 拒绝、F 位为零可接受、setup 现场及 r12 保留、u64 回绕与稳定读取上限、错误路径、微秒逆算边界及完整 21 行栅格绘制。日志 `out/boot-probe/dgt1-final-tests.log`。
@@ -102,8 +102,47 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 实现与判据已提交 `dc757c5`。用户确认现在可观察后，绑定目标身份、wrapper product=`MSM8960` 启动一次固定 SHA stock；核验新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、`aries` / 两种 serial `433a63de`、`sys.boot_completed=1` 和原 kernel/cmdline。同轮 stock gate 通过，累计约 40 次 RAM boot；dgt1 尚未启动。证据 `out/boot-probe/dgt1-round-stock-android.json` 与同轮 stock dispatch/fastboot 日志配对。
 
 
-## dgt1 已启动，等待实际屏幕
+## dgt1 dispatch 阶段记录
 
 上述同轮 stock gate 后，再核验 `aries`、两种 serial、stock boot ID 与启动完成；最终镜像 SHA、marker 和固件重放配对无误，经 wrapper product=`MSM8960` 仅 RAM boot 一次 dgt1，Sending/Booting 均 OKAY。累计约 41 次 RAM boot。日志 `out/boot-probe/dgt1-round-candidate-fastboot.log`，摘要 `dgt1-round-candidate-dispatch.json`。
 
-**当前仅确认 ABOOT 接受，尚无实际集中报告，不判定功能闭环或 helper 真机返回。** 保留画面供用户拍照或抄录；自然异常仍按九行原样记录，只有旧画面/启动标签同样不能推断后续执行。未取得观察前不自动重发，不重启。恢复仍由用户长按电源，必要时音量下＋电源进入 fastboot；恢复 boot ID 将另行核验，不作为候选自行返回证据。
+**dispatch 阶段当时仅确认 ABOOT 接受，尚无实际集中报告，未判定功能闭环或 helper 真机返回。** 保留画面供用户拍照或抄录；自然异常仍按九行原样记录，只有旧画面/启动标签同样不能推断后续执行。未取得观察前不自动重发，不重启。恢复仍由用户长按电源，必要时音量下＋电源进入 fastboot；恢复 boot ID 将另行核验，不作为候选自行返回证据。
+
+
+## 真机结果：受限 clock provider 功能闭环通过
+
+用户提供完整屏幕照片，以下 21 行原样转录；与本轮最终镜像 SHA `8d3df2806ab07a1513928881c6c0e7c2c2facc5beeafcda31fe0d991f9b621e3` 及 stock boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206` 配对：
+
+```text
+DGT1:     00000000
+STATE:    00000006
+STATUS:   00000001
+ENABLE:   00000001
+DIV:      00000003
+RAW A:    00000017
+RAW B:    000003E4
+RAW LA:   0000001C
+RAW LB:   000003E9
+TICK AL:  00000038
+TICK AH:  00000000
+TICK BL:  00000F6C
+TICK BH:  00000000
+SEC D:    019BFCC0
+USEC D:   0000001B
+NS N:     000003E8
+NS D:     0000001B
+TIME S:   00000000
+TIME US:  00000097
+RETURN:   800D6424
+READS:    00000003
+```
+
+**全部符合上机前冻结判据。** `STATUS=1` 的 bit2 为零，bit0 不在本候选等待判据内，不能改用 ABOOT 的 bit0 掩码否定本次结果。global raw 差 `0x3cd=973`，两次原 `mach_absolute_time` 的 u64 差 `0xf34=3892=973×4`；local raw 差同为 973，仅为顺序读取的一致参考，不证明两 bank 同时刻同步。helper 四个输出为 `27000000/27/1000/27`；`RETURN=800D6424` 证明原 helper 返回，`READS=3` 包括微秒消费者的第三次回调。`TIME S=0`、`TIME US=0x97`，即 151 微秒；`STATE=6/error=0` 还表明第三样本逆算在设备内部通过。第三份 raw/ticks 未显示，不事后重建精确值。
+
+本轮已在真机证明：local DGT 配置及读回、有界 COUNT 读取和样本变化、private u64 / ×4 单位、CPUData 读取回调、原版 timebase helper 返回及原版微秒消费者的受限闭环。仍不证明独立频率校准、长期单调性、FIQ 路由、中断/decrementer、SMP、休眠或完整 `arm_init`。
+
+原照片仅保存在本地 `out/boot-probe/dgt1-round-screen.png`，SHA-256 `c77fda50cb0a26da030175a359d2457b21d12de0a795b88246553ef5cc6b7300`；原样值及逐项算术核对在 `out/boot-probe/dgt1-round-observation.json`，不提交照片或固件。
+
+用户随后表示设备正在重启。仅使用绑定 serial 的普通只读 ADB 核验恢复：`aries/MI 2S`、两种 serial `433a63de`、新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、`sys.boot_completed=1`、原 kernel `3.4.113-perf-gd0a163f` 与完整 cmdline。证据 `out/boot-probe/dgt1-round-recovery-android.json`；这是用户手动恢复，不是候选自行返回。没有重发候选，累计仍约 41 次 RAM boot。
+
+下一功能步以已验证 provider 为基础，离线一次梳理 `0x800d6424` 之后的启动输入、追加页保留和 clock 接口依赖，再推进 `arm_init` 到下一稳定边界。原 decrementer `+0x74/+0x78` 和 `CNTV_CTL/CNTKCTL` enable 尚未替换，不能直接移除终点 hook 后进入正常中断初始化；继续采用完整功能步和集中报告。

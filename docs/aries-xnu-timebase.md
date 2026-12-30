@@ -2,6 +2,8 @@
 
 exc3 已在真实路径显示 `PANIC / PC=80026D80 / LR=800DE88B / CPSR=800000B3`，FSR/FAR 为 N/A，原始 `R0=80399293 / R1=00000000 / R2=00000001`。这与同版 timebase 校验失败分支、错误字符串指针及离线 null-tree 模型一致：**本次真机失败实参确为 `0/1`**。完整真机记录与后续判据见 [异常报告文档](aries-xnu-exception.md)；null-tree 输入链与六处后续直接 panic 见 [启动输入审计](aries-xnu-boot-inputs.md)。
 
+
+**最新进展**：dgt1 的 21 行真机报告全部符合上机前冻结判据，受限 DGT provider、原版 timebase helper 返回及微秒消费者闭环已通过；用户手动恢复 Android 已核验。详细实现、原样数值与边界见 [dgt1 专题](aries-xnu-dgt-provider.md)。
 本页的指令证据均来自 iPhone 5,1 / iOS 10.3.4（14G61）Mach-O，SHA-256：
 
 ```text
@@ -197,7 +199,7 @@ R2: 00000000
 
 已实现 `aries.xnu_timer=dgt1`：使用同机 installed Linux 的 local 控制 / global COUNT、DGT STATUS bit2 和有界稳定读取算法；raw32 扩展为 private u64 epoch，再实际乘四提供 27 MHz 逻辑单位。在 CPUData 运行时清零后安装回调，通过原版 `mach_absolute_time` 两次取样，再保留原 timebase helper 调用并在 `0x800d6424` 返回处验收其输出与原版微秒消费者。集中报告 21 行，错误路径保留阶段及原始状态；不会进入 parser 或架构 timer enable 路径。
 
-完整实现、读写范围、上机前冻结判据和本轮镜像验收集中在 [aries-xnu-dgt-provider.md](aries-xnu-dgt-provider.md)。当前尚未上机，不能把离线重放写成真实硬件返回；cnt1 不采纳为有效时钟的结论保持不变。
+完整实现、读写范围、上机前冻结判据和本轮镜像验收集中在 [aries-xnu-dgt-provider.md](aries-xnu-dgt-provider.md)。该实现随后完成真机验收，结果见下；cnt1 不采纳为有效时钟的结论保持不变。
 
 
-dgt1 已完成 96 项离线测试和最终镜像原固件链重放，同轮 stock 对照通过后仅 RAM boot 一次；Sending/Booting OKAY，实际屏幕尚待确认。累计约 41 次 RAM boot。仍未据此认定硬件配置、计数变化或 helper 真机返回；现场与后续恢复见 [dgt1 专题](aries-xnu-dgt-provider.md)。
+dgt1 完成 96 项离线测试、最终镜像原固件链重放及同轮 stock 对照后，仅 RAM boot 一次。用户照片的 21 行全部通过：raw 差 `973`、逻辑 tick 差 `3892=973×4`、helper 输出 `27000000/27/1000/27`、返回点 `800D6424`、消费者 `0s+151us`、回调次数 3，`STATE=6/error=0`。受限功能闭环通过，不是独立频率校准或完整时钟中断证明。用户手动恢复 Android 的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份及启动完成均核验通过，累计仍约 41 次 RAM boot。现场、原照片校验和与完整边界见 [dgt1 专题](aries-xnu-dgt-provider.md)。
