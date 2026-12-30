@@ -153,3 +153,26 @@ EXPIRED: 00000000
 Linux `3.4.113-perf-gd0a163f`、完整原cmdline和boot_completed=1。
 证据 `irq2-round-recovery-android.json` 属手动恢复，不是候选自行返回；
 未自动重发/重启，累计仍约47次RAM boot，无分区写命令，不推送。
+
+### SGI14/15同机契约复核：尚无放行依据
+
+随后仅离线复核已保存的同机二进制和公开参考，没有新增设备轮次：
+
+- installed Linux的 `C0A6C110..124` 对SGI/PPI八个priority word统一写A0，
+  `C0A6C12C` 写PMR=F0；ABOOT的 `88F0C484` 循环也包含SGI14/15。
+  两者都没有候选F0的精确读回guard，不能据此保证14/15可精确读回。
+- installed `handle_IPI=C010D8E4` 的正常分派范围为ID1..7；14/15进入unknown IPI分支。
+  但 `gic_handle_irq` 的 `C0102C94..2CA8` 对任意ID<16先EOI原token再调用handle_IPI，
+  `gic_raise_softirq=C0119898..9904` 也没有14/15专属过滤。
+  软件未把14/15定义为正常IPI，不能证明硬件不会投递它们。
+- 公开参考 [gic.c](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/common/gic.c)
+  blob `9dd434700a9350045052fe931c9267bf4d03785b`，SHA-256
+  `0734fdd1cd203944666e5967a3b509e8f17dabf3d2cffa589289e8ab0fb422be`；
+  第439..453、568..601、959..984行分别对应SGI接收、CPU初始化和SGI发送。
+  这是参考源码，未认定与installed Linux完全同源；本地来源清单为 `out/gic-research/source-manifest.json`，
+  installed初始化/接收反汇编为 `installed-gic-contract.disasm`。
+
+现有来源仍不能解释两个00：固定零、RAZ/WI、未实现/保留、安全归属和真实内部优先级均未确认。
+原guard保持。下一步候选可先只补第四word的写前原值及已有enable/pending/active快照，
+与已取得的写后值配对；不改priority写入，不改group/control、不发送SGI、不读取有副作用的IAR。
+该方案尚未实现或冻结，新增读数也不能单独作为放宽guard的依据。
