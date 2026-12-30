@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，und2 已发起 RAM boot 等待读数，exc2 未启动**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 33 次 RAM boot，异常候选已发起 2 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，用户正在手动恢复 Android；exc2 未启动**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 33 次 RAM boot，异常候选已发起 2 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -28,7 +28,7 @@ FAR: N/A
 
 完整 und2 自测通过且用户手动恢复 Android、核对身份/新 boot ID 后，才运行无注入 exc2。其真实故障验收仍需读取完整现场；纯 HANG 无异常输出不能认作完成。候选均停在报告后等待手动恢复，不自动返回 Android。
 
-V2 本地验证为 45 项全部通过，包含 `193/193`、`1D3/1D3`、`193/1D3`、`1D3/193` 四种快照/SPSR 组合；不匹配组合原样显示两份不同数值。实际 callback 从非零 framebuffer 开始，先检查清零，再执行真正 MRS 与存储并验证快照等于 UDF 前 CPSR。两份状态的保存/绘字、readonly vector page、全部 framebuffer 输出字节、MMIO 顺序与最大 104-byte 栈均已检查。`py_compile`、shell 语法、Krait 交叉编译、ELF 无 relocation、同版 kernelcache 审计、镜像 inspect 与逐字节载荷审计通过。原 MMU v3 / console v4 的历史 SHA 未变。**这些仍是离线证据；und2 现已发起 RAM boot，尚无真机读数。**
+V2 本地验证为 45 项全部通过，包含 `193/193`、`1D3/1D3`、`193/1D3`、`1D3/193` 四种快照/SPSR 组合；不匹配组合原样显示两份不同数值。实际 callback 从非零 framebuffer 开始，先检查清零，再执行真正 MRS 与存储并验证快照等于 UDF 前 CPSR。两份状态的保存/绘字、readonly vector page、全部 framebuffer 输出字节、MMIO 顺序与最大 104-byte 栈均已检查。`py_compile`、shell 语法、Krait 交叉编译、ELF 无 relocation、同版 kernelcache 审计、镜像 inspect 与逐字节载荷审计通过。原 MMU v3 / console v4 的历史 SHA 未变。**以上为离线证据；本轮 und2 的六行真机读数也已全部满足冻结判据，见下方续接轮记录。**
 
 ## und1/exc1 历史候选与冻结判据（保留，不追改）
 
@@ -144,7 +144,7 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。
 
 
-## und2 续接轮：stock 已通过，候选已发起、等待读数
+## und2 续接轮：六行冻结自测通过，等待手动恢复
 
 从上一会话的 fastboot 状态续接，原第二版候选尚未启动。再次完成 45 项单测、Python/shell 语法、Krait 交叉编译、同版 kernelcache 审计、两份镜像 inspect 和三个输入/候选 SHA 核对；独立离线复核确认 und2 的 MRS/STR/UDF 地址、PRE 与 SPSR 的独立来源及 exc2 无注入，与冻结判据一致。没有修改候选字节。
 
@@ -156,3 +156,19 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 
 
 随后再次核对 und2 SHA-256、同一 stock boot ID 与设备身份，通过 `adb -s 433a63de reboot bootloader` 进入 fastboot，再用只读 wrapper 确认 `MSM8960`，执行 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und2.img`。Sending/Booting 均 OKAY，日志 `out/boot-probe/exception-v2-resume-und2-fastboot.log`；累计约 33 次 RAM boot。**当前仅证明 ABOOT 接受候选；等待用户抄录六行，不判定自测通过，不启动 exc2，不自动重启。**
+
+
+用户抄录 `pre 80000193,pc84000574,84000578,cpsr193 剩下俩na`；追问第四行完整八位是否 `80000193` 后，用户确认“是”。六行合并记录如下：
+
+```text
+UDF PRE: 80000193
+PC: 84000574
+EXC LR: 84000578
+CPSR: 80000193
+FSR: N/A
+FAR: N/A
+```
+
+**und2 全部六行满足上机前冻结判据，自测通过。** PRE 与异常 SPSR 来自独立路径，实测逐位相等；这验证本次故意 A32 UDF 的捕获/显示，不追溯修改 und1 固定全值判据未通过的结论，也不判定 F 位受控原因。原始抄录和补充确认保存在 `out/boot-probe/exception-v2-resume-und2-observation.json`。
+
+用户随后确认“正在重启，稍等”。当前只等待手动恢复后的 `433a63de` / `aries`、新 boot ID 及 `sys.boot_completed=1`；**exc2 未启动**。这次手动恢复不计为新的 RAM boot，也不作为候选返回 Android 的证据。
