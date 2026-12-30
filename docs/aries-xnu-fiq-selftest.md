@@ -131,3 +131,15 @@ aries/msm8960/MI 2S、boot_completed=1，初始boot ID仍为
 并已重新核验aries/msm8960/MI 2S；按AGENTS §1占位例外继续绑定该transport。
 stock证据绑定本候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
 累计约58次RAM boot，候选尚未启动。
+
+
+## fiq1 唯一一次 RAM 启动：ABOOT 接受，屏幕待验收
+
+同轮stock结果提交 `eee8fe8` 后，runner重新核对目标身份、stock boot ID与完整cmdline、
+候选SHA、216测试/37产物/10正向8负向以及全部源文件hash。
+显式fastboot `-s 433a63de`，先经wrapper核MSM8960，再唯一一次boot固定候选：
+SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
+Sending/Booting均OKAY（0.854/0.058秒），总0.921秒，累计约59次RAM boot。
+这只证明ABOOT接受镜像，不证明合成FIQ入口、capture、绘图或17行功能判据通过。
+当前等待本轮完整屏幕照片；先保留现场，不重发。照片验收后再由用户手动恢复Android并核验。
+尚无本轮候选后Android boot ID，也没有把stock boot ID当作候选输出。

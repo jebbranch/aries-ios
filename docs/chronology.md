@@ -478,3 +478,14 @@ Python/bash语法、Krait编译、反汇编/无relocation、固定kernelcache审
 aries/msm8960/MI 2S均符；按占位例外显式绑定。
 本轮stock记录绑定候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
 累计约58次；候选尚未dispatch，未重试或push。
+
+
+## fiq1 候选唯一一次 RAM boot：ABOOT 接受，屏幕判定待定（约59次）
+
+同轮stock提交 `eee8fe8` 后，全部镜像/源hash及本地判据重新通过；
+使用已核验占位ADB transport重启目标到fastboot，固定serial433a63de、先核MSM8960。
+候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`
+仅boot一次，Sending/Booting OKAY（0.854/0.058秒），总0.921秒。
+前置stock Android boot ID为03d4e2fa-fe5a-4d90-b706-c835ebb94712；累计约59次。
+当前只确认ABOOT接受，17行照片/功能判定及用户手动恢复后的新boot ID均待核；
+未重发、未flash/erase、未push。设备画面保留，不从无ADB枚举推断入口成功。
