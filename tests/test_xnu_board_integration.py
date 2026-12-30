@@ -108,7 +108,7 @@ class BoardIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires --vm-bootstrap"):
             mmu.build(b"", b"", "clang", board_clock=True)
         self.assertEqual(mmu.console_input_marker(False, False, board_clock=True),
-                         "aries.xnu_clock=irq1")
+                         "aries.xnu_clock=irq2")
         page = assemble(clang_path(), {"XNU_BOARD_CLOCK": 1, "XNU_DGT_PROVIDER": 1},
                         mmu.EXCEPTION_SOURCE, section=b".text.aries_xnu_exception")
         branch = next(Cs(CS_ARCH_ARM, CS_MODE_ARM).disasm(page[0x18:0x1C], 0xFFFF0018))

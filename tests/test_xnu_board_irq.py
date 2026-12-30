@@ -50,7 +50,7 @@ class BoardIRQTests(unittest.TestCase):
         return self.word(uc, board.DATA + dict(board.STATE_FIELDS)[name])
 
     def machine(self, cpu_ctl=1, dist_ctl=1, group=0xA55A0000, active=0,
-                stuck_enable=False, priority_writable=True, mpidr=0):
+                stuck_enable=False, priority_writable=True, mpidr=0, read_overrides=None):
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         for address, size in ((board.VA, 0x1000), (timer.VA, 0x1000),
                               (board.DATA, 0x1000), (board.IRQ_STACK[0], 0x1000), (0x813F8000, 0x2000),
@@ -111,6 +111,7 @@ class BoardIRQTests(unittest.TestCase):
                           DIST + 0x80: state["group"], DIST + 0x200: state["pending"],
                           DIST + 0xC04: self.word(machine, address),
                           GICC: cpu_ctl, GICC + 4: state["pmr"], MATCH: state["match"]}[address]
+            answer = (read_overrides or {}).get(address, answer)
             self.put(machine, address, answer)
 
         def mmio_write(machine, access, address, size, value, data):
@@ -241,6 +242,39 @@ class BoardIRQTests(unittest.TestCase):
                 uc, _ = self.machine(**options)
                 self.assertEqual(self.setup(uc), board.REPORT)
                 self.assertEqual(self.field(uc, "IRQ1"), error)
+
+    def test_setup_readback_failures_report_exact_guard_register_and_predicate(self):
+        cases = [
+            (dict(stuck_enable=True), DIST + 0x100, 0xFFFFA5A5, 0, 0xFFFF0000),
+            (dict(read_overrides={DIST + 0x104: 0x80000001}),
+             DIST + 0x104, 0x80000001, 0, 0xFFFFFFFF),
+            *( (dict(read_overrides={DIST + off: 0xE0F00000}),
+                 DIST + off, 0xE0F00000, 0xF0F0F0F0, 0xFFFFFFFF)
+               for off in (0x400, 0x404, 0x408, 0x40C) ),
+            (dict(read_overrides={DIST + 0x410: 0}),
+             DIST + 0x410, 0, 0xA000, 0xFF00),
+            (dict(read_overrides={DIST + 0xC04: 0}),
+             DIST + 0xC04, 0, 8, 8),
+            (dict(read_overrides={GICC + 4: 0x80}),
+             GICC + 4, 0x80, 0xF0, 0xFF),
+        ]
+        for options, address, got, expected, mask in cases:
+            with self.subTest(address=hex(address), options=options):
+                uc, state = self.machine(**options)
+                self.assertEqual(self.setup(uc), board.REPORT)
+                self.assertEqual((self.field(uc, "IRQ1"), self.field(uc, "STATE")), (4, 0))
+                pc, actual_address, actual_got, actual_expected, actual_mask = struct.unpack(
+                    "<5I", uc.mem_read(board.DATA + 0x480, 20))
+                self.assertEqual((actual_address, actual_got, actual_expected, actual_mask),
+                                 (address, got, expected, mask))
+                self.assertNotEqual(got & mask, expected)
+                self.assertTrue(board.SETUP <= pc < board.SETUP + 0x300)
+                guard = next(Cs(CS_ARCH_ARM, CS_MODE_ARM).disasm(
+                    self.page[pc-board.VA:pc-board.VA+4], pc))
+                self.assertEqual(guard.mnemonic, "tst" if mask == 8 else "cmp")
+                self.assertEqual(state["writes"][-1], (DIST + 0x180, 0x20000))
+                self.assertFalse(any(a in (DIST, GICC, DIST + 0x80, GICC + 0x10)
+                                     for a, _ in state["writes"]))
 
     def test_irq_preserves_full_exception_state_for_a32_and_thumb_interruption(self):
         for thumb in (0, 0x20):

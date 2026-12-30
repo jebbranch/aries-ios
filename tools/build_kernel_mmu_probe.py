@@ -91,7 +91,7 @@ MARKERS = tuple(
 )
 CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
 CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
-BOARD_CLOCK_MARKER = "aries.xnu_clock=irq1"
+BOARD_CLOCK_MARKER = "aries.xnu_clock=irq2"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {

@@ -11,7 +11,7 @@ import struct
 
 SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_board_irq.S"
 SECTION = b".text.aries_xnu_board_irq"
-MARKER = "aries.xnu_irq=irq1"
+MARKER = "aries.xnu_irq=irq2"
 VA, PA, DATA = 0x813F7000, 0x853F7000, 0x902A2000
 SETUP, IRQ_ENTRY, COMPLETE = VA, VA + 0x400, VA + 0x600
 FAIL, TIMER_FAILURE, REPORT = VA + 0x980, VA + 0x9C0, VA + 0xA00
@@ -38,6 +38,10 @@ STATE_FIELDS = (
     ("TIMERR", 0xC0), ("DGT1", 4), ("MASKED", 0x46C), ("GROUP", 0x428),
     ("CPU CTL", 0x424), ("DISTCTL", 0x420), ("CONFIG", 0x440), ("PRIOR", 0x43C),
     ("EXPIRED", 0x47C),
+)
+SETUP_FAILURE_FIELDS = (
+    ("FAIL AT", 0x480), ("MMIO", 0x484), ("GOT", 0x488),
+    ("EXPECT", 0x48C), ("MASK", 0x490),
 )
 ERRORS = {
     0: "success only with STATE=3 and all frozen cross-checks",
@@ -88,6 +92,10 @@ def manifest(page: bytes) -> dict:
         0x42524931, VA, PA, DATA, 0, 0x400, 0x600, 0x980, 0xA00, IRQ_STACK[1],
     ):
         raise ValueError("board IRQ ABI metadata changed")
+    failure_labels = b"".join(f"{label}:".ljust(8).encode("ascii")
+                              for label, _ in SETUP_FAILURE_FIELDS)
+    if page[0xFB0:0xFB0 + len(failure_labels)] != failure_labels:
+        raise ValueError("board IRQ setup failure labels changed")
     return {
         "marker": MARKER, "code_va": hex(VA), "code_pa": hex(PA),
         "page_sha256": hashlib.sha256(page).hexdigest(),
@@ -95,7 +103,7 @@ def manifest(page: bytes) -> dict:
         "complete_va": hex(COMPLETE), "report_va": hex(REPORT),
         "timer_failure_va": hex(TIMER_FAILURE),
         "irq_stack_va": [hex(v) for v in IRQ_STACK],
-        "scratch_fields_va": [hex(DATA + 0x400), hex(DATA + 0x480)],
+        "scratch_fields_va": [hex(DATA + 0x400), hex(DATA + 0x494)],
         "endpoint": "0x800d8786 before the EntropyData consumer",
         "original_arm_init_scope": (
             "fixed empty-input VM path and original CPUData clock callback stores; "
@@ -132,6 +140,14 @@ def manifest(page: bytes) -> dict:
                     "callbacks": ["813F4700", "813F6000", "813F6100"],
                     "masked_expiry": "third alarm expired while no extra IRQ was delivered"},
         "screen_fields": [{"label": label, "offset": hex(offset)} for label, offset in STATE_FIELDS],
+        "setup_failure_report": {
+            "condition": "STATE=0 and IRQ1=4 only",
+            "replaced_rows_zero_based": [4, 5, 6, 7, 8],
+            "fields": [{"label": label, "offset": hex(offset)}
+                       for label, offset in SETUP_FAILURE_FIELDS],
+            "label_table_va": hex(VA + 0xFB0),
+            "scope": "diagnostic instrument only; guards and MMIO ordering unchanged",
+        },
         "errors": ERRORS,
         "not_validated": ["scheduler/rtclock_intr delivery", "complete arm_init/kernel_bootstrap",
                           "idle/sleep/SMP reset-vector setup (explicitly omitted)",

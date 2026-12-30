@@ -28,7 +28,7 @@ board_irq_setup:
         load32  r4, DATA
         add     r1, r4, #0x400
         mov     r2, #0
-        mov     r3, #32
+        mov     r3, #37              @ Also clear the five setup failure diagnostics.
 1:      str     r2, [r1], #4
         subs    r3, r3, #1
         bne     1b
@@ -77,12 +77,14 @@ board_irq_setup:
         str     r9, [r10, #0x180]     @ Deliberate whole-controller source isolation.
         dsb     sy
         ldr     r0, [r10, #0x100]
+        mov     r11, r0              @ Preserve the unmasked readback for a failure.
         cmp     r8, #0
         moveq   r0, r0, lsr #16
         moveq   r0, r0, lsl #16       @ SGIs can be permanently enabled.
+.Lisolation_guard:
         cmp     r0, #0
         movne   r0, #4
-        bne     board_irq_fail
+        bne     .Lisolation_failure
         add     r8, r8, #1
         cmp     r8, r7
         blo     2b
@@ -95,9 +97,10 @@ board_irq_setup:
         add     r8, r5, #0x400
         mov     r9, #4
 3:      ldr     r1, [r8], #4
+.Lsgi_priority_guard:
         cmp     r1, r0
         movne   r0, #4
-        bne     board_irq_fail
+        bne     .Lsgi_priority_failure
         subs    r9, r9, #1
         bne     3b
         ldr     r0, [r5, #0x410]
@@ -107,17 +110,19 @@ board_irq_setup:
         ldr     r0, [r5, #0x410]
         str     r0, [r4, #0x43c]
         and     r0, r0, #0xff00
+.Lirq_priority_guard:
         cmp     r0, #0xa000
         movne   r0, #4
-        bne     board_irq_fail
+        bne     .Lirq_priority_failure
         ldr     r0, [r5, #0xc04]
         orr     r0, r0, #8
         str     r0, [r5, #0xc04]
         ldr     r0, [r5, #0xc04]
         str     r0, [r4, #0x440]
+.Lconfig_guard:
         tst     r0, #8
         moveq   r0, #4
-        beq     board_irq_fail
+        beq     .Lconfig_failure
         mov     r0, #BIT17
         dsb     sy
         str     r0, [r5, #0x280]      @ Disabled source, CPU I=1, then clear stale pending.
@@ -127,9 +132,10 @@ board_irq_setup:
         ldr     r0, [r6, #4]
         str     r0, [r4, #0x478]
         and     r0, r0, #0xff
+.Lpmr_guard:
         cmp     r0, #0xf0
         movne   r0, #4
-        bne     board_irq_fail
+        bne     .Lpmr_failure
         mov     r0, #1
         str     r0, [r4, #0x404]
         load32  r0, 0x813f8a00       @ Explicit shim message, not an invented XNU log.
@@ -140,6 +146,52 @@ board_irq_setup:
         pop     {r0-r12, lr}
         ldr     pc, [pc, #-4]         @ Original BLX would return Thumb at8786.
         .word   0x800d8787
+
+        @ Instrument the existing failure branches only. No extra MMIO reads,
+        @ relaxed predicates, reordered writes or controller ownership changes.
+        .org 0x300
+.Lisolation_failure:
+        adr     r0, .Lisolation_guard
+        add     r1, r10, #0x100
+        mov     r2, r11
+        mov     r3, #0
+        mvn     r9, #0
+        cmp     r8, #0
+        lsleq   r9, r9, #16
+        b       .Lsetup_readback_failure
+.Lsgi_priority_failure:
+        adr     r0, .Lsgi_priority_guard
+        mov     r2, r1
+        sub     r1, r8, #4
+        load32  r3, 0xf0f0f0f0
+        mvn     r9, #0
+        b       .Lsetup_readback_failure
+.Lirq_priority_failure:
+        adr     r0, .Lirq_priority_guard
+        add     r1, r5, #0x410
+        ldr     r2, [r4, #0x43c]
+        mov     r3, #0xa000
+        mov     r9, #0xff00
+        b       .Lsetup_readback_failure
+.Lconfig_failure:
+        adr     r0, .Lconfig_guard
+        add     r1, r5, #0xc00
+        add     r1, r1, #4
+        ldr     r2, [r4, #0x440]
+        mov     r3, #8
+        mov     r9, #8
+        b       .Lsetup_readback_failure
+.Lpmr_failure:
+        adr     r0, .Lpmr_guard
+        add     r1, r6, #4
+        ldr     r2, [r4, #0x478]
+        mov     r3, #0xf0
+        mov     r9, #0xff
+.Lsetup_readback_failure:
+        add     r12, r4, #0x480
+        stmia   r12, {r0-r3, r9}     @ guard PC, MMIO address, raw got, expected, mask.
+        mov     r0, #4
+        b       board_irq_fail
 
         .org 0x400
 board_irq_entry:
@@ -383,10 +435,44 @@ board_irq_report:
         str     r1, [r7], #4
         subs    r0, r0, #1
         bne     1b
+        @ Only setup readback failures replace five existing report rows.
+        @ Change labels before formatting so their eight value bytes remain
+        @ owned by the original high-vector hex formatter.
+        mov     r9, #0
+        load32  r4, DATA
+        ldr     r0, [r4, #0x400]
+        cmp     r0, #4
+        bne     .Lreport_labels_ready
+        ldr     r0, [r4, #0x404]
+        cmp     r0, #0
+        bne     .Lreport_labels_ready
+        mov     r9, #1
+        load32  r0, CODE + 0xfb0
+        load32  r1, DATA + 0x180
+        mov     r2, #5
+.Lreport_failure_labels:
+        ldr     r3, [r0], #4
+        str     r3, [r1]
+        ldr     r3, [r0], #4
+        str     r3, [r1, #4]
+        add     r1, r1, #32
+        subs    r2, r2, #1
+        bne     .Lreport_failure_labels
+.Lreport_labels_ready:
         load32  r6, CODE + 0xf00
         load32  r7, DATA + 0x108
         mov     r8, #21
 2:      ldr     r0, [r6], #4
+        cmp     r9, #0
+        beq     .Lreport_field_ready
+        cmp     r8, #17             @ Rows4..8 use five setup diagnostics.
+        bhi     .Lreport_field_ready
+        cmp     r8, #13
+        blo     .Lreport_field_ready
+        rsb     r0, r8, #17
+        lsl     r0, r0, #2
+        add     r0, r0, #0x480
+.Lreport_field_ready:
         load32  r1, DATA
         ldr     r1, [r1, r0]
         mov     r0, r7
@@ -453,4 +539,6 @@ board_irq_report:
         .org 0xf80
         .word 0x42524931, CODE, 0x853f7000, DATA
         .word 0,0x400,0x600,0x980,0xa00,0x813fc000
+        .org 0xfb0
+        .ascii "FAIL AT:MMIO:   GOT:    EXPECT: MASK:   "
         .org 0x1000

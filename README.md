@@ -72,6 +72,7 @@
 - [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
 - [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
+- [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
 
 **支撑审计与参考**
@@ -128,7 +129,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：[irq1](docs/aries-xnu-board-clock.md) 单次真机报告为 `IRQ1=4/STATE=0`，GIC setup 读回检查失败，尚未测试真实 deadline/IRQ 投递。用户手动恢复 Android 已核验。下一步区分 enable-bank 隔离、SGI priority 和 IRQ17 priority 三类可能分支，保留原 guard；不从 `GROUP=0` 猜安全视图。功能验收仍以 vm1 的 `800D8710` 为已通过边界。候选省略 idle/sleep reset-vector setup，替换 CNTV enable，并在 `800D8786` 的 EntropyData 消费前终止；完整 arm_init/Aries 板级仍未完成。
+2. **下一步主线**：[irq1](docs/aries-xnu-board-clock.md) 单次真机报告为 `IRQ1=4/STATE=0`，GIC setup 读回检查失败，尚未测试真实 deadline/IRQ 投递。用户手动恢复 Android 已核验。[irq2](docs/aries-xnu-board-clock-irq2.md) 保留原 guard 和 MMIO 顺序，只补具体检查地址、MMIO、原始读值、期望值和掩码，区分三类可能分支；不从 `GROUP=0` 猜安全视图。功能验收仍以 vm1 的 `800D8710` 为已通过边界。候选省略 idle/sleep reset-vector setup，替换 CNTV enable，并在 `800D8786` 的 EntropyData 消费前终止；完整 arm_init/Aries 板级仍未完成。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -156,6 +157,6 @@
 
 **本轮现场**：irq1 同轮 stock 对照通过后仅 RAM boot 一次，照片为 `IRQ1=4/STATE=0/IRQS=EOIS=0`，GIC setup 读回 guard 失败；`CPU CTL=DISTCTL=1/PRIOR=CONFIG=0/READS=3`。现有字段不能区分 enable-bank 隔离、SGI priority 读回或 IRQ17 priority 整字读零，不能据此宣称实际 IRQ 通过。用户手动重启后，新 boot ID `b3b8cad4-85e4-4195-8b00-3cabaf0eed3f`、身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验；累计约45次 RAM boot。
 
-**进行中**：[irq1 功能候选](docs/aries-xnu-board-clock.md) 的原 callback 安装、decrementer、受限 GIC IRQ17 和原格式化器日志已通过整镜离线验收；真机在 GIC setup 冻结失败，后续需补足分支/实际读回证据。镜像 SHA `95b4f141b869a7a5a73c8f4b03d08df3ed363bf7d908d3f1347a003197d00a55`，预定终点为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。完整 `arm_init`、真实 IRQ、驱动与用户态仍待完成。
+**进行中**：[irq2 失败诊断候选](docs/aries-xnu-board-clock-irq2.md) 已生成，SHA `55cad7217608efe340b5bbed3e421a635a57ffee6c5162e0137ef1cc77c97c76`；只新增error4现场数据与五行条件报告，原handler/COMPLETE及GIC guard不变。预定终点仍为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。irq2尚无真机结果；完整 `arm_init`、真实 IRQ、驱动与用户态仍待完成。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约45次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

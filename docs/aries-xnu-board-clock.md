@@ -250,5 +250,8 @@ EXPIRED: 00000000
 完整原 cmdline 和 boot_completed=1；证据 `irq1-round-recovery-android.json`。
 这是手动恢复，不是候选自行返回。累计仍约45次 RAM boot，不推送。
 
+下一步见 [irq2 失败现场诊断](aries-xnu-board-clock-irq2.md)：不改原 guard 或GIC访问顺序，
+只补具体比较PC、MMIO、原始读值、期望值和掩码；irq1的原冻结判据与失败结论不变。
+
 完整 `arm_init`、idle/sleep/SMP reset-vector、EntropyData、kernel allocator/bootstrap、scheduler IRQ、Aries ADT、
 独立频率校准、SMP、休眠、驱动与 userland 均不属于本步已验证事实。
