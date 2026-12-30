@@ -116,3 +116,12 @@
 本条冻结时无新增设备操作，boot ID仍以上轮手动恢复 `b0f244d4-3c88-4fc4-977a-03f89745d1fb` 为最近证据，
 尚未本轮live核验；累计仍约47次RAM boot，未push。日志自然输出另行核查，
 现有三条ARIES状态不算XNU自发启动日志，完整arm_init与真实IRQ尚未验收。
+
+## irq3同轮stock正对照：Android恢复核验通过
+
+实现/判据提交 `4be216c` 后，root独占核验当前Android身份和上轮boot ID，
+显式绑定433a63de，经MSM8960 product guard仅RAM boot一次固定stock。
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；
+Sending/Booting OKAY（0.214/0.016秒），新boot ID `74e1b784-47ef-440c-a714-0ef3f1b8ccc8`。
+aries/msm8960/MI 2S、三种serial433a63de、原kernel/完整cmdline与boot_completed=1全通过。
+累计约48次；irq3候选未dispatch，详见[irq3专题](aries-xnu-board-clock-irq3.md)。无提权/分区写，未push。

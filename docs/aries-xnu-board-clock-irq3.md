@@ -83,3 +83,16 @@ stock与kernelcache固定SHA沿用irq2，后者仍为 `bbc90ec2…ebe4b46`。
 fastboot固定433a63de并由wrapper先核MSM8960；不提权、不写分区。
 恢复路径为长按电源，必要时Vol Down+Power或扣电池；先保留完整照片后手动恢复核验。
 本页起草时尚无本轮设备操作，累计仍约47次RAM boot，未push。
+
+### 同轮stock正对照通过
+
+冻结实现/判据提交 `4be216c` 后，root只读核验初始Android仍为
+`b0f244d4-3c88-4fc4-977a-03f89745d1fb`、aries/msm8960/MI 2S、
+transport/ro.serialno/boot serial均433a63de，原kernel/完整cmdline及boot_completed=1。
+显式ADB进入fastboot，wrapper核MSM8960后仅RAM boot一次固定stock
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`，
+Sending/Booting OKAY（0.214/0.016秒）。
+新Android boot ID `74e1b784-47ef-440c-a714-0ef3f1b8ccc8`，
+身份、原kernel/完整cmdline及boot_completed=1全通过。
+证据 `irq3-round-{initial-android,stock-dispatch,stock-android}.json` 与绑定product/fastboot日志仅在out。
+累计约48次RAM boot；本条候选尚未dispatch，无提权/分区写，不push。
