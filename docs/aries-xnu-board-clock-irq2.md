@@ -105,3 +105,51 @@ Sending/Booting OKAY（0.856/0.058秒），累计约47次RAM boot。
 不判定GIC guard或真实IRQ已通过，不自动重发或重启。
 证据仅本地：`irq2-round-candidate-dispatch.json`、
 `irq2-round-candidate-{product,fastboot}.log`。无提权或分区写命令，不推送。
+
+### 真机结果：第四个SGI priority word读回失败
+
+用户提供的完整21行照片经两人独立核对：
+
+```text
+IRQ1:    00000004
+STATE:   00000000
+IRQS:    00000000
+EOIS:    00000000
+FAIL AT: 813F7138
+MMIO:    0200040C
+GOT:     0000F0F0
+EXPECT:  F0F0F0F0
+MASK:    FFFFFFFF
+GETDEC:  00000000
+SETDEC:  00000000
+READS:   00000003
+TIMERR:  00000000
+DGT1:    00000000
+MASKED:  00000000
+GROUP:   00000000
+CPU CTL: 00000001
+DISTCTL: 00000001
+CONFIG:  00000000
+PRIOR:   00000000
+EXPIRED: 00000000
+```
+
+五字段符合冻结表的SGI行，`(0000F0F0 & FFFFFFFF) != F0F0F0F0`。
+实际镜像 `813F7134` 为 `ldr r1,[r8],#4`，`813F7138` 为 `cmp r1,r0`；
+失败路径保存既有r1并以r8-4记录地址，没有第二次MMIO读取。
+本次已通过所有implemented enable-bank隔离和前三个SGI priority word；
+第四个word `0200040C` 的小端四byte对应SGI12/13=`F0`、SGI14/15=`00`。
+尚未执行IRQ17 priority RMW、config、PMR或真实deadline/IRQ投递；功能冻结判据未通过，
+但失败仪器取得了可解释现场。不能把本轮精确地址倒填为irq1当时的实测。
+
+单次读值不能证明SGI14/15安全分类、永久只读/未实现、实际内部优先级或当前安全世界。
+保留原guard，不凭猜测忽略这两个byte。后续须先查同机代码和GIC契约，再冻结最小实验。
+照片还显示I/1字形接近，用户已反馈；后续字模调整单独提交，不改变本次照片或镜像SHA。
+
+照片SHA-256 `8d6c9fc6bb16f567b4ea297826249c5d70bd0e578763849f49d052e6c007341d`；
+`irq2-round-screen.jpg`、转正预览和 `irq2-round-observation.json` 仅保存在out，不入库。
+用户手动重启后，普通只读ADB核验新boot ID
+`b0f244d4-3c88-4fc4-977a-03f89745d1fb`、aries/msm8960/MI 2S、三种serial均433a63de、
+Linux `3.4.113-perf-gd0a163f`、完整原cmdline和boot_completed=1。
+证据 `irq2-round-recovery-android.json` 属手动恢复，不是候选自行返回；
+未自动重发/重启，累计仍约47次RAM boot，无分区写命令，不推送。

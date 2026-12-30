@@ -146,6 +146,7 @@ fastboot -s 433a63de boot <out.img>
 
 - **后续离线边界**：原 `800D8714 cpu_machine_idle_init` 的低向量映射/复制与当前prefix/bootargs冲突；原 `800D8786` 后空ADT缺64字节EntropyData而panic。irq1省略idle/sleep/SMP reset-vector setup、替换CNTV并在8786前验收原callback/deadline/IRQ，不得称完整arm_init；主机模拟IRQ不证明真机投递。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
 - **irq1 真机边界**：`IRQ1=4/STATE=0` 为 GIC setup 读回 guard 失败，实际 deadline/IRQ 尚未验证；零 `PRIOR/CONFIG` 仍有 enable-bank 隔离、SGI priority 和 IRQ17 priority 整字读零三类分支。不要从 `GROUP=0` 或 control=1 猜安全视图，不要把尚未采样的 callback 零字段当作指针安装失败；先补失败地址/实际读回证据。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
+- **irq2 精确失败现场**：五字段自洽，停止于 `813F7138` 的第四个 SGI priority word guard：`0200040C` 读回 `0000F0F0`，预期 `F0F0F0F0`。本轮已通过 enable-bank 隔离及前三个 SGI word；未进入 IRQ17 priority/config/PMR 或真实 deadline/IRQ。小端字节对应 SGI12/13=`F0`、14/15=`00`，但不证明安全分类、永久不可写或中断实际优先级；不能倒填为 irq1 的精确失败现场，不据此放宽 guard。见 [irq2专题](docs/aries-xnu-board-clock-irq2.md)。
 
 ## 6. 环境与工具
 
