@@ -150,3 +150,13 @@ stock SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`
 原PANIC九行及下方原文本和完成标签须独立真机验收，详见[plg1专题](aries-xnu-panic-log.md)。
 本条尚未dispatch，累计仍约49次RAM boot；最近手动恢复boot ID
 `a46619c3-7297-4dc6-b432-dabc08fb6a0d`。没有重复irq3，没有提权/分区写/推送。
+
+## plg1同轮stock：正常Android自报通过
+
+冻结提交 `e711fcc` 后，root独占设备，初始boot ID
+`a46619c3-7297-4dc6-b432-dabc08fb6a0d` 与已归档手动恢复一致。
+绑定serial433a63de并核MSM8960，仅RAM boot一次固定stock，
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；Sending/Booting OKAY（0.213/0.016秒）。
+新boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，设备身份/三种serial、
+原kernel/完整cmdline及boot_completed=1全符，累计约50次RAM boot。
+plg1候选尚未dispatch，见[专题](aries-xnu-panic-log.md)。无提权/分区写/推送。

@@ -112,3 +112,14 @@ python3 tools/audit_xnu_panic_log.py \
 这是主机软件集成验证：MPIDR模拟为CPU0，原显示等待循环被加速，
 没有模拟真实MMU/cache权限和显示总线。自然可达性依据仍是此前exc3真机捕获，
 本次最终镜像是否在硬件产生完整文本，须由独立设备轮次核验。
+
+## 同轮stock正对照通过
+
+实现/判据冻结提交 `e711fcc` 后，root确认初始Android仍为
+`a46619c3-7297-4dc6-b432-dabc08fb6a0d`，身份/serial及完整原cmdline通过。
+显式绑定433a63de进fastboot，wrapper核product=MSM8960后，仅RAM boot一次固定stock
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。Sending/Booting OKAY（0.213/0.016秒）。
+新Android boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`；aries/msm8960/MI 2S、
+transport/ro.serialno/boot serial均433a63de，原kernel/完整cmdline及boot_completed=1全符。
+证据 `plg1-round-{initial-android,stock-dispatch,stock-android}.json`及product/fastboot日志仅在out。
+累计约50次RAM boot；本条plg1候选未dispatch，无提权或分区写，未push。
