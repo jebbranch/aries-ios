@@ -40,7 +40,7 @@ class ExceptionEmulationTests(unittest.TestCase):
         cls.instructions = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
             cls.page[0x200:0x800], HIGH + 0x200))
 
-    def run_report(self, kind, saved_cpsr, raw_lr, fsr=0, far=0, locked=False):
+    def run_report(self, kind, saved_cpsr, raw_lr, fsr=0, far=0, locked=False, pre_cpsr=0):
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         uc.mem_map(HIGH, 0x1000)
         uc.mem_write(HIGH, self.page)
@@ -50,8 +50,10 @@ class ExceptionEmulationTests(unittest.TestCase):
         uc.mem_protect(0x80004000, 0x1000, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(FB, 0x300000)
         uc.mem_write(FB, bytes([0x55]) * 0x300000)
-        # The shim initializes only the one-shot record lock before arm_init.
+        # The shim clears lock and snapshot before arm_init. Synthetic reports
+        # must also initialize both words; framebuffer contents are not zero.
         uc.mem_write(RECORD, struct.pack("<I", int(locked)))
+        uc.mem_write(RECORD + 44, struct.pack("<I", pre_cpsr))
         record_before = bytes(uc.mem_read(RECORD, 0x80))
         for base in (0x05100000, 0x04700000):
             uc.mem_map(base, 0x1000)
@@ -109,13 +111,15 @@ class ExceptionEmulationTests(unittest.TestCase):
         expected_fsr, expected_far = ((fsr, far) if kind in (2, 3) else (0, 0))
         self.assertEqual(struct.unpack("<7I", uc.mem_read(RECORD, 28)),
                          (1, kind, expected_pc, raw_lr, saved_cpsr, expected_fsr, expected_far))
+        self.assertEqual(struct.unpack("<I", uc.mem_read(RECORD + 44, 4))[0], pre_cpsr)
         self.assertEqual(len(reads), 2 if kind in (2, 3) else 0)
         self.assertEqual(mmio, [(0x0510000C, 4, 1), (0x04700090, 4, 1)])
         top = {1: SCRATCH + 0xE00, 2: SCRATCH + 0xF00, 3: SCRATCH + 0xF00,
                4: SCRATCH + 0x1000, 5: SCRATCH + 0x1000}[kind]
         self.assertEqual(uc.reg_read(UC_ARM_REG_SP), top - 64)
         self.assertEqual(bytes(uc.mem_read(top - 0x100, 0x100 - 104)), bytes([0x55]) * (0x100 - 104))
-        lines = [('', 'UDF', 'PREFETCH', 'DATA', 'PANIC', 'PANIC OPTIONS')[kind],
+        udf_header = f"UDF PRE: {pre_cpsr:08X}" if pre_cpsr else 'UDF PRE: N/A'
+        lines = [('', udf_header, 'PREFETCH', 'DATA', 'PANIC', 'PANIC OPTIONS')[kind],
                  f"PC: {expected_pc:08X}",
                  f"{'EXC LR' if kind <= 3 else 'LR'}: {raw_lr:08X}",
                  f"CPSR: {saved_cpsr:08X}",
@@ -157,6 +161,16 @@ class ExceptionEmulationTests(unittest.TestCase):
             with self.subTest(kind=case[0], cpsr=hex(case[1])):
                 self.run_report(*case)
 
+    def test_udf_keeps_pre_snapshot_and_spsr_independent_including_fiq_mask(self):
+        # Both matched values and both directions of F-bit mismatch must stay
+        # visible. The reporter must not manufacture equality or normalize F.
+        for saved, pre in ((0x80000193, 0x80000193),
+                           (0x800001D3, 0x800001D3),
+                           (0x80000193, 0x800001D3),
+                           (0x800001D3, 0x80000193)):
+            with self.subTest(spsr=hex(saved), pre=hex(pre)):
+                self.run_report(1, saved, 0x81234568, pre_cpsr=pre)
+
     def test_guarded_post_mmu_callback_actually_reaches_the_injected_udf(self):
         from build_kernel_entry_probe import make_table_model
         definitions = probe.loader_definitions(0x700000, 0x100000, 0x1400000)
@@ -175,6 +189,7 @@ class ExceptionEmulationTests(unittest.TestCase):
                               (0x05100000, 4096), (0x04700000, 4096)):
             uc.mem_map(address, size)
         uc.mem_write(base, prefix)
+        uc.mem_write(FB, bytes([0x55]) * 0x300000)
         table = make_table_model(probe.VIRT_BASE, base, probe.MEM_SIZE, base + 0x7084)
         table.update(probe.console_table_entries(True))
         for slot, value in table.items():
@@ -187,6 +202,8 @@ class ExceptionEmulationTests(unittest.TestCase):
         uc.reg_write(UC_ARM_REG_LR, 0x800D6151)
         decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
         reached = []
+        snapshot_state = []
+        cleared_before_banner = []
 
         def cp15(machine, address, size, item):
             value, register = ((0x10002005, UC_ARM_REG_R4) if "c1, c0" in item.op_str else
@@ -201,6 +218,13 @@ class ExceptionEmulationTests(unittest.TestCase):
             from unicorn.arm_const import UC_ARM_REG_R5
             machine.reg_write(UC_ARM_REG_R5, 1)
 
+        def snapshot(machine, address, size, data):
+            snapshot_state.append(machine.reg_read(UC_ARM_REG_CPSR))
+
+        def banner(machine, address, size, data):
+            cleared_before_banner.append((bytes(machine.mem_read(RECORD, 4)),
+                                          bytes(machine.mem_read(RECORD + 44, 4))))
+
         def udf(machine, address, size, data):
             reached.append(address)
             machine.emu_stop()
@@ -209,8 +233,11 @@ class ExceptionEmulationTests(unittest.TestCase):
         for item in instructions:
             if item.mnemonic == "mrc":
                 uc.hook_add(UC_HOOK_CODE, cp15, item, begin=item.address, end=item.address)
+            if item.mnemonic == "mrs":
+                uc.hook_add(UC_HOOK_CODE, snapshot, begin=item.address, end=item.address)
             if item.mnemonic == "udf":
                 uc.hook_add(UC_HOOK_CODE, udf, begin=item.address, end=item.address)
+        uc.hook_add(UC_HOOK_CODE, banner, begin=base + 0xAEC, end=base + 0xAEC)
         # The two fixed console_boot waits both use a self-directed BNE loop.
         boot_instructions = list(decoder.disasm(prefix[0xAEC:0xBA8], base + 0xAEC))
         for i, item in enumerate(boot_instructions[:-1]):
@@ -219,7 +246,11 @@ class ExceptionEmulationTests(unittest.TestCase):
                 uc.hook_add(UC_HOOK_CODE, delay, begin=item.address, end=item.address)
         uc.emu_start(base + probe.MMU_CALLBACK_OFFSET, 0, count=10_000_000)
         self.assertEqual(reached, [base + prefix.index(probe.EXCEPTION_SELF_TEST_UDF)])
-        self.assertEqual(uc.reg_read(UC_ARM_REG_CPSR), 0x800001D3)
+        actual_cpsr = uc.reg_read(UC_ARM_REG_CPSR)
+        self.assertEqual(actual_cpsr & ~0x40, 0x80000193)
+        self.assertEqual(snapshot_state, [actual_cpsr])
+        self.assertEqual(struct.unpack("<I", uc.mem_read(RECORD + 44, 4))[0], actual_cpsr)
+        self.assertEqual(cleared_before_banner, [(bytes(4), bytes(4))])
         self.assertEqual(bytes(uc.mem_read(RECORD, 4)), bytes(4))
 
     def test_nested_exception_preserves_first_record_and_does_not_redraw(self):

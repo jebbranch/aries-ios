@@ -1,8 +1,36 @@
 # Aries XNU early-stop report
 
-状态：两个 RAM-only 候选已完成离线验证；**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，尚未通过完整自测**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 31 次 RAM boot，异常候选已发起 1 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，尚未上机**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 31 次 RAM boot，异常候选已发起 1 次。
 
-## 候选与冻结判据
+## und2/exc2 当前候选与冻结判据
+
+| 本地产物 | 输入 marker | SHA-256 |
+|---|---|---|
+| `out/boot-probe/aries-xnu-exception-und2.img` | `aries.xnu_exception=und2` | `456c2271531466e6ea5e2deb5c16746fa84b7e692eb9d22331fe53602d2a9c71` |
+| `out/boot-probe/aries-xnu-exception-exc2.img` | `aries.xnu_exception=exc2` | `4ecff4a0b62e4753e4ab9723250f4b5ba98dfe3de07db5c2a1ae0b48646128cb` |
+
+两镜像的 patched XNU payload（含完整 reporter）逐字节相同；差异是 shim 的快照/故意 UDF 路径与 header 输入 marker。kernel section 仍为 26,099,712 字节；stock zImage、padding、ramdisk/trailer 保留。新轮设备操作前仍需本地 preflight、设备身份/恢复路径和同轮 stock 对照。
+
+**und2 的六行冻结判据**（在上机前确定）：
+
+```text
+UDF PRE: XXXXXXXX
+PC: 84000574
+EXC LR: 84000578
+CPSR: XXXXXXXX
+FSR: N/A
+FAR: N/A
+```
+
+两处 `XXXXXXXX` 必须分别为可读的八位十六进制，并且逐位完全相同；不预设 F 位必须为一。首行不能是 N/A。PC/LR 必须与上列一致，FSR/FAR 必须 N/A；出现固定 banner、错误值或两个状态不同均不通过。
+
+实现：guarded post-MMU callback 同时清 record.lock 与 record+44；在最后 CMP 后，UDF 紧前执行实际 `MRS CPSR → MOVW/MOVT → STR [record,#44]`。四条指令都不改 flags。快照地址 `0x902a29ac`，UDF 位于 `0x84000574`。报告器另一条独立路径从异常 SPSR 保存并显示第四行；首行从预存快照显示，不把其中一个值复制给另一个。自然 UDF 的快照未填写，显示 `UDF PRE: N/A`。
+
+完整 und2 自测通过且用户手动恢复 Android、核对身份/新 boot ID 后，才运行无注入 exc2。其真实故障验收仍需读取完整现场；纯 HANG 无异常输出不能认作完成。候选均停在报告后等待手动恢复，不自动返回 Android。
+
+V2 本地验证为 45 项全部通过，包含 `193/193`、`1D3/1D3`、`193/1D3`、`1D3/193` 四种快照/SPSR 组合；不匹配组合原样显示两份不同数值。实际 callback 从非零 framebuffer 开始，先检查清零，再执行真正 MRS 与存储并验证快照等于 UDF 前 CPSR。两份状态的保存/绘字、readonly vector page、全部 framebuffer 输出字节、MMIO 顺序与最大 104-byte 栈均已检查。`py_compile`、shell 语法、Krait 交叉编译、ELF 无 relocation、同版 kernelcache 审计、镜像 inspect 与逐字节载荷审计通过。原 MMU v3 / console v4 的历史 SHA 未变。**这些仍是离线证据，V2 尚无真机读数。**
+
+## und1/exc1 历史候选与冻结判据（保留，不追改）
 
 固定输入：stock image SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；iPhone5,1 / 14G61 Mach-O SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`。
 
@@ -41,10 +69,10 @@ python3 tools/build_kernel_mmu_probe.py \
   --screen-profile out/display-research/aboot-command-profile.json \
   --xnu-console --arm-init-progress --arm-init-cpu-state \
   --xnu-exception-report --exception-self-test \
-  -o out/boot-probe/aries-xnu-exception-und1.img
+  -o out/boot-probe/aries-xnu-exception-und2.img
 ```
 
-真实路径去掉 `--exception-self-test`，输出 `aries-xnu-exception-exc1.img`。原 MMU v3 与 console v4 不加新开关时保持历史镜像字节不变。
+当前真实路径去掉 `--exception-self-test`，输出 `aries-xnu-exception-exc2.img`；历史 und1/exc1 由 `5db06a6` 的构建器复现，保留原镜像和 SHA。原 MMU v3 与 console v4 不加新开关时保持历史镜像字节不变。
 
 `shim/aries_xnu_exception_report.S` 是独立 4 KiB 页映像。builder 对原向量页 `0x80004000` 的三个原字节及 `Octopus ` / 空白区作保护，只修改 `+0x04/+0x0c/+0x10` 的分支及 `+0x180..+0xfff` 的已确认空白区；reset/SVC/reserved/IRQ/FIQ 槽和原桩保留。代码在 MMU 开启前复制到 RAM，原 loader 在进入 XNU 前执行 I-cache/branch predictor invalidate。
 
@@ -57,7 +85,7 @@ python3 tools/build_kernel_mmu_probe.py \
 | 字体 / 只读字符串模板 | 高页 `+0x800/+0x840` 与 `+0xa00..+0xbff` |
 | framebuffer 映射 | VA `0x90000000..0x902fffff` → PA `0x89100000..0x893fffff` |
 | 可写 scratch 页 | VA `[0x902a2000,0x902a3000)` → PA `[0x893a2000,0x893a3000)` |
-| record | VA `0x902a2980`，word: lock/type/PC/LR/CPSR/FSR/FAR/type-ptr/FSR-ptr/FAR-ptr/LR-ptr |
+| record | VA `0x902a2980`，word: lock/type/PC/LR/CPSR/FSR/FAR/type-ptr/FSR-ptr/FAR-ptr/LR-ptr/PRE-CPSR |
 | UND / ABT / panic 栈顶 | `0x902a2e00 / 0x902a2f00 / 0x902a3000`，各 256 字节向下增长 |
 
 scratch 在已验证 RGB888 scanout 的**最后 4096 字节**：`720*1280*3=0x2a3000`。不借用所有权未知的内核后方 RAM。首次进入报告器后复制只读模板到 scratch；记录和栈可能使屏幕底部约两行出现杂点，不覆盖顶部六行报告。每行 31 字符，加 NUL；实际字宽 18 px，总宽 558 px，从 x16 起绘制。顶部六行从 y16 到 y111，RGB888 / stride 2160，明确 MDP `0x0510000c=1` → DSB/有界等待 → DSI `0x04700090=1` → 有界等待 → 停机。
@@ -107,3 +135,10 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 用户手动恢复 Android；仅以 `adb -s 433a63de` 读取验证 `aries`、两种 serial 均 `433a63de`，boot ID `462c769d-9b8d-4666-80f0-82f3fb8cd3f7`，`sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`。这是手动恢复，不是候选返回 Android。累计约 31 次 RAM boot，exc1 尚未启动。
 
 下一版将 UDF 紧前的实际 CPSR 快照与捕获的 SPSR 同时显示，预先冻结两者逐位一致的判据，不假设 F 位一定能置一。完成后再安排上机。
+
+
+### F 位前提复核的外部依据
+
+[ARMv7-A/R DDI0406 C.b 的 SCR/FW 章节](https://developer.arm.com/documentation/ddi0406/cb/System-Level-Architecture/System-Control-Registers-in-a-VMSA-implementation/VMSA-System-control-registers-descriptions--in-register-order/SCR--Secure-Configuration-Register--Security-Extensions)说明：没有 Virtualization Extensions 时，SCR.FW=0 只允许 Secure state 修改 CPSR.F，FW=1 允许任一 security state 修改；含 Virtualization Extensions 时 FW 不限制该写入。[QEMU v7.2.0 cpsr_write](https://github.com/qemu/qemu/blob/v7.2.0/target/arm/helper.c#L9039)也体现这一规则，并处理 SCTLR.NMFI=1 时不能将 F 置一的情况。
+
+这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。

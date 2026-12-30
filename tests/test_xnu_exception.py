@@ -182,12 +182,13 @@ class XnuExceptionTests(unittest.TestCase):
         self.assertNotIn(udf, armed)
         self.assertEqual(injected.count(udf), 1)
         injection_offset = injected.index(udf)
-        self.assertEqual(injection_offset, 0x560)
+        self.assertEqual(injection_offset & 3, 0)
+        self.assertTrue(0x400 <= injection_offset < 0x600)
         decoded = list(Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN).disasm(
             injected[injection_offset:injection_offset + 4], probe.PHYS_BASE + injection_offset))
         self.assertEqual([(i.mnemonic, i.op_str) for i in decoded], [("udf", "#0x5a")])
-        self.assertEqual(probe.console_input_marker(False, False, True, False), "aries.xnu_exception=exc1")
-        self.assertEqual(probe.console_input_marker(False, False, True, True), "aries.xnu_exception=und1")
+        self.assertEqual(probe.console_input_marker(False, False, True, False), "aries.xnu_exception=exc2")
+        self.assertEqual(probe.console_input_marker(False, False, True, True), "aries.xnu_exception=und2")
 
 
 if __name__ == "__main__":

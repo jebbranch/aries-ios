@@ -135,6 +135,19 @@ exception_capture:
         subs    r3, r3, #1
         bne     .Lcopy_templates
 
+        @ A self-test records its actual CPSR immediately before UDF. Natural
+        @ exceptions retain PRE: N/A because the shim clears this word first.
+        ldr     r2, [r9, #4]
+        cmp     r2, #1
+        bne     .Lpre_snapshot_ready
+        ldr     r1, [r9, #44]
+        cmp     r1, #0
+        beq     .Lpre_snapshot_ready
+        load32  r0, 0x902a2a09
+        localcall format_hex8
+.Lpre_snapshot_ready:
+        ldr     r1, [r9, #4]            @ Restore kind after the optional format.
+
         @ One 32-byte type slot per kind. UDF and software panic do not read
         @ stale abort registers; their FSR/FAR lines remain explicitly N/A.
         load32  r0, 0x902a2a00 - 32
@@ -347,7 +360,7 @@ exception_record:
         .endm
         .org    0xa00
 .Lstring_start:
-        report_string "UDF"
+        report_string "UDF PRE: N/A"
         .org    0xa20
 .Lstring_start2:
         .ascii  "PREFETCH                       "

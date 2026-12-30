@@ -64,10 +64,11 @@ PANIC_HOOKS = (
     (0x80027096, bytes.fromhex("f0 b5 03 af"), 0x190, "panic_with_options"),
 )
 EXCEPTION_SELF_TEST_UDF = struct.pack("<I", 0xE7F005FA)
-EXCEPTION_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und1"
-EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=exc1"
+EXCEPTION_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und2"
+EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=exc2"
 EXCEPTION_FRAMEBUFFER_VA = 0x90000000
 EXCEPTION_DATA_PAGE_VA = 0x902A2000
+EXCEPTION_PRE_CPSR_VA = EXCEPTION_DATA_PAGE_VA + 0x980 + 44
 EXCEPTION_SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_exception_report.S"
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
@@ -451,11 +452,12 @@ def build(
         if arm_init_cpu_state:
             screen_lines.append("ARM STATE")
         if exception_self_test:
-            screen_lines = ["UDF", "PC: <injection PC>", "EXC LR: <PC+4>",
-                            "CPSR: 800001D3", "FSR: N/A", "FAR: N/A"]
+            screen_lines = ["UDF PRE: <live pre-exception CPSR>", "PC: <injection PC>", "EXC LR: <PC+4>",
+                            "CPSR: <saved SPSR; must equal PRE>", "FSR: N/A", "FAR: N/A"]
             screen_meaning = (
                 "the deliberately injected Undefined Instruction must replace the banner with a readable report "
-                "before the original arm_init continuation"
+                "before the original arm_init continuation; captured SPSR must equal the live CPSR snapshot "
+                "stored immediately before UDF, without assuming FIQ-mask writability"
             )
         elif exception_report:
             screen_meaning = (
@@ -517,7 +519,9 @@ def build(
             pc = PHYS_BASE + prefix.index(EXCEPTION_SELF_TEST_UDF)
             self_test_expected = {
                 "kind": "UDF", "pc": hex(pc), "exception_lr": hex(pc + 4),
-                "cpsr": "0x800001d3", "fsr": "N/A", "far": "N/A",
+                "pre_cpsr_va": hex(EXCEPTION_PRE_CPSR_VA),
+                "cpsr_comparison": "exact equality between UDF PRE snapshot and captured SPSR",
+                "fsr": "N/A", "far": "N/A",
             }
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])

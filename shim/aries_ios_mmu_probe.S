@@ -296,10 +296,11 @@ mmu_checkpoint:
         cmp     r6, r7
         bne     fail_map
         @ Private record/stack page occupies only the last 4 KiB of the known
-        @ active framebuffer. Initialize its one-shot lock before arm_init.
+        @ active framebuffer. Initialize its lock and optional pre-UDF CPSR.
         load32  r4, 0x902a2980
         mov     r6, #0
         str     r6, [r4]
+        str     r6, [r4, #44]
 #endif
         push    {r3, lr}               @ Keep XNU's arm_init target across the local call.
         adr     lr, .Lconsole_boot_return
@@ -307,11 +308,14 @@ mmu_checkpoint:
 .Lconsole_boot_return:
         pop     {r3, lr}
 #ifdef XNU_EXCEPTION_SELF_TEST
-        @ Deterministic SPSR for the deliberate A32 UDF positive control.
+        @ Snapshot the actual CPSR: the non-secure F mask may be write-limited.
         cpsid   aif
         mov     r3, #0
         msr     cpsr_fs, r3
         cmp     r3, #1
+        mrs     r3, cpsr
+        load32  r4, 0x902a2980
+        str     r3, [r4, #44]           @ These instructions preserve all flags.
         udf     #0x5a
 #endif
         @ The displaced instruction at 0x800074b4 reads CPACR into r2.
