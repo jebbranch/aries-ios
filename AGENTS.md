@@ -146,6 +146,7 @@ fastboot -s 433a63de boot <out.img>
 
 ### 本地与 CI
 
+- 本地与远端均使用 Git SHA-256；完整旧 SHA-1 `.git` 备份、74 个旧提交归档及 ID 映射均已保留，见 [docs/git-sha256-migration.md](docs/git-sha256-migration.md)。历史文档中的旧 SHA 需通过本机 `.git/commit-map-sha1-to-sha256.tsv` 查对应，不假设对象 ID 为 40 位。
 - 本地依赖：`python3` + `capstone==5.0.7` / `unicorn==2.1.4`（`requirements-ci.txt`）；Xcode 的 `clang` / `llvm-objdump`（支持 `-target armv7-apple-ios10 -mcpu=krait`）。工具离线为主，除 ADB/fastboot 外不接触设备。
 - 测试：`python3 -m unittest discover -s tests -v`；shell 语法 `bash -n`；Python 语法 `py_compile`；交叉编译探针见 §2。
 - CI（`.github/workflows/ci.yml`）：push `main` / PR 仅当改动命中 `kernel/**`、`patches/**`、`kernel-patches/**`、`shim/kernel/**`、`tools/build_kernel*`、`tools/apply_kernel_patches*`，也可 `workflow_dispatch` 手动触发。Job 在 `macos-15` 上跑单测、ARMv7 交叉编译、脚本语法和本地 kernelcache 审计（CI 不含固件，缺文件时跳过审计）。当前公开 XNU 源码缺 iOS 10 ARM32 内核构建输入，所以 workflow 还没有完整 kernel build 步骤。
