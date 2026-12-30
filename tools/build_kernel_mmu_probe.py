@@ -10,6 +10,8 @@ import subprocess
 
 import dgt_clock_provider as dgt
 import vm_bootstrap as vm
+import board_timer as bt
+import early_log as elog
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
@@ -89,6 +91,7 @@ MARKERS = tuple(
 )
 CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
 CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
+BOARD_CLOCK_MARKER = "aries.xnu_clock=irq1"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
@@ -139,7 +142,10 @@ def console_input_marker(
     generic_timer_probe: bool = False,
     dgt_clock_provider: bool = False,
     vm_bootstrap: bool = False,
+    board_clock: bool = False,
 ) -> str:
+    if board_clock:
+        return BOARD_CLOCK_MARKER
     if vm_bootstrap:
         return vm.MARKER
     if dgt_clock_provider:
@@ -203,7 +209,10 @@ def patch_flat(
     flat: bytes, console: bool = False, arm_init_progress: bool = False,
     arm_init_cpu_state: bool = False, exception_report: bool = False,
     exception_self_test: bool = False, exception_page: bytes | None = None,
+    board_clock: bool = False,
 ) -> tuple[bytes, tuple[dict, ...]]:
+    if board_clock and not exception_report:
+        raise ValueError("board clock requires the exception vector page")
     if exception_report and not console:
         raise ValueError("XNU exception reporting requires the guarded console mappings")
     if exception_self_test and not exception_report:
@@ -241,7 +250,9 @@ def patch_flat(
             raise ValueError("unexpected data in the pinned high-vector page")
         if any(result[vector_offset + 0x108:vector_offset + PAGE]):
             raise ValueError("high-vector exception code cave is not zero-filled")
-        for slot, expected, name in XNU_VECTOR_SLOTS:
+        vector_slots = XNU_VECTOR_SLOTS + (((0x18, bytes.fromhex("60f08fe2"), "irq"),)
+                                         if board_clock else ())
+        for slot, expected, name in vector_slots:
             observed = bytes(result[vector_offset + slot:vector_offset + slot + 4])
             if observed != expected:
                 raise ValueError(f"unexpected XNU {name} vector at 0x{XNU_VECTOR_PAGE + slot:08x}: {observed.hex()}")
@@ -253,7 +264,8 @@ def patch_flat(
                 "replacement_bytes": replacement.hex(),
                 "kind": f"guarded high-vector {name} branch to standalone reporter",
                 "runtime_vector_vm_address": hex(0xFFFF0000 + slot),
-                "handler_vector_page_offset": hex({0x04: 0x200, 0x0C: 0x230, 0x10: 0x260}[slot]),
+                "handler_vector_page_offset": hex({0x04: 0x200, 0x0C: 0x230, 0x10: 0x260,
+                                                   0x18: 0x1C0}[slot]),
             })
         result[vector_offset + XNU_VECTOR_CAVE_OFFSET:vector_offset + PAGE] = exception_page[XNU_VECTOR_CAVE_OFFSET:]
         extended_plan.append({
@@ -415,7 +427,10 @@ def build(
     generic_timer_probe: bool = False,
     dgt_clock_provider: bool = False,
     vm_bootstrap: bool = False,
+    board_clock: bool = False,
 ) -> tuple[bytes, dict]:
+    if board_clock and not vm_bootstrap:
+        raise ValueError("board clock requires --vm-bootstrap")
     if vm_bootstrap and not dgt_clock_provider:
         raise ValueError("VM bootstrap requires --dgt-clock-provider")
     if dgt_clock_provider:
@@ -459,17 +474,22 @@ def build(
     if exception_report:
         exception_page = assemble(
             clang, {**({"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {}),
-                    **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {})},
+                    **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
+                    **({"XNU_BOARD_CLOCK": 1} if board_clock else {})},
             EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
         flat, console=console, arm_init_progress=arm_init_progress,
         arm_init_cpu_state=arm_init_cpu_state, exception_report=exception_report,
         exception_self_test=exception_self_test, exception_page=exception_page,
+        board_clock=board_clock,
     )
     dgt_page = None
     if dgt_clock_provider:
-        dgt_page = assemble(clang, {"XNU_VM_BOOTSTRAP": 1} if vm_bootstrap else {},
+        dgt_defs = {"XNU_VM_BOOTSTRAP": 1} if vm_bootstrap else {}
+        if board_clock:
+            dgt_defs.update(XNU_BOARD_CLOCK=1, BOARD_CLOCK_FAILURE_ADDRESS=0x813F79C0)
+        dgt_page = assemble(clang, dgt_defs,
                             dgt.SOURCE, section=dgt.SECTION)
         payload, extra_patches = dgt.patch_payload(payload, dgt_page, thumb_branch_w)
         if vm_bootstrap:
@@ -479,16 +499,46 @@ def build(
         patches = (*patches, *extra_patches)
     vm_page = None
     if vm_bootstrap:
-        vm_page = assemble(clang, {}, vm.SOURCE, section=vm.SECTION)
+        vm_defs = ({"XNU_BOARD_CLOCK": 1, "XNU_SHIM_CODE_END": 0x813FA000,
+                    "XNU_SHIM_RESERVED_BYTES": 0x8000} if board_clock else {})
+        vm_page = assemble(clang, vm_defs, vm.SOURCE, section=vm.SECTION)
         payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
         patches = (*patches, *extra_patches)
+    board_manifest = log_manifest = None
+    if board_clock:
+        import board_irq as irq
+        timer_page = assemble(clang, {"BOARD_TIMER_FAILURE_ADDRESS": irq.TIMER_FAILURE},
+                              bt.SOURCE, section=bt.SECTION)
+        irq_page = assemble(clang, {}, irq.SOURCE, section=irq.SECTION)
+        log_page = assemble(clang, {}, elog.SOURCE, section=elog.SECTION)
+        if len(payload) != bt.VA - (VIRT_BASE + PAGE):
+            raise ValueError("board pages must follow the pinned VM page")
+        payload, timer_patches = bt.patch_source_table(payload)
+        payload, irq_patches = irq.patch_hooks(payload, thumb_branch_w, (0x80000E90, 0x80000EA0))
+        payload, log_patches = elog.patch_sink(payload)
+        payload += timer_page + irq_page + log_page + bytes(0x3000)
+        patches = (*patches, *timer_patches, *irq_patches, *log_patches)
+        board_manifest = {"marker": BOARD_CLOCK_MARKER,
+                          "timer": bt.manifest(timer_page), "irq": irq.manifest(irq_page),
+                          "code_rox_va": ["0x813f4000", "0x813fa000"],
+                          "data_rwnx_va": ["0x813fa000", "0x813fc000"],
+                          "reserved_end_pa": "0x853fc000"}
+        log_manifest = elog.manifest(log_page)
     clock_manifest = dgt.manifest(dgt_page) if dgt_page is not None else None
     if vm_bootstrap:
         clock_manifest.update({
-            "marker": vm.MARKER,
+            "marker": BOARD_CLOCK_MARKER if board_clock else vm.MARKER,
             "continues_after_helper_validation": True,
             "success_scope": "intermediate STATE=6/READS=3 at helper validation; later VM code may call clockread again",
         })
+    vm_manifest = vm.manifest(vm_page) if vm_page is not None else None
+    if board_clock:
+        vm_manifest.update({"marker": BOARD_CLOCK_MARKER, "endpoint": "0x800d8710 intermediate check and resume",
+                            "continues_after_vm_checks": True,
+                            "preserved_rox_va": ["0x813f4000", "0x813fa000"],
+                            "preserved_rox_pa": ["0x853f4000", "0x853fa000"],
+                            "reserved_rwnx_va": ["0x813fa000", "0x813fc000"],
+                            "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before board initialization"})
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -558,6 +608,8 @@ def build(
                 definitions["XNU_DGT_PROVIDER"] = 1
             if vm_bootstrap:
                 definitions["XNU_VM_BOOTSTRAP"] = 1
+            if board_clock:
+                definitions["XNU_BOARD_CLOCK"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -625,6 +677,13 @@ def build(
                 "retain execution only for the two reserved shim pages; verify final page-table and clock "
                 "state in one concentrated report before later platform/timer initialization"
             )
+        if board_clock:
+            screen_lines = ["Original-formatter screen transcript, then a concentrated CPU0 IRQ report"]
+            screen_meaning = (
+                "fixed-input arm_init reaches 0x800d8786 before the EntropyData consumer; "
+                "original CPU0 callback installation and bounded two-event IRQ17 test; "
+                "early conslog sink is replaced by a line-buffered screen transcript"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -638,6 +697,7 @@ def build(
                     "generic_timer_probe": generic_timer_probe,
                     "dgt_clock_provider": dgt_clock_provider,
                     "vm_bootstrap": vm_bootstrap,
+                    "board_clock": board_clock,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -689,6 +749,7 @@ def build(
             generic_timer_probe,
             dgt_clock_provider,
             vm_bootstrap,
+            board_clock,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -704,6 +765,7 @@ def build(
         generic_timer_probe,
         dgt_clock_provider,
         vm_bootstrap,
+        board_clock,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -749,7 +811,9 @@ def build(
             "generic_timer_probe": generic_timer_probe,
             "generic_timer_probe_expected": timer_expected,
             "dgt_clock_provider": clock_manifest,
-            "vm_bootstrap": vm.manifest(vm_page) if vm_page is not None else None,
+            "vm_bootstrap": vm_manifest,
+            "board_clock": board_manifest,
+            "early_log": log_manifest,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -809,6 +873,8 @@ def main() -> None:
         "--vm-bootstrap", action="store_true",
         help="continue the checked DGT provider through bounded VM initialization; requires --dgt-clock-provider",
     )
+    parser.add_argument("--board-clock", action="store_true",
+                        help="CPU0 DGT decrementer/IRQ and early log candidate; requires --vm-bootstrap")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -825,6 +891,7 @@ def main() -> None:
             generic_timer_probe=args.generic_timer_probe,
             dgt_clock_provider=args.dgt_clock_provider,
             vm_bootstrap=args.vm_bootstrap,
+            board_clock=args.board_clock,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

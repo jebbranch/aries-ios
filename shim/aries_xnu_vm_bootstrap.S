@@ -8,6 +8,12 @@
         .endm
         .equ CODE, 0x813f5000
         .equ DATA, 0x902a2000
+#ifndef XNU_SHIM_CODE_END
+#define XNU_SHIM_CODE_END 0x813f6000
+#endif
+#ifndef XNU_SHIM_RESERVED_BYTES
+#define XNU_SHIM_RESERVED_BYTES 0x2000
+#endif
 
         .org 0
 vm_prebuild:
@@ -22,11 +28,22 @@ vm_prebuild:
         mov     r0, #0
         str     r0, [sp]              @ Fifth argument: execute permitted.
         load32  r0, 0x813f4000
-        load32  r1, 0x813f6000
+        load32  r1, XNU_SHIM_CODE_END
         mov     r2, r0
         mov     r3, #2                @ Same APX=2 as the kernel ROX helper.
         load32  r12, 0x800d8a27
         blx     r12
+#ifdef XNU_BOARD_CLOCK
+        @ Give scratch/IRQ stack explicit privileged RW, execute-never pages.
+        mov     r0, #1
+        str     r0, [sp]
+        load32  r0, 0x813fa000
+        load32  r1, 0x813fc000
+        mov     r2, r0
+        mov     r3, #0
+        load32  r12, 0x800d8a27
+        blx     r12
+#endif
         add     sp, sp, #8
         vpop    {d0-d3}
         pop     {r0, r1}
@@ -39,14 +56,21 @@ vm_prebuild:
         .org 0x100
 vm_tail_start:
         ldr     r8, [r0]              @ Replay original LDR.W r8,[r0].
-        add     r8, r8, #0x2000       @ Skip exactly both appended pages; no flags.
+        add     r8, r8, #XNU_SHIM_RESERVED_BYTES
         ldr     pc, [pc, #-4]
         .word   0x800d7aed
 
         .org 0x400
 vm_complete:
+#ifdef XNU_BOARD_CLOCK
+        push    {r0-r12, lr}
+        mrs     r0, cpsr
+        push    {r0, r1}
+#endif
         cpsid   aif
+#ifndef XNU_BOARD_CLOCK
         load32  sp, DATA + 0x900
+#endif
         load32  r4, DATA
         mov     r0, #0
         str     r0, [r4, #0x60]
@@ -96,6 +120,23 @@ vm_complete:
         load32  r1, 0x853f4612
         cmp     r0, r1
         bne     vm_bad_pte
+
+#ifdef XNU_BOARD_CLOCK
+        @ Six executable pages and two separate writable/XN data pages.
+        @ Separate scratch pages were explicitly built writable/XN above.
+        .macro extra_pte offset, expected
+        ldr     r0, [r6, #\offset]
+        load32  r1, \expected
+        cmp     r0, r1
+        bne     vm_bad_pte
+        .endm
+        extra_pte 0x3d8, 0x853f6612
+        extra_pte 0x3dc, 0x853f7612
+        extra_pte 0x3e0, 0x853f8612
+        extra_pte 0x3e4, 0x853f9612
+        extra_pte 0x3e8, 0x853fa413
+        extra_pte 0x3ec, 0x853fb413
+#endif
         ldr     r0, [r6, #0x3d4]
         str     r0, [r4, #0x74]
         load32  r1, 0x853f5612
@@ -178,7 +219,19 @@ vm_complete:
         bne     vm_bad_clock
         mov     r0, #8
         str     r0, [r4, #0x64]
+#ifdef XNU_BOARD_CLOCK
+        load32  r0, 0x813f89c0         @ Mark successful VM checks before restoring caller.
+        load32  r12, 0x813f8900
+        blx     r12
+        pop     {r0, r1}
+        msr     cpsr_cxsf, r0
+        pop     {r0-r12, lr}
+        mov     r0, #1                @ Displaced original MOV.W; preserve flags.
+        ldr     pc, [pc, #-4]
+        .word   0x800d8715
+#else
         b       vm_report
+#endif
 vm_bad_dgt:    mov r0, #1
         b vm_fail
 vm_bad_ttbr:   mov r0, #2

@@ -781,6 +781,14 @@ console_line4:
         .org    0xE80
         ldr.w   pc, [pc, #0]
         .word   0x813f5400
+#ifdef XNU_BOARD_CLOCK
+        .org    0xE90
+        ldr.w   pc, [pc, #0]
+        .word   0x813f7000
+        .org    0xEA0
+        ldr.w   pc, [pc, #0]
+        .word   0x813f7600
+#endif
 #endif
         .arm
 #endif

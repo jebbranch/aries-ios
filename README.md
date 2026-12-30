@@ -71,6 +71,7 @@
 - [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md) — timebase 频率契约与 Aries 计时源边界
 - [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
 - [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
+- [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
 
 **支撑审计与参考**
@@ -127,7 +128,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：[vm1](docs/aries-xnu-vm-bootstrap.md) 已真机通过原空输入 parser、早期 VM 初始化、追加页 ROX 与实际映射/内存/callback 验收。接下来处理 `800D8710` 之后的 clock 函数重装与 CPU0 timer/decrementer/IRQ 契约，再到下一稳定功能边界集中验收。原 CNTV enable 不能直接放行，空 ADT 的平台调用返回也不证明 Aries 板级初始化完成；不追加逐函数打点轮。
+2. **下一步主线**：[irq1](docs/aries-xnu-board-clock.md) 已完成原 CPU0 callback 安装、原 deadline consumer、两次模拟 IRQ17 与早期日志的整镜离线闭环；真机仍以 vm1 的 `800D8710` 为已验证边界。下一轮同轮 stock 后仅启动一次 irq1，按冻结21行判据验收。候选省略 idle/sleep reset-vector setup，替换 CNTV enable，并在 `800D8786` 的 EntropyData 消费前终止；完整 arm_init/Aries 板级仍未完成。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -155,6 +156,6 @@
 
 **本轮现场**：vm1 在同轮 stock 对照后仅 RAM boot 一次，照片 21 行全部通过：`VM1=0/STATE=8/PC=800D8710`，双页 PTE=`853F4612/853F5612`，`AVAIL=85445000`、`CLOCK=813F4700`；完整转录见专题。用户手动恢复后的新 boot ID `0515e53d-6cdb-4faf-b915-5563dfb20fc2`、身份、原 kernel/cmdline 和启动完成已核验。累计约 43 次 RAM boot。
 
-**进行中**：后续 clock/CPU0 IRQ 适配。`8746..8766` 将重装 CPUData clock 函数，`8782` 原路径直接调用架构 timer enable；需配套实现并保证 DGT epoch 更新可被中断安全使用，才能进一步推进到 startup 边界。完整 `arm_init`、驱动与用户态仍待完成。
+**进行中**：[irq1 功能候选](docs/aries-xnu-board-clock.md) 的原 callback 安装、decrementer、受限 GIC IRQ17 和原格式化器日志已通过整镜离线验收。最终 SHA `95b4f141b869a7a5a73c8f4b03d08df3ed363bf7d908d3f1347a003197d00a55`，终点为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。模拟IRQ不等于实际投递；本轮尚未操作设备，累计仍约43次 RAM boot。完整 `arm_init`、驱动与用户态仍待完成。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 43 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

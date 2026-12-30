@@ -20,6 +20,10 @@
         b       exception_prefetch_abort
         .org    0x10
         b       exception_data_abort
+#ifdef XNU_BOARD_CLOCK
+        .org    0x18
+        b       board_irq_veneer
+#endif
 
         @ Pinned Thumb panic prologues B.W to these low linear aliases. A
         @ word-aligned LDR.W PC literal then selects our high A32 entry.
@@ -37,6 +41,12 @@
         b       format_hex8
         .org    0x1b0
         b       draw_line
+#endif
+#ifdef XNU_BOARD_CLOCK
+        .org    0x1c0
+board_irq_veneer:
+        ldr     pc, [pc, #-4]
+        .word   0x813f7400
 #endif
 
         .macro save_exception kind, stack_top
@@ -359,7 +369,9 @@ exception_font_map:
 #else
         .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,32
 #endif
-#ifdef XNU_DGT_PROVIDER
+#ifdef XNU_BOARD_CLOCK
+        .byte   29,36,8,9,10,11,12,35,13,0,0,0,0,0,0,19
+#elif defined(XNU_DGT_PROVIDER)
         .byte   29,0,8,9,10,11,12,35,13,0,0,0,0,0,0,19
 #else
         .byte   29,0,8,9,10,11,12,0,13,0,0,0,0,0,0,19
@@ -403,6 +415,9 @@ exception_font_data:
         .byte 0x3c,0x42,0x40,0x4e,0x42,0x42,0x3c,0x00 @ G
         .byte 0x42,0x44,0x48,0x70,0x48,0x44,0x42,0x00 @ K
         .byte 0x42,0x42,0x42,0x5a,0x5a,0x66,0x42,0x00 @ W
+#endif
+#ifdef XNU_BOARD_CLOCK
+        .byte 0x3c,0x42,0x42,0x42,0x4a,0x44,0x3a,0x00 @ Q
 #endif
         .org    0x980
 exception_record:

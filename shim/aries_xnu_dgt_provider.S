@@ -21,6 +21,13 @@ dgt_setup:
         mrs     r0, cpsr
         push    {r0, r1}               @ Preserve flags and eight-byte alignment.
         cpsid   aif
+#ifdef XNU_BOARD_CLOCK
+        load32  r12, 0x813f8000        @ Initialize dedicated log data before provider state.
+        blx     r12
+        load32  r0, 0x813f8980         @ Explicit shim status through original formatter.
+        load32  r12, 0x813f8900
+        blx     r12
+#endif
         load32  r4, DATA
         mov     r0, #0
         mov     r1, #24

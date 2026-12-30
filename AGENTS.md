@@ -144,6 +144,8 @@ fastboot -s 433a63de boot <out.img>
 - **固定空输入早期 VM**：`aries.xnu_vm=vm1` 真机 21 行通过，证明原 parser/内联 VM 路径到 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData clockread 均通过运行时检查。仍停在后续 clock 函数重装/CNTV enable 之前，不证明完整 `arm_init`。见 [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md)。
 - **未验证（不要当已完成）**：Krait 上未走路径的 cache-maintenance 安全性、非空 boot-argument parser、Aries ADT、APQ8064 GIC/decrementer/时钟中断、驱动、rootfs 与用户态；`mm1` 仅证绕过 cache/c15 后通过五项检查并返回；`virtBase=0x80000000`/`physBase=0x80200000` 覆盖物理 PC 恒等项已否定；纯 HANG 无独立 watchdog。见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。
 
+- **后续离线边界**：原 `800D8714 cpu_machine_idle_init` 的低向量映射/复制与当前prefix/bootargs冲突；原 `800D8786` 后空ADT缺64字节EntropyData而panic。irq1省略idle/sleep/SMP reset-vector setup、替换CNTV并在8786前验收原callback/deadline/IRQ，不得称完整arm_init；主机模拟IRQ不证明真机投递。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）

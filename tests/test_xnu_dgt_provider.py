@@ -667,7 +667,7 @@ class DgtBoardClockIrqTests(unittest.TestCase):
                             section=b".text.aries_xnu_dgt")
         cls.decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
 
-    def test_board_definition_changes_only_clockread_and_legacy_pages_remain_pinned(self):
+    def test_board_changes_setup_and_clockread_while_legacy_pages_remain_pinned(self):
         self.assertEqual(hashlib.sha256(self.legacy).hexdigest(),
                          "c9123480e3bc91779c3e0c194f1aa42fedabef1ec77ebf52a3c9ada55269dc4b")
         vm = assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1}, SOURCE,
@@ -678,7 +678,8 @@ class DgtBoardClockIrqTests(unittest.TestCase):
                               (vm, assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1,
                                                         "XNU_BOARD_CLOCK": 1}, SOURCE,
                                             section=b".text.aries_xnu_dgt"))):
-            self.assertEqual(board[:0x700], legacy[:0x700])
+            self.assertNotEqual(board[:0x400], legacy[:0x400])
+            self.assertEqual(board[0x400:0x700], legacy[0x400:0x700])
             self.assertEqual(board[0x800:], legacy[0x800:])
 
     def test_success_restores_i_and_preserves_callee_saved_registers_across_epoch_update(self):

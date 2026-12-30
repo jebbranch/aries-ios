@@ -75,3 +75,11 @@
 - **vm1 dispatch，等待现场照片**：本轮 stock gate 后再次核验目标身份、同一 boot ID 与启动完成，最终 SHA 镜像经 wrapper product=`MSM8960` 仅 RAM boot 一次，Sending/Booting OKAY，累计约 43 次。仅 ABOOT 接受，尚无实际集中报告，不宣称 VM 通过；已请用户保留画面拍照，未自动重发/重启。证据 `out/boot-probe/vm1-round-candidate-{fastboot.log,dispatch.json}`。
 - **vm1 真机通过**：用户完整照片 21 行全部满足上机前冻结判据：`VM1=0/STATE=8/PC=800D8710/TTE=8540406A`，双追加页 PTE=`853F4612/853F5612`，timer/display/high 映射、G V/P/MEM/TOP、`AVAIL=85445000/CLOCK=813F4700/DGT1=0/HELPER=6` 全符。证明固定空输入原 parser/早期 VM 路径到点及实际映射/内存/callback 通过；不泛化为完整 arm_init、中断、ADT、驱动或用户态。完整转录见 [vm1 专题](aries-xnu-vm-bootstrap.md)，照片本地 SHA-256 `47d55e67ffa38a39550c2d060bc20d55d4401a464202cbd6ab6f6a7d6f19a28c`，`vm1-round-observation.json` 逐字段校验通过；照片/固件不入库。
 - **vm1 手动恢复通过**：用户主动重启后，普通只读 ADB 核验 `aries/MI 2S`、两种 serial=`433a63de`、新 boot ID `0515e53d-6cdb-4faf-b915-5563dfb20fc2`、启动完成 `1`、原 kernel/cmdline。证据 `out/boot-probe/vm1-round-recovery-android.json`；非候选自行返回，无重发镜像，累计仍约 43 次。用户另授权已知占位 serial 在核硬件身份后使用，已写 AGENTS.md §1（本地提交 `6a77aa0`），不扩大提权/写入权限。
+
+## irq1 · CPU0 decrementer、IRQ17 与早期日志
+
+- **离线基线**：本地提交 `71b4b65` 完成独立timer callback与IRQ exclusion，117项测试通过；本步不操作设备。
+- **最终功能候选**：marker `aries.xnu_clock=irq1`，SHA-256 `95b4f141b869a7a5a73c8f4b03d08df3ed363bf7d908d3f1347a003197d00a55`，27,887,616 bytes。固定stock/kernelcache SHA与vm1相同。六ROX+两RWXN页，原callback installer、原deadline consumer、新DGT get/set、IRQ17 handler/真实token EOI/异常返回、三条ARIES标签与21行报告，冻结判据及MMIO范围见 [board clock专题](aries-xnu-board-clock.md)。
+- **收敛边界**：整镜重放发现原idle helper把gPhysBase当VA后映射到PA0；直接把输入当PA又会覆盖prefix/bootargs/跳板。候选guarded省略 `800D8714 cpu_machine_idle_init`。原 `8786` 后空ADT使EntropyData consumer panic，需要64字节但取得0；最终hook前移 `800D8786`，不合成entropy、不宣称到879C或完整arm_init。这两次失败均为离线发现，未新增真机轮次。
+- **最终离线闭环**：137项测试、语法/ARMv7交叉编译/固定固件审计通过；16项产物/确定性/stock保留检查全过，旧dgt1/vm1复建逐字节一致。最终SHA主机重放3,174,120条模型指令，六原installer store、两次原timer_resync（非stub）与两次模拟IRQ17均通过；末态IRQ1=0/STATE3/IRQS2/EOIS2/MASKED2，八PTE与代码页保持、DGT/GIC/显示写和81字符日志全符。负向原字节护栏、两组实际21行栅格报告也通过；Q缺字已在上机前修好。模型CP/MMU/cache/IRQ局限见专题，不能代替真机判据。
+- **设备边界**：本条尚无irq1设备操作、无新boot ID，累计仍约43次 RAM boot。用户已授权连续RAM-only推进；先提交冻结实现和判据，再由root独占进行身份核验、同轮stock和一次irq1。长按电源恢复，必要时Vol Down+Power或扣电池；不自动重发，无分区写命令，不推送。
