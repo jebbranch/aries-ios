@@ -157,6 +157,6 @@
 
 **本轮现场**：[irq2](docs/aries-xnu-board-clock-irq2.md) 同轮stock通过后仅RAM boot一次（SHA `55cad7217608efe340b5bbed3e421a635a57ffee6c5162e0137ef1cc77c97c76`）。照片 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段确认 `FAIL AT=813F7138/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`。本次已通过enable-bank隔离及前三个SGI word，停止于第四word；小端SGI12/13读回F0、14/15读回00。未到IRQ17 priority/config/PMR或真实deadline/IRQ；单次读值不证明安全分类、永久不可写或真实内部优先级，也不能倒填为irq1的精确现场。
 
-**恢复与下一步**：用户手动重启后，新boot ID `b0f244d4-3c88-4fc4-977a-03f89745d1fb`、aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1全符；这是手动恢复，不是候选自行返回。累计约47次RAM boot，无自动重发/重启。先审计SGI14/15契约；用户另反馈报告I/1字形接近，字模可读性调整单独提交，不改本轮冻结镜像和照片。完整arm_init、真实IRQ、驱动与用户态仍待完成。
+**恢复与下一步**：用户手动重启后，新boot ID `b0f244d4-3c88-4fc4-977a-03f89745d1fb`、aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1全符；这是手动恢复，不是候选自行返回。累计约47次RAM boot，无自动重发/重启。先审计SGI14/15契约；用户反馈的报告I/1难分已单独修正：后续board报告的I增加顶部横杠，真实renderer对照与141项测试通过；本轮冻结镜像和照片保持原样。完整arm_init、真实IRQ、驱动与用户态仍待完成。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约47次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

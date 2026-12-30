@@ -176,3 +176,24 @@ Linux `3.4.113-perf-gd0a163f`、完整原cmdline和boot_completed=1。
 原guard保持。下一步候选可先只补第四word的写前原值及已有enable/pending/active快照，
 与已取得的写后值配对；不改priority写入，不改group/control、不发送SGI、不读取有副作用的IAR。
 该方案尚未实现或冻结，新增读数也不能单独作为放宽guard的依据。
+
+### 后续board报告的I/1字模可读性
+
+用户照片反馈I/1难以区分。原高向量报告字模I为 `18 18 18 18 18 18 7E 00`，
+数字1为 `18 38 18 18 18 18 7E 00`，只有1个源像素差，绘制后也只有4个屏幕像素差。
+在结果基线 `6bae351` 之后，仅对 `XNU_BOARD_CLOCK` 模式给I增加顶部横杠，
+改为 `7E 18 18 18 18 18 7E 00`；数字1保留左肩和底座，两者增至5个源像素差。
+数字0已有内部斜线，字母O内部留空，保持原样。
+
+八种board/DGT/register编译组合验证通过：四个board页仅偏移 `0x868` 一个字节
+`18→7E`；四个非board页逐字节不变，4096字节布局及无relocation通过。
+真实 `FFFF01B0` renderer在旧/新字模分别绘制I1、IRQ1、FAIL AT、0O，共八次，
+实际输出像素与编译字模全符。全量141项单测通过（12.025秒），修改汇编的编译和反汇编完成。
+本地证据为 `font-readability-verification.{py,json,log}`、
+`font-readability-full-tests.log`、`font-readability-report.disasm` 和
+`font-readability-preview.png`；预览是主机执行真实renderer的输出，不是新真机照片。
+
+此次只改变后续board报告字模，没有新设备操作或新boot image。
+本次irq2镜像/冻结报告SHA均保持；重放本轮冻结镜像应使用 `8488af6` 的构建代码，
+不要用后续字模源码覆盖原irq2产物。后续新候选须使用新marker并重新冻结验收，
+本次实测及失败判据不变，累计仍约47次RAM boot。
