@@ -37,13 +37,14 @@
 | “Android 内核有 DTS，照抄就行” | 该 3.4 内核走 board files + ATAG 派生的 memory bank，不是 Mi 2S DTS；`0x80000000` 共享映射不是完整 DRAM 图，常量只是参考 |
 | “Android 内核能起来，iOS 用户态就差不多能跑” | 已验证的只有 kernelcache A32 入口、初始页表和受限 post-MMU `mm1`；真实 cache/c15、后续 Thumb `arm_init`、板级初始化、驱动、rootfs 与 userland 仍未验证 |
 | “XNU 开源的，拿 `xnu-4903` 编一个就行” | `xnu-3789` / `xnu-3248` 公开树没有 ARM；`xnu-4903` 的 `ARMA7` 路径选 ARMv7k/WatchOS 且无 aries/Krait 配置，只能当代码参考 |
-| “同主机 fastboot 只有一台设备，不带 `-s` 也行” | 主机上出现过另一台 `marble`，并且曾有一次未带 `-s` 的查询/重启。所有 ADB/fastboot 命令必须显式绑定 `433a63de` 并核对 product |
+| “同主机 fastboot 只有一台设备，不带 `-s` 也行” | 主机上出现过另一台 `marble`，并且曾有一次未带 `-s` 的查询/重启。ADB 必须显式绑定经核验的目标 serial（占位 serial 例外见 §1）；fastboot 固定 `433a63de` 并核对 product |
 
 **规矩**：任何“某块代码/某个地址/某个机制应该能用”的结论，先用同版本事实核对——本地 IPSW/kernelcache 审计、`adb`/`fastboot` 设备属性、公开板级源码逐条比对；核对不了就明说未验证。
 
 ## 1. 设备红线（不可协商）
 
-- **所有 ADB 命令必须显式 `-s 433a63de`**（`adb -s 433a63de ...`）；网络 ADB `192.168.1.11:5555` 不稳定，若转回网络 ADB 先核实 serial 仍是 `433a63de`。禁止裸 `adb`。
+- **所有 ADB 命令必须显式绑定目标 serial，默认 `-s 433a63de`**；禁止裸 `adb`。网络 ADB `192.168.1.11:5555` 不稳定，若转回网络 ADB 先核实硬件身份仍是 `433a63de`。
+- **已知占位 serial `0123456789ABCDEF` 也允许使用（用户明确授权）**：无需仅因占位值要求拔插 USB。先显式 `adb -s 0123456789ABCDEF` 做最小只读身份核验，确认 `ro.product.device=aries`、`ro.board.platform=msm8960`、model 为 `MI 2S`，且 `ro.boot.serialno` 或 `/proc/cmdline` 的 `androidboot.serialno` 为 `433a63de`；同时记录当前枚举的 transport serial、`ro.serialno` 与硬件 serial。全部相符后，本次连接可继续显式绑定该占位 serial 执行已授权的 ADB 操作（含普通只读采集、`reboot bootloader`）。断连/重新枚举后重新核验；身份缺项、冲突或多个同名 transport 无法区分时停手，不按设备数量猜身份。此例外不扩大提权/写入权限；fastboot 仍只用 `-s 433a63de` 并核 product=`MSM8960`。
 - **所有 fastboot 命令必须显式 `-s 433a63de`**，且进 fastboot 后先 `fastboot -s 433a63de getvar product` 必须返回 `MSM8960`。禁止裸 `fastboot`。只读查询走 `tools/fastboot-aries-getvar.sh <var>`（白名单变量，内置 serial/product 校验）。
 - **只允许 RAM-only 启动**：`fastboot -s 433a63de boot <img>`。禁止 `fastboot flash` / `erase` / `format` / `set_active` / `oem` 等写命令；禁止 `dd`、改系统分区或任何对 `boot`、`recovery`、`aboot`、`sbl*`、`persist`、`modemst*`、`efs`、`userdata` 的写入。默认不提权；只有用户当轮明确许可时，才可用精确绑定 serial 的 `adb -s 433a63de shell "su -c '<read-only command>'"` 做该次只读采集。不得以 `adb root` 替代，也不得授予持久 adbd root。
 - **只读复制**现有 boot 分区做对照可以；复制出的分区镜像只放 `out/`（已 gitignore），不得提交仓库或上传公共 artifact。
@@ -95,7 +96,7 @@ fastboot -s 433a63de boot <out.img>
    - `aries_bootimg.py inspect` 核对 page size 2048、base `0x80200000`、kernel `0x80208000`、ramdisk `0x82200000`、tags `0x80200100`、ID；
    - sha256 与原镜像比对；原 kernel 段、ramdisk 段和 section padding 必须逐字节保留；
    - 对 cmdline 做字面 grep，确认 marker 存在且原有参数未丢（`aries.ram_probe=a32-chain-v1`）。
-3. **开机前核对设备身份**：`adb -s 433a63de getprop ro.product.device` = `aries`、`ro.serialno` = `433a63de`；fastboot `product` 含 `MSM8960`。不匹配立即停手。
+3. **开机前核对设备身份**：默认 transport 下 `ro.product.device=aries`、`ro.serialno=433a63de`；占位 transport 按 §1 的硬件身份例外逐项核验，不把 transport serial 当硬件 serial。fastboot `product` 含 `MSM8960` 且仍绑定 `433a63de`。身份不匹配立即停手。
 4. **判据先写进仓库**，开机后不改判据；一个语义变量一轮，阳性对照（stock repack）必须同轮跑。
 5. **一轮只动一个轴**：链式探针和正对照是两次独立 RAM boot，不混在同一镜像里猜结论。
 6. **结果证据**：`fastboot boot` 返回 `OKAY` 只表示 ABOOT 接受镜像并开始执行。还要核对设备端自报：`/proc/cmdline` 含 marker、`getprop sys.boot_completed=1`、内核版本、`ro.boot.boot_id` / serial 前后一致。**没有 ADB 枚举不算成功，也不单独算入口成功证据**。

@@ -32,8 +32,8 @@
    modemst / userdata 全部不写；只读复制 boot 分区仅放 `out/`，不入库。
 2. **只允许 RAM-only 启动**：`fastboot -s 433a63de boot <img>`；禁止 `fastboot flash`、
    `erase`、`format`、`set_active`、`oem` 写命令。
-3. **所有设备命令绑定唯一序列号 `433a63de`**：ADB 用 `adb -s 433a63de`；fastboot 用
-   `fastboot -s 433a63de` 并先核 `getvar product` 为 `MSM8960`（同主机出现过 `marble`）。
+3. **所有设备命令显式绑定目标 serial**：ADB 默认 `-s 433a63de`；已知占位 `0123456789ABCDEF` 经硬件身份逐项核验后也可使用，详见 [AGENTS.md §1](AGENTS.md#1-设备红线不可协商)。fastboot 固定
+   `-s 433a63de` 并先核 `getvar product` 为 `MSM8960`（同主机出现过 `marble`）。
 4. **每次测试前确认恢复路径**（Vol Down + Power 进 fastboot；必要时扣电池）。
 5. **开机前本地验证**：单测、脚本语法、交叉编译、镜像 inspect、产物 sha256/marker 已核对；
    判据先写进仓库。
@@ -110,7 +110,7 @@
 - `unlocked`、`secure` 变量为空；fastboot 未返回 boot/recovery 分区容量。不要把 RAM boot 接受推断成解锁或允许 flash。
 - Mi 2S Linux 3.4.113 板级参考、GIC/MSM timer/SDCC 地址见 [docs/aries-hardware.md](docs/aries-hardware.md)。
 
-同一主机还出现过另一台 `marble` 设备；它不是目标设备。当前 Mi 2S 的 USB ADB 和 fastboot 序列号都是 `433a63de`，所有 ADB 调用也显式使用该序列号。每次进 fastboot 先核对这个序列号，再对所有检测或启动命令使用 `fastboot -s 433a63de ...`。禁止使用未绑定序列号的 fastboot 命令。只读查询脚本见 `tools/fastboot-aries-getvar.sh`。
+同一主机还出现过另一台 `marble` 设备；它不是目标设备。Mi 2S 的正常 USB ADB 和 fastboot 序列号为 `433a63de`；ADB 有时枚举为已知占位 `0123456789ABCDEF`，经 [AGENTS.md §1](AGENTS.md#1-设备红线不可协商) 的硬件身份核验后可显式绑定它继续，不必仅因占位值拔插 USB。每次进 fastboot 仍核对并固定 `fastboot -s 433a63de ...`，先核 product=`MSM8960`。禁止未绑定 serial 的设备命令。只读查询脚本见 `tools/fastboot-aries-getvar.sh`。
 
 ## 源码与案例
 
@@ -126,7 +126,7 @@
 
 ## 当前可继续的工作
 
-1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
+1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
 2. **下一步主线**：dgt1 已完成受限时钟功能闭环。其后的原参数解析、VM 保护与追加页保留已合成独立 [vm1 候选](docs/aries-xnu-vm-bootstrap.md)，到 `800D8710` 一次集中验收；当前先做最终离线验收，再按已授权的 RAM-only 流程启动。原 decrementer 和 timer enable 尚未适配，终点早于其调用；不追加逐函数打点轮。dgt1 既有结论见 [专题](docs/aries-xnu-dgt-provider.md)。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
