@@ -377,3 +377,14 @@ Sending/Booting OKAY（0.214/0.016秒），新Android boot ID
 `ee3c1295-56b8-48be-8fcd-98698e808f4a`；aries/msm8960/MI 2S、三种serial433a63de、
 原kernel/完整cmdline与boot_completed=1全符。累计约56次，候选尚未dispatch；
 [专题记录](aries-xnu-printf-sctlr.md#同轮-stock-正对照通过)及原始日志已保存，无提权/分区写，不push。
+
+
+## prl3 单次 RAM dispatch：ABOOT 接受，26 行照片与恢复待核验
+
+stock核验提交 `17bfa48` 后，root复核boot ID `ee3c1295-56b8-48be-8fcd-98698e808f4a`
+及身份/完整cmdline，经绑定433a63de和MSM8960 product guard，仅RAM boot一次候选SHA
+`361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`。
+Sending/Booting OKAY（0.855/0.058秒，总计0.919秒），累计约57次。
+目前只有ABOOT接受证据，26行屏幕判读及用户手动恢复Android待核验；未判成功，不自动重发。
+[专题记录](aries-xnu-printf-sctlr.md#单次候选-ram-dispatchaboot-接受照片与恢复待核验)及
+原始dispatch/product/fastboot日志已保存，无提权/分区写，不push。

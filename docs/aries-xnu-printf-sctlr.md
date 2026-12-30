@@ -152,3 +152,16 @@ Sending/Booting OKAY（0.214/0.016秒），新Android boot ID
 累计约56次RAM boot；截至本节候选尚未dispatch。
 证据 `prl3-round-{initial-android,stock-dispatch,stock-android}.json` 和product/fastboot日志仅在out。
 恢复路径再次确认，无提权/分区写；本地提交，不push。
+
+
+## 单次候选 RAM dispatch：ABOOT 接受，照片与恢复待核验
+
+同轮stock核验提交 `17bfa48` 后，root再次核其Android boot ID
+`ee3c1295-56b8-48be-8fcd-98698e808f4a`、目标身份及完整cmdline，显式绑定433a63de，
+经MSM8960 product guard，仅RAM boot一次上述冻结候选SHA
+`361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`。
+Sending/Booting均OKAY（0.855/0.058秒，总计0.919秒），累计约57次RAM boot。
+当前只确认ABOOT接受镜像，尚未取得本轮26行照片、raw SCTLR或printf功能通过证据；
+用户手动恢复Android也待后续独立核验。不自动重复启动或发出重启命令。
+证据 `prl3-round-candidate-dispatch.json` 和绑定product/fastboot日志仅在out；
+无提权/分区写，提交保留本地，不push。

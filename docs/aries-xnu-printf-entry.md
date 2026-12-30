@@ -162,9 +162,12 @@ aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、完整cmdline与boot_c
 绑定product/fastboot日志仅在out。所有提交保留本地，不push。
 
 
-## 后续独立观测：prl3（尚未上机）
+## 后续独立观测：prl3（已启动，照片待核验）
 
 F前提与原FIQ链已完成有界离线审查；最后SCTLR写保留bit27，不是固定常量覆盖。
 后续[prl3](aries-xnu-printf-sctlr.md)仅保存既有post-MMU MRC结果并追加两报告行，
 原controller guard/28项功能PASS保持。它不能倒填本轮raw，也不凭NMFI位放行F0；
 实现、185项单测、36项联合正向/四项负向、30项产物检查和26行冻结判据见该专题。
+
+prl3同轮stock已通过，候选仅RAM boot一次且ABOOT接受；26行照片和手动恢复Android待核验，
+本轮raw SCTLR仍未知，不从dispatch结果放宽guard。
