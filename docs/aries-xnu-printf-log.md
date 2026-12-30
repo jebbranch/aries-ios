@@ -177,3 +177,19 @@ Sending/Booting OKAY（0.214/0.016 秒）；新 Android boot ID
 Vol Down + Power 进 fastboot、必要时扣电池；无提权或分区写入。
 证据 `prl1-round-{initial-android,stock-dispatch,stock-android}.json`
 及 product/fastboot 日志仅在本地 out。全部提交继续保留本地，不 push。
+
+## prl1 已单次 RAM dispatch，等待照片验收
+
+同轮 stock 核验提交 `5a9a66a` 后，root 再核实时 Android boot ID
+`11aaad24-66ff-47d5-ba36-e44da9f67e9f`、设备身份与完整 cmdline 未变，核候选及配对审计 SHA，
+显式绑定 `433a63de` 进入 fastboot，经 wrapper 核 `product=MSM8960`，
+仅 RAM boot 一次候选 SHA
+`97f7fcdb7ed21244bdf2f9546efa3389520c25a49dad54ecfecf19ba7189fd35`。
+Sending/Booting OKAY（0.855/0.057 秒，总计 0.918 秒）；累计约 53 次 RAM boot。
+这仅证明 ABOOT 接受并开始执行；截至本条没有本轮照片或设备端报告，
+尚未判定 printf/显示成功，也没有候选自行返回或用户手动恢复的新证据。
+候选冻结画面与 PASS 判据不变，不自动重复启动。
+证据 `prl1-round-candidate-dispatch.json`、product/fastboot 日志仅在 out。
+下一步核对完整来源标签、两行正文与 20 行报告，之后用户手动恢复 Android，
+再核新 boot ID、身份、原 kernel/完整 cmdline 与 boot_completed=1。
+无提权或分区写；提交继续保留本地，不 push。

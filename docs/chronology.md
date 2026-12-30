@@ -294,3 +294,14 @@ Sending/Booting OKAY（0.214/0.016 秒），新 Android boot ID
 `11aaad24-66ff-47d5-ba36-e44da9f67e9f`，身份、原 kernel/完整 cmdline、boot_completed=1 全符。
 累计约 52 次，prl1 候选尚未 dispatch；恢复路径已确认，无提权/分区写。
 详见 [prl1 专题](aries-xnu-printf-log.md)，证据仅在 out，提交保留本地不 push。
+
+## prl1 单次 RAM dispatch：ABOOT 接受，画面和恢复待核验
+
+stock 核验提交 `5a9a66a` 后，root 复核 boot ID `11aaad24-66ff-47d5-ba36-e44da9f67e9f`
+及身份/完整 cmdline，绑定 `433a63de`，经 MSM8960 product guard，
+仅 RAM boot 一次候选 SHA
+`97f7fcdb7ed21244bdf2f9546efa3389520c25a49dad54ecfecf19ba7189fd35`。
+Sending/Booting OKAY（0.855/0.057 秒，总计 0.918 秒），累计约 53 次 RAM boot。
+当前只有 ABOOT 接受证据，照片 23 行与手动恢复 Android 均待核验；未判成功。
+不自动重复启动；本轮无提权/分区写，提交保留本地不 push。
+详见 [prl1 专题](aries-xnu-printf-log.md)，原始 dispatch/product/fastboot 日志仅在 out。
