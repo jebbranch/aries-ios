@@ -283,3 +283,14 @@ SP/LR、R4–R8/R10–R11、D0–D31/FPSCR/FPEXC与IRQ/FIQ mask/mode恢复；R9�
 本步尚无设备操作/dispatch，累计RAM boot仍约51次。最近Android恢复boot ID仍仅引用归档
 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。prl1是适配层主动显示，
 不改变自然日志未证明、P2早期入口或irq3原guard结论；用户要求全部保留本地，未push。
+
+## prl1 同轮 stock 正对照：Android 核验通过
+
+实现/冻结判据提交 `ed2c9f2` 后，root 显式绑定 `433a63de`，
+核 aries/msm8960/MI 2S 与三种 serial；经 MSM8960 product guard，
+仅 RAM boot 一次 stock SHA
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016 秒），新 Android boot ID
+`11aaad24-66ff-47d5-ba36-e44da9f67e9f`，身份、原 kernel/完整 cmdline、boot_completed=1 全符。
+累计约 52 次，prl1 候选尚未 dispatch；恢复路径已确认，无提权/分区写。
+详见 [prl1 专题](aries-xnu-printf-log.md)，证据仅在 out，提交保留本地不 push。

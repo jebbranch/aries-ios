@@ -162,3 +162,18 @@ CP/计数器/ATS 与既有 IT workaround 需要明示。最终设备轮次需先
 
 本候选尚未证明自然启动日志、滚屏、映像内一般 printf caller、任意 format/varargs、
 完整 `arm_init`、Aries ADT、IRQ/decrementer、驱动或用户态；项目阶段仍为 P2。
+
+## 同轮 stock 正对照通过，候选待启动
+
+实现、联合审计与冻结判据提交 `ed2c9f2` 后，root 独占设备，
+只读核验初始 Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，
+transport/ro.serialno/boot serial 均 `433a63de`，aries/msm8960/MI 2S。
+显式绑定该 serial 进入 fastboot，经 wrapper 核 `product=MSM8960`，
+仅 RAM boot 一次固定 stock，SHA
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016 秒）；新 Android boot ID
+`11aaad24-66ff-47d5-ba36-e44da9f67e9f`，设备身份、原 kernel、完整 cmdline 与 boot_completed=1 全部通过。
+累计约 52 次 RAM boot；本条尚未 dispatch prl1。恢复路径仍为长按电源、
+Vol Down + Power 进 fastboot、必要时扣电池；无提权或分区写入。
+证据 `prl1-round-{initial-android,stock-dispatch,stock-android}.json`
+及 product/fastboot 日志仅在本地 out。全部提交继续保留本地，不 push。
