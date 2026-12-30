@@ -155,8 +155,9 @@
 独立只读 controller 在 F=0 时读到 `MPIDR=80000000`、`THREAD=804090F0` 和 `FPEXC=40000000`，
 三个计数与锁均为零。上机前 251 项单测、19 项产物检查、14 组主机重放和 281 个边界的合成捕获检查通过。
 
-下一步先解决日志回调和终止观察器共用 `813F8100` 的冲突，再离线核对日志写入期间的 FIQ 处理。
-现有回调两字匹配只能确认补丁内容。rf1 未调用 printf 或 INIT，保留原 F guard。
+[离线对照](docs/aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)确认代码与数据均有重叠。
+在 rf1 中，旧日志回调目标 `813F8100` 落在观察器内部。沿用旧 INIT 还会覆盖窗口开关和全部 23 个采样字段。
+下一步须隔离两者的代码和数据，核对日志写入期间的 FIQ 处理。rf1 未调用 printf 或 INIT，保留原 F guard。
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
 2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过。后续[prl3](docs/aries-xnu-printf-sctlr.md)已完成F前提有界审查及既有post-MMU SCTLR采样候选，185项单测、36项联合正向/四项负向和30项产物检查通过；冻结26行诊断，原guard保持；同轮stock已通过，候选仅RAM boot一次；真机26行诊断自洽，post-MMU raw SCTLR=30C5787D、本次NMFI bit27=0，入口仍F0/stage2、printf未调用。用户手动恢复Android已核验通过。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。

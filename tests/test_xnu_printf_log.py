@@ -2,7 +2,7 @@
 
 The printf/FLUSH entries are explicit mocks, so these tests prove controller
 behavior rather than the native wrapper, raster output or hardware refresh.
-One case executes real INIT to verify the live final framebuffer page guard.
+Real INIT cases check the framebuffer boundary and logger data-page writes.
 """
 from pathlib import Path
 import hashlib
@@ -17,9 +17,12 @@ from unicorn.arm_const import *
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from build_kernel_entry_probe import assemble
+from build_printf_readiness_probe import observer_manifest, observer_pages
 from test_xnu_exception import clang_path
 import early_log as elog
 import printf_log as plog
+import fiq_window as fw
+import printf_readiness as rd
 
 RETURN, STACK, THREAD = 0x82010000, 0x803E2000, 0x82100000
 FB, FB_BYTES = 0x90000000, 0x2A3000
@@ -335,6 +338,43 @@ class PrintfLogControllerTests(unittest.TestCase):
         self.assertEqual(bytes(machine.mem_read(FB, 0x2A2000)), bytes(0x2A2000))
         self.assertEqual(bytes(machine.mem_read(0x902A2000, 0x1000)), scratch)
         self.assertEqual(bytes(machine.mem_read(STACK, 64)), frame)
+
+    def test_rf1_callback_target_is_inside_capture_not_a_logger_entry(self):
+        code, templates = observer_pages(clang_path())
+        layout = observer_manifest(code, templates)["code_ranges"]
+        start, size = layout["capture"]
+        self.assertEqual(elog.INIT, start)
+        self.assertTrue(start < elog.PUTC < start + size)
+        self.assertEqual(elog.FLUSH, layout["finish"][0])
+        offset = elog.PUTC - fw.VA
+        decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM)
+        target = next(decoder.disasm(code[offset:offset+4], elog.PUTC))
+        self.assertEqual((target.mnemonic, target.op_str), ("bne", f"#{fw.FAILURE:#x}"))
+        self.assertEqual(next(i.mnemonic for i in self.log_instructions if i.address == elog.PUTC), "push")
+
+    def test_logger_init_would_overwrite_rf1_gate_and_snapshot_even_with_separate_code(self):
+        # Run the logger alone, with sentinels at rf1's addresses. The actual
+        # rf1 image contains an observer in place of INIT and never calls it.
+        machine, calls, writes, _ = self.machine(real_init=True)
+        machine.mem_write(elog.DATA, b"\xA5" * 0x1000)
+        self.put(machine, fw.GATE, fw.ARMED)
+        snapshot = struct.pack(f"<{rd.RECORD_WORDS}I", *range(1, rd.RECORD_WORDS + 1))
+        machine.mem_write(rd.STATE, snapshot)
+        scratch = bytes(machine.mem_read(fw.RECORD, fw.STACK_TOP - fw.RECORD))
+        machine.reg_write(UC_ARM_REG_CPSR, 0x600001D3)
+        machine.reg_write(UC_ARM_REG_SP, STACK)
+        machine.reg_write(UC_ARM_REG_LR, RETURN)
+        machine.emu_start(elog.INIT, RETURN, count=3_000_000)
+        self.assertEqual(machine.reg_read(UC_ARM_REG_PC), RETURN)
+        self.assertEqual(calls, ["init"])
+        data_writes = [(addr, size, value) for addr, size, value in writes
+                       if elog.DATA <= addr < elog.DATA + 0x1000]
+        self.assertEqual(data_writes, [(elog.DATA + off, 4, 0) for off in range(0, 0x1000, 4)]
+                         + [(elog.DATA, 4, 0x31474F4C)])
+        self.assertEqual(self.word(machine, fw.GATE), 0x31474F4C)
+        self.assertEqual(rd.STATE, plog.STATE)
+        self.assertEqual(bytes(machine.mem_read(rd.STATE, rd.RECORD_SIZE)), bytes(rd.RECORD_SIZE))
+        self.assertEqual(bytes(machine.mem_read(fw.RECORD, len(scratch))), scratch)
 
     def diagnostic_record(self, machine, stack=STACK):
         return struct.unpack("<4I", machine.mem_read(stack - plog.ENTRY_DIAGNOSTICS_STACK_OFFSET,

@@ -165,6 +165,7 @@ fastboot -s 433a63de boot <out.img>
 - **FIQ离线模型边界**：host1仅在独立主机fixture验证banked raw捕获、无栈及有限写集，未接builder/高向量，模拟地址不是设备分配。普通latch不能保证首次事件或SMP独占，完成cookie也不能代替全部字段与写集检查；合成重入拒绝不证明硬件FIQ投递/嵌套安全，不放宽printf F guard。见[host1专题](docs/aries-xnu-fiq-capture-model.md)。
 
 - **rf1 前提采样边界**：真机 32 行 RETURN 与本次采样前提均通过，两者须分开判读。独立 F0 只读 controller 未调用 printf/INIT，旧 guard 保留。此模式 `813F8100` 已属于 terminal observer，callback 两字只核既有 patch，不证明后端可调用。屏幕 SP 是 arm 前采样，完整上下文恢复依赖固定路径与联合重放，不能当作返回后 live SP 的独立测量。见 [rf1专题](docs/aries-xnu-printf-readiness.md)。
+- **日志与观察器不能直接共用布局**。旧日志 INIT 会清零整个 `[813FA000,813FB000)` 并写入 MAGIC，覆盖 rf1 的 gate 和采样区。保留 framebuffer 末页不能保护这两个区域。合并前须分别核对代码入口和可写数据的归属。见[离线对照](docs/aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)。
 
 ## 6. 环境与工具
 

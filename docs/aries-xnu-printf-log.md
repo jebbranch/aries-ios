@@ -58,9 +58,11 @@ controller 自身另外保存 328 字节，包含完整 GPR/CPSR/SP/LR、D0–D3
 VM 随后恢复原 64 字节帧，在 `vm_printf_restored` 检查点后进入报告页，不执行
 `800D8714` 的 idle/vector 设置或后续 CNTV enable。
 
-logger INIT 只清 `[90000000,902A2000)`，保留整个最后 framebuffer 页中的 VM 状态、
-异常记录及报告栈。controller 状态位于 `813FA040..813FA0BF`，不与 `813FA100`
-开始的 transcript 重叠。源码、模块 ABI 与字段完整列表见 `tools/printf_log.py`。
+logger INIT 先清零数据页 `[813FA000,813FB000)` 并写入 MAGIC，随后清零 framebuffer 的
+`[90000000,902A2000)`，保留最后一页中的 VM 状态、异常记录及报告栈。
+controller 在 INIT 返回后重建 `813FA040..813FA0BF` 的状态，与 `813FA100` 开始的
+transcript 分开。该数据页与后续 [rf1 的 gate 和快照](aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)
+重叠，两套布局不能直接合并。源码、模块 ABI 与字段完整列表见 `tools/printf_log.py`。
 
 ## 原代码与输出来源
 
