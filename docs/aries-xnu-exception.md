@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，尚未上机**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。本轮没有操作设备，累计仍约 34 次 RAM boot，异常候选已发起 3 次；最近手动恢复的身份及启动完成已在 exc2 轮核验，本轮未刷新设备状态。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，尚未上机**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮已启动一次 stock RAM 正对照，ABOOT 接受，Android 自报待核验；累计约 35 次 RAM boot，异常候选仍已发起 3 次，und3/exc3 尚未启动。
 
 ## und3/exc3 下一轮候选与九行冻结判据
 
@@ -252,3 +252,12 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 下一轮最小观测：在现有 panic reporter 展示其 frame 中已保存的原始 r1/r2，并冻结这两个八位值的独立保存/格式化判据；先用合成的不同数值及完整异常自测离线验证，再按同轮 stock/UDF gate 进行 RAM-only 真机测试。保持本次 timebase 输入与失败分支不变，不追加逐调用屏幕停点。拿到实参后再决定如何补齐经过板级依据核对的 clock/ADT 初始化。
 
 用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
+
+
+## und3/exc3 上机轮：stock 已接受，Android 自报待核验
+
+用户确认“现在可以看屏幕”后，仅用 `adb -s 433a63de` 核对初始 Android：`aries`、两种 serial 均 `433a63de`、boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。该初始 ID 与上轮手动恢复一致，未把它当作本轮 stock 新 ID。初始证据 `out/boot-probe/exception-v3-round-initial-android.json`。
+
+本地 60 项 preflight、两镜像 hash/逐字节审计和九行冻结判据已完成并提交；远端 `230f1d4` 的 CI 也已 success。再次 inspect stock 并核对 SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` 后，执行 `adb -s 433a63de reboot bootloader`，由 `bash tools/fastboot-aries-getvar.sh product` 核验 `MSM8960`，仅执行一次 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`；Sending/Booting 均 OKAY。日志 `out/boot-probe/exception-v3-round-stock-fastboot.log`，dispatch 摘要 `out/boot-probe/exception-v3-round-stock-dispatch.json`。累计约 35 次 RAM boot。
+
+当前仅确认 ABOOT 接受 stock，Android 新 boot ID、身份及启动完成待核验；不启动 und3/exc3，不以屏幕或 OKAY 替代 stock 自报。恢复方式仍为长按电源、音量下＋电源进 fastboot、音量上＋电源进 recovery，必要时扣电池；本轮无提权或分区写入命令。
