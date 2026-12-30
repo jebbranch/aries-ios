@@ -632,3 +632,18 @@ Android 新 boot ID 为 `705f381c-3e2a-4f9b-8dfc-3a7c4d10494f`。
 设备身份、transport 和各 serial、完整 cmdline、内核 `3.4.113-perf-gd0a163f`
 及 `sys.boot_completed=1` 全部通过。证据保存在本地 `out/boot-probe/rf1-round-stock-*`。
 本条只记录正对照，候选尚未发送。
+
+## rf1 单次候选通过真机 32 行判据
+
+正对照记录 `42cc2be` 后，核对 stock boot ID `705f381c-3e2a-4f9b-8dfc-3a7c4d10494f`、
+目标身份和完整 cmdline。执行 `adb -s 433a63de reboot bootloader`，经
+`tools/fastboot-aries-getvar.sh product` 确认 `MSM8960`，仅执行一次
+`fastboot -s 433a63de boot out/boot-probe/aries-xnu-read-rf1.img`。
+镜像 SHA-256 为 `d377b1331ef4f81524763448db6b88342d660fb64d9879edb84239f48203c899`，
+Sending 和 Booting 分别为 0.855 秒和 0.058 秒，均返回 OKAY。累计约 63 次 RAM boot。
+
+用户照片 SHA-256 为 `6ca495fa1354cd8133a76e33ef8276b5224eaf19d3a7258525cfbf4c3667f940`。
+本地 `rf1-round-photo.json` 和候选发送记录绑定同一镜像 SHA 及同一 stock boot ID。
+[完整 32 行转录和判读](aries-xnu-printf-readiness.md#真机照片与判读)均符合冻结判据。
+观察器正常结束，`ERROR=0`、`DONE=31524459`，本轮采样前提全部通过。
+仍停在 `800D8710`，未调用 printf 或 INIT，未验证硬件 FIQ。

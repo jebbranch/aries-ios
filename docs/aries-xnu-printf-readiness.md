@@ -255,3 +255,57 @@ python3 tools/audit_xnu_printf_readiness.py firmware/extracted/kernelcache.iphon
 实现 `1998059` 对应的 stock 正对照已通过。第 62 次 RAM boot 后，Android 新 boot ID
 为 `705f381c-3e2a-4f9b-8dfc-3a7c4d10494f`。核对了目标身份、原内核、完整启动参数和
 `sys.boot_completed=1`。命令和执行时间见[逐轮记录](chronology.md)。
+
+### 真机照片与判读
+
+同轮 stock 通过后，`aries.xnu_read=rf1` 仅启动一次。照片及发送记录对应上文冻结的最终候选。
+以下为照片逐行转录，原图摘要与候选 SHA-256 见[逐轮记录](chronology.md#rf1-单次候选通过真机-32-行判据)。
+
+```text
+RF1 RETURN
+VM1:    00000000
+VMSTATE:00000008
+PC:     800D8710
+PRE:    60000193
+SP:     803E6F00
+E CPSR: 60000193
+CPSR:   00000000
+SPSR:   00000000
+LR:     00000000
+R0:     00000000
+R1:     00000000
+R2:     00000000
+MPIDR:  80000000
+THREAD: 804090F0
+TCOUNT: 00000000
+PCOUNT: 00000000
+OSCOUNT:00000000
+LOCK:   00000000
+CB0:    F000F8DF
+CB1:    813F8100
+FPEXC:  40000000
+ERROR:  00000000
+ADDR:   00000000
+ACT:    00000000
+EXP:    00000000
+DONE:   31524459
+GATE:   00000000
+CAN A:  A55A3CC3
+CAN B:  5AA5C33C
+STATE:  00000004
+COMMIT: 31574652
+```
+
+**观察器正常结束。** 标题与 VM 端点符合预期，PRE 和 E CPSR 逐位相同且低八位为 `93`。
+窗口开始时的 SP 符合预期且八字节对齐。六个 raw 字段、GATE、两个 canary、STATE 和 COMMIT
+均通过判据。空 raw 记录不能证明没有发生硬件 FIQ。
+
+**本次采样的前提全部通过。** MPIDR 低八位为零，线程地址在允许范围内且四字节对齐，
+三个计数和锁均为零，回调补丁两字匹配，FPEXC.EN 为 1。
+ERROR、ADDR、ACT、EXP 均为零，DONE 为完成值。屏幕没有单独显示全部 22 个判定的输入，
+其余条件依靠固定代码的检查顺序和完成路径判读。
+
+与上机前 F0 主机报告相比，只有 SP（主机 `803E1F40`）和 MPIDR（主机 `00000000`）不同。
+真机 SP 来自窗口开始时的采样，MPIDR 按冻结掩码判定，两项均通过。未更改判据。
+本轮没有执行旧 controller、printf、INIT 或日志回调，`813F8100` 仍属于观察器。
+本次读数无法证明计数和锁长期稳定，也不支持放宽原 F guard。
