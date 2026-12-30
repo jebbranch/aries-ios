@@ -93,6 +93,7 @@ CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
 CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
 BOARD_CLOCK_MARKER = "aries.xnu_clock=irq3"
 PANIC_LOG_MARKER = "aries.xnu_log=plg1"
+PRINTF_LOG_MARKER = "aries.xnu_log=prl1"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
@@ -145,7 +146,10 @@ def console_input_marker(
     vm_bootstrap: bool = False,
     board_clock: bool = False,
     panic_log: bool = False,
+    printf_log: bool = False,
 ) -> str:
+    if printf_log:
+        return PRINTF_LOG_MARKER
     if panic_log:
         return PANIC_LOG_MARKER
     if board_clock:
@@ -433,7 +437,16 @@ def build(
     vm_bootstrap: bool = False,
     board_clock: bool = False,
     panic_log: bool = False,
+    printf_log: bool = False,
 ) -> tuple[bytes, dict]:
+    if printf_log:
+        if not (console and exception_report and exception_registers
+                and vm_bootstrap and dgt_clock_provider):
+            raise ValueError("printf log requires --xnu-console, --xnu-exception-report, "
+                             "--exception-registers, --vm-bootstrap and --dgt-clock-provider")
+        if any((board_clock, panic_log, generic_timer_probe, exception_self_test,
+                arm_init_progress, arm_init_cpu_state)):
+            raise ValueError("printf log cannot combine with another diagnostic/progress mode")
     if panic_log:
         if not (console and exception_report and exception_registers):
             raise ValueError("panic log requires --xnu-console, --xnu-exception-report and --exception-registers")
@@ -487,7 +500,8 @@ def build(
             clang, {**({"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {}),
                     **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
                     **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
-                    **({"XNU_PANIC_LOG": 1} if panic_log else {})},
+                    **({"XNU_PANIC_LOG": 1} if panic_log else {}),
+                    **({"XNU_PRINTF_LOG": 1} if printf_log else {})},
             EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
@@ -513,10 +527,56 @@ def build(
     if vm_bootstrap:
         vm_defs = ({"XNU_BOARD_CLOCK": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                     "XNU_SHIM_RESERVED_BYTES": 0x8000} if board_clock else {})
+        if printf_log:
+            vm_defs = {"XNU_PRINTF_LOG": 1, "XNU_SHIM_CODE_END": 0x813FA000,
+                       "XNU_SHIM_RESERVED_BYTES": 0x8000}
         vm_page = assemble(clang, vm_defs, vm.SOURCE, section=vm.SECTION)
         payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
+        if printf_log:
+            descriptions = {
+                0x800D73F4: "prebuild six appended ROX and two RW/XN pages with the original page-granular helper; replay MOVW",
+                0x800D7AE8: "exclude the eight reserved shim pages from tail RWNX; replay LDR and add 0x8000",
+                0x800D8710: "validate fixed-input VM state, actively call original literal _printf and halt before later arm_init",
+            }
+            for item in extra_patches:
+                if item["vm_address"] in descriptions:
+                    item["kind"] = descriptions[item["vm_address"]]
         patches = (*patches, *extra_patches)
-    board_manifest = log_manifest = panic_log_manifest = None
+    board_manifest = log_manifest = panic_log_manifest = printf_log_manifest = None
+    if printf_log:
+        import printf_log as prlog
+        import printf_report as prep
+        control_page = assemble(clang, {}, prlog.SOURCE, section=prlog.SECTION)
+        report_page = assemble(clang, {}, prep.SOURCE, section=prep.SECTION)
+        log_page = assemble(clang, {"XNU_PRINTF_LOG": 1}, elog.SOURCE, section=elog.SECTION)
+        if (len(payload) != prlog.VA - (VIRT_BASE + PAGE)
+                or prep.VA != prlog.VA + PAGE or elog.VA != prep.VA + PAGE
+                or any(len(page) != PAGE for page in (control_page, report_page, log_page))):
+            raise ValueError("printf log control, report and logger pages must follow the pinned VM page")
+        payload, log_patches = prlog.patch_sink(payload)
+        payload += control_page + report_page + log_page + bytes(0x3000)
+        patches = (*patches, *log_patches)
+        printf_log_manifest = prlog.manifest(control_page)
+        printf_log_manifest.update({
+            "report": prep.manifest(report_page),
+            "code_rox_va": ["0x813f4000", "0x813fa000"],
+            "data_rwnx_va": ["0x813fa000", "0x813fc000"],
+            "reserved_end_pa": "0x853fc000",
+            "call_origin": "adapter actively calls original _printf with fixed literal _version; out-of-image shim caller",
+            "natural_boot_log": False,
+            "continues_arm_init": False,
+        })
+        log_manifest = elog.manifest(log_page)
+        log_manifest.update({
+            "original_sink": hex(prlog.HOOK),
+            "callback_contract": "original _printf callback entry replaced by bounded screen PUTC; active fixed-literal invocation only",
+            "original_sink_side_effects": "original console/serial side effects replaced in this bounded early candidate",
+            "init_clear_bytes": "0x2a2000",
+            "preserved_framebuffer_scratch_page": ["0x902a2000", "0x902a3000"],
+            "not_validated": ["real panel output in this candidate", "natural startup log reachability",
+                              "ordinary in-image caller OS-log encoding paths", "general printf formatting",
+                              "SMP, IRQ/FIQ output or complete console semantics"],
+        })
     if panic_log:
         import panic_log as plog
         plog.validate_source(payload)
@@ -556,7 +616,7 @@ def build(
     clock_manifest = dgt.manifest(dgt_page) if dgt_page is not None else None
     if vm_bootstrap:
         clock_manifest.update({
-            "marker": BOARD_CLOCK_MARKER if board_clock else vm.MARKER,
+            "marker": PRINTF_LOG_MARKER if printf_log else (BOARD_CLOCK_MARKER if board_clock else vm.MARKER),
             "continues_after_helper_validation": True,
             "success_scope": "intermediate STATE=6/READS=3 at helper validation; later VM code may call clockread again",
         })
@@ -568,6 +628,17 @@ def build(
                             "preserved_rox_pa": ["0x853f4000", "0x853fa000"],
                             "reserved_rwnx_va": ["0x813fa000", "0x813fc000"],
                             "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before board initialization"})
+    if printf_log:
+        vm_manifest.update({
+            "marker": PRINTF_LOG_MARKER,
+            "endpoint": "0x800d8710 checked, then bounded active literal _printf and terminal report",
+            "continues_after_vm_checks": True,
+            "continues_arm_init": False,
+            "preserved_rox_va": ["0x813f4000", "0x813fa000"],
+            "preserved_rox_pa": ["0x853f4000", "0x853fa000"],
+            "reserved_rwnx_va": ["0x813fa000", "0x813fc000"],
+            "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before the active literal printf controller; no later arm_init continuation",
+        })
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -720,6 +791,14 @@ def build(
                 "the fixed original format and captured register arguments pass through __doprnt_log "
                 "and the screen sink, then the original nine-line report halts; no GIC/DGT/VM continuation"
             )
+        if printf_log:
+            screen_lines = ["ARIES source label, actively requested original XNU version, and concentrated printf report"]
+            screen_meaning = (
+                "fixed-input VM validation stops at 0x800d8710; an out-of-image shim caller actively calls "
+                "original _printf with the fixed percent-free _version literal through the real printf callback "
+                "entry replaced by the screen sink; original gate=0 OS-log path returns before the terminal report; "
+                "this is not a naturally reached startup log or continuation into later arm_init/GIC/IRQ setup"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -734,6 +813,7 @@ def build(
                     "dgt_clock_provider": dgt_clock_provider,
                     "vm_bootstrap": vm_bootstrap,
                     "board_clock": board_clock,
+                    **({"printf_log": True} if printf_log else {}),
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -787,6 +867,7 @@ def build(
             vm_bootstrap,
             board_clock,
             panic_log,
+            printf_log,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -804,6 +885,7 @@ def build(
         vm_bootstrap,
         board_clock,
         panic_log,
+        printf_log,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -853,6 +935,7 @@ def build(
             "board_clock": board_manifest,
             "early_log": log_manifest,
             "panic_log": panic_log_manifest,
+            **({"printf_log": printf_log_manifest} if printf_log else {}),
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -916,6 +999,8 @@ def main() -> None:
                         help="CPU0 DGT decrementer/IRQ and early log candidate; requires --vm-bootstrap")
     parser.add_argument("--panic-log", action="store_true",
                         help="render the captured fixed timebase panic through original __doprnt_log; requires register rows")
+    parser.add_argument("--printf-log", action="store_true",
+                        help="after fixed-input VM checks, actively call original _printf with a literal and halt; requires VM/DGT and register rows")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -934,6 +1019,7 @@ def main() -> None:
             vm_bootstrap=args.vm_bootstrap,
             board_clock=args.board_clock,
             panic_log=args.panic_log,
+            printf_log=args.printf_log,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

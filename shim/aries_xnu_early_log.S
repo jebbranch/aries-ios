@@ -59,9 +59,9 @@ log_init:
         load32  r0, MAGIC
         str     r0, [r4]
         load32  r0, FB
-#ifdef XNU_PANIC_LOG
-        /* Capture record, emergency frame and current stack occupy the final
-         * framebuffer page. The panic-only mode must preserve that page. */
+#if defined(XNU_PANIC_LOG) || defined(XNU_PRINTF_LOG)
+        /* Capture/VM state and emergency/report stacks occupy the final
+         * framebuffer page. Both bounded logging modes preserve that page. */
         load32  r2, 0x2a2000
 #else
         load32  r2, 2764800

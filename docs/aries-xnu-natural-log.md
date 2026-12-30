@@ -5,6 +5,10 @@
 主机已完成受限调用者的原console+OS-log联合literal返回，见本页后续章节；
 真机功能已通过边界仍是vm1的 `800D8710`。
 
+后续 [prl1 独立候选](aries-xnu-printf-log.md) 已将适配层主动调用原 printf、实际 screen
+callback 与原 gate=0 OS-log 在同一最终镜像实例中联合验收；27 项正向及两项禁用负向通过。
+该候选有明确来源标签和终止报告，尚未真机验收，不改变本页“自然调用点尚未证明”的结论。
+
 ## 固定输入与直接入口观测
 
 kernelcache为iPhone5,1 / iOS 10.3.4 / 14G61，SHA-256：

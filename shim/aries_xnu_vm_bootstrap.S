@@ -33,7 +33,7 @@ vm_prebuild:
         mov     r3, #2                @ Same APX=2 as the kernel ROX helper.
         load32  r12, 0x800d8a27
         blx     r12
-#ifdef XNU_BOARD_CLOCK
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
         @ Give scratch/IRQ stack explicit privileged RW, execute-never pages.
         mov     r0, #1
         str     r0, [sp]
@@ -62,13 +62,13 @@ vm_tail_start:
 
         .org 0x400
 vm_complete:
-#ifdef XNU_BOARD_CLOCK
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
         push    {r0-r12, lr}
         mrs     r0, cpsr
         push    {r0, r1}
 #endif
         cpsid   aif
-#ifndef XNU_BOARD_CLOCK
+#if !defined(XNU_BOARD_CLOCK) && !defined(XNU_PRINTF_LOG)
         load32  sp, DATA + 0x900
 #endif
         load32  r4, DATA
@@ -121,7 +121,7 @@ vm_complete:
         cmp     r0, r1
         bne     vm_bad_pte
 
-#ifdef XNU_BOARD_CLOCK
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
         @ Six executable pages and two separate writable/XN data pages.
         @ Separate scratch pages were explicitly built writable/XN above.
         .macro extra_pte offset, expected
@@ -229,6 +229,19 @@ vm_complete:
         mov     r0, #1                @ Displaced original MOV.W; preserve flags.
         ldr     pc, [pc, #-4]
         .word   0x800d8715
+#elif defined(XNU_PRINTF_LOG)
+        @ The original frame was captured before CPSID or a stack change.
+        @ The controller invokes one fixed version printf, then returns here.
+        mov     r0, sp
+        load32  r12, 0x813f6000
+        blx     r12
+        pop     {r0, r1}
+        msr     cpsr_cxsf, r0
+        pop     {r0-r12, lr}
+vm_printf_restored:
+        @ No continuation into idle, CNTV enable, GIC, or later arm_init.
+        ldr     pc, [pc, #-4]
+        .word   0x813f7000
 #else
         b       vm_report
 #endif
@@ -255,6 +268,11 @@ vm_fail:
 
         .org 0xa00
 vm_report:
+#ifdef XNU_PRINTF_LOG
+        @ A failed VM guard must never invoke the printf controller.
+        ldr     pc, [pc, #-4]
+        .word   0x813f7000
+#endif
         cpsid   aif
         load32  sp, DATA + 0x900
         load32  r6, CODE + 0xc00

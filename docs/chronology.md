@@ -256,3 +256,30 @@ SP/LR、R4–R8/R10–R11、D0–D31/FPSCR/FPEXC与IRQ/FIQ mask/mode恢复；R9�
 最近Android恢复boot ID仍为归档 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。
 磁盘满期间仅删除3份经SHA确认逐字节相同的可再生构建副本，固定原图、固件、报告均保留；
 另一份hash不等的副本原样保留。用户指定全部保留本地，未push。
+
+
+## prl1离线候选：原printf、屏幕回调与原OS-log联合通过
+
+基线 `a39454b` 后实现独立 `aries.xnu_log=prl1`，不启board/GIC，不续行后续arm_init。
+候选SHA-256 `97f7fcdb7ed21244bdf2f9546efa3389520c25a49dad54ecfecf19ba7189fd35`，
+27,887,616字节；原stock/kernelcache输入固定不变。独立复建逐字节相同，35项产物检查、
+171项单测、Python/bash语法、ARMv7编译/反汇编/无relocation及固定kernelcache审计通过。
+旧vm1/plg1/irq3重建各自与冻结镜像字节完全相同。仅新模式保留六ROX和两RW/XN页。
+
+最终镜像单实例从原Thumb `800D6151` 经原VM、controller、原printf/formatter、
+实际screen callback与原gate=0 OS-log至终止报告 `813F7138`；27/27正向检查通过，
+3,830,567条执行指令，原printf实测R0=`8039142C`、LR=`813F62A4`，
+两个callback各103字节、msgbuf103笔单字节写入，PRL1=4/PASS=1。
+正文两行、独立来源标签与20行报告的整屏像素匹配参考；controller最深栈1496字节，
+完整约定现场、8KiB预算/canary、scratch/代码页、DGT和四对显示刷新序列均符。
+禁用实际PUTC/禁用controller的主机内存变异分别得到status87/0且PASS=0并到达报告，
+九项CLI输入覆盖保护通过。判据与模型边界完整记在[prl1专题](aries-xnu-printf-log.md)。
+
+联调纠正了veneer后保存帧的A32 CPSR判据（93，不能要求原Thumb的B3）；
+独立review发现原报告标签Y缺字，改用已有字形标签，并新增非空字符实际字形检查。
+一次构建CLI输出未同步配对manifest被SHA门正确拒绝，随后重新构建并核配对；
+不把这些临时构建或拒绝记录当设备失败。全套最终检查均针对上述97f7镜像。
+
+本步尚无设备操作/dispatch，累计RAM boot仍约51次。最近Android恢复boot ID仍仅引用归档
+`0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。prl1是适配层主动显示，
+不改变自然日志未证明、P2早期入口或irq3原guard结论；用户要求全部保留本地，未push。
