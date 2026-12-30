@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；无注入 exc2 已捕获真实 PANIC；用户正在手动恢复，caller 正在离线核对**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 34 次 RAM boot，异常候选已发起 3 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；无注入 exc2 已捕获真实 PANIC；手动恢复后的身份及启动完成已核验，caller 已定位为 timebase constant 校验失败分支**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 34 次 RAM boot，异常候选已发起 3 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -152,10 +152,10 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 
 有界轮询未取得 `433a63de` 的 Android 自报；用户确认手机显示 Android 开机动画或系统界面。以显式绑定序列号的 `adb -s 433a63de devices -l` 只读清单可见 `product:mk_aries model:MI_2S device:aries` 当前使用占位序列号 `0123456789ABCDEF`。没有向该占位序列号发送 shell/reboot 命令，没有改用另一台设备，也没有重发 RAM boot。历史入口 v2 记录过拔插 USB 后恢复序列号的同类现象，见 [入口探针记录](aries-xnu-entry-probe.md)。
 
-用户确认重新插拔 Mi 2S USB 后，`adb -s 433a63de` 恢复；设备自报 `aries`、两种 serial 均 `433a63de`、新 boot ID `49368d25-6659-484f-962f-3953d855c36e`、`sys.boot_completed=1`、内核 `3.4.113-perf-gd0a163f`，cmdline 含 `androidboot.serialno=433a63de`。结构化证据为 `out/boot-probe/exception-v2-resume-stock-android.json`。这次未重启、未重发镜像，只恢复 USB 连接。**本轮 stock 对照通过；用户已确认可观察 und2，候选待启动。exc2 未启动。**
+用户确认重新插拔 Mi 2S USB 后，`adb -s 433a63de` 恢复；设备自报 `aries`、两种 serial 均 `433a63de`、新 boot ID `49368d25-6659-484f-962f-3953d855c36e`、`sys.boot_completed=1`、内核 `3.4.113-perf-gd0a163f`，cmdline 含 `androidboot.serialno=433a63de`。结构化证据为 `out/boot-probe/exception-v2-resume-stock-android.json`。这次未重启、未重发镜像，只恢复 USB 连接。该阶段 stock 对照通过、用户已确认可观察 und2，随后按下文执行候选。
 
 
-随后再次核对 und2 SHA-256、同一 stock boot ID 与设备身份，通过 `adb -s 433a63de reboot bootloader` 进入 fastboot，再用只读 wrapper 确认 `MSM8960`，执行 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und2.img`。Sending/Booting 均 OKAY，日志 `out/boot-probe/exception-v2-resume-und2-fastboot.log`；累计约 33 次 RAM boot。**当前仅证明 ABOOT 接受候选；等待用户抄录六行，不判定自测通过，不启动 exc2，不自动重启。**
+随后再次核对 und2 SHA-256、同一 stock boot ID 与设备身份，通过 `adb -s 433a63de reboot bootloader` 进入 fastboot，再用只读 wrapper 确认 `MSM8960`，执行 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und2.img`。Sending/Booting 均 OKAY，日志 `out/boot-probe/exception-v2-resume-und2-fastboot.log`；累计约 33 次 RAM boot。该次启动当时只有 ABOOT 接受证据；下文另记实际六行及自测判定。
 
 
 用户抄录 `pre 80000193,pc84000574,84000578,cpsr193 剩下俩na`；追问第四行完整八位是否 `80000193` 后，用户确认“是”。六行合并记录如下：
@@ -171,7 +171,7 @@ FAR: N/A
 
 **und2 全部六行满足上机前冻结判据，自测通过。** PRE 与异常 SPSR 来自独立路径，实测逐位相等；这验证本次故意 A32 UDF 的捕获/显示，不追溯修改 und1 固定全值判据未通过的结论，也不判定 F 位受控原因。原始抄录和补充确认保存在 `out/boot-probe/exception-v2-resume-und2-observation.json`。
 
-用户随后确认“正在重启，稍等”。当前只等待手动恢复后的 `433a63de` / `aries`、新 boot ID 及 `sys.boot_completed=1`；**exc2 未启动**。这次手动恢复不计为新的 RAM boot，也不作为候选返回 Android 的证据。
+用户随后确认“正在重启，稍等”。当时等待手动恢复后的 `433a63de` / `aries`、新 boot ID 及 `sys.boot_completed=1`；exc2 在完成下述核验后启动。这次手动恢复不计为新的 RAM boot，也不作为候选返回 Android 的证据。
 
 
 随后仅用 `adb -s 433a63de` 核验手动恢复：设备 `aries`，两种 serial 均 `433a63de`，boot ID `33188156-bdb6-49f8-8af5-3f7072edd472`，`sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`，cmdline 含设备 serial。证据 `out/boot-probe/exception-v2-resume-und2-recovery.json`；这是用户手动恢复，**不是 und2 自行返回 Android**。至此满足本轮从 und2 转入无注入 exc2 的设备门槛，仍保留上文真实故障验收与 HANG 覆盖边界。
@@ -195,6 +195,27 @@ FSR: N/A
 FAR: N/A
 ```
 
-FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` 入口，不是故障内存访问地址；LR 是原 caller 的 Thumb 返回地址。**无故意 UDF 的 exc2 已取得真实软件 panic 现场**，与仅停留旧 ARM STATE 的 v4 证据不同。原始抄录 `out/boot-probe/exception-v2-resume-exc2-observation.json`。用户正在手动重启；恢复身份/新 boot ID 尚待核验，不计为候选自行返回。
+FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` 入口，不是故障内存访问地址；LR 是原 caller 的 Thumb 返回地址。**无故意 UDF 的 exc2 已取得真实软件 panic 现场**，与仅停留旧 ARM STATE 的 v4 证据不同。原始抄录 `out/boot-probe/exception-v2-resume-exc2-observation.json`。用户随后手动重启，恢复证据见下文，不计为候选自行返回。
 
-同版 kernelcache 直接反汇编初步确认 `0x800de886` 的 `48 f7 7b fa` 是到 `_panic=0x80026d80` 的 Thumb BL，其返回地址为 `0x800de88a | 1 = 0x800de88b`。该调用位于 `0x800de7d0` helper 的失败分支，r0 指向原字符串 `0x80399293`：`rtclock timebase_callback: invalid constant %ld / %ld`。具体输入来源和失败条件继续离线审计；屏幕没有打印 panic 实参，不能把静态推断写成实际分子/分母读数，也不跳过 panic 检查。
+同版 kernelcache 直接反汇编初步确认 `0x800de886` 的 `48 f7 7b fa` 是到 `_panic=0x80026d80` 的 Thumb BL，其返回地址为 `0x800de88a | 1 = 0x800de88b`。该调用位于 `0x800de7d0` helper 的失败分支，r0 指向原字符串 `0x80399293`：`rtclock timebase_callback: invalid constant %ld / %ld`。屏幕没有打印 panic 实参，不能把静态推断写成实际分子/分母读数；后续输入链审计如下。
+
+
+### 同版本 timebase 输入链与下一轮判据
+
+以上调用关系已用原版 Mach-O SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46` 重新直接反汇编核验；本地摘要 `out/boot-probe/exception-exc2-timebase-audit.txt`。地址和指令均来自该固定版本，不借用其他 XNU 版本的函数布局。
+
+| 地址 | 原版字节/行为 | 可得结论 |
+|---|---|---|
+| `0x800d6406..0x800d640e` | MOVW/MOVT + PC-relative ADD，r2=`0x80456a80` | 后续频率字段的对象地址 |
+| `0x800d6416 / 0x800d6418` | `50 6a / 0d 90`，读 `[r2,#0x24]`，存 `[sp,#0x34]` | helper 输入分子的静态来源为 `0x80456aa4` |
+| `0x800d641a / 0x800d641c` | `01 25 / 0e 95`，r5=1，存 `[sp,#0x38]` | 该调用点静态准备 denominator=1 |
+| `0x800d641e / 0x800d6420` | r0=`sp+0x34`，`08 f0 d6 f9` BL `0x800de7d0` | 本轮确已进入该 helper 的校验失败分支 |
+| `0x800de7da..0x800de7e6` | 读取两字；以 unsigned `(denominator-1)>3` 判失败 | denominator 必须为 1..4 |
+| `0x800de7e8 / 0x800de7ea` | `92 45 / 46 d3`，CMP numerator,denominator；BLO 失败 | numerator 必须不小于 denominator |
+| `0x800de87a..0x800de886` | 装载错误 fmt，r1=numerator，r2 保留 denominator，BL `_panic` | 现有异常 frame 已保存这两个原始寄存器，但六行未展示 |
+
+源镜像 `0x80456aa4` 初始四字节为零；现有 boot-args 模板的 `+0x30`（DeviceTree 指针）也为零。它们使“时钟初始化路径未填入有效分子”成为明确待验证方向。此前 console 静态审计提到的平台函数存在默认值写入分支，但不能据此认定本次走过那条分支或已建立有效 timebase。**当前实测结论是校验失败并调用 panic，不是已实测 0/1。**
+
+下一轮最小观测：在现有 panic reporter 展示其 frame 中已保存的原始 r1/r2，并冻结这两个八位值的独立保存/格式化判据；先用合成的不同数值及完整异常自测离线验证，再按同轮 stock/UDF gate 进行 RAM-only 真机测试。保持本次 timebase 输入与失败分支不变，不追加逐调用屏幕停点。拿到实参后再决定如何补齐经过板级依据核对的 clock/ADT 初始化。
+
+用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
