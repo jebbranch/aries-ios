@@ -153,6 +153,8 @@ fastboot -s 433a63de boot <out.img>
 
 - **irq3 写前/写后边界**：第四SGI priority word写前 `0000A0A0`、写后 `0000F0F0`，在原guard移动后的 `813F7140` 失败；SGI12/13可见字节A0→F0，14/15两次均00。初始ENAB=`00023FFF`、PEND=`80040000`，此前各bank ACTIVE采样0，时间均不同。仍不能证明RAZ/WI、安全分类、永久不可写或可放行；真实deadline/IRQ未测试，原guard保持。见 [irq3专题](docs/aries-xnu-board-clock-irq3.md)。
 
+- **prl1 真机边界**：VM1=0/VMSTATE=8/PC=800D8710，但 controller 状态/MAGIC/计数全零、原version正文未显示，未通过冻结判据；入口CPSR/MPIDR未采样，不据历史F位差直接定因或放宽guard。用户手动恢复已核验。见 [prl1专题](docs/aries-xnu-printf-log.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）

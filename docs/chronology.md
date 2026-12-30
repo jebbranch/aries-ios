@@ -305,3 +305,14 @@ Sending/Booting OKAY（0.855/0.057 秒，总计 0.918 秒），累计约 53 次 
 当前只有 ABOOT 接受证据，照片 23 行与手动恢复 Android 均待核验；未判成功。
 不自动重复启动；本轮无提权/分区写，提交保留本地不 push。
 详见 [prl1 专题](aries-xnu-printf-log.md)，原始 dispatch/product/fastboot 日志仅在 out。
+
+## prl1 真机失败归档：controller 全零，用户手动恢复通过
+
+唯一候选 SHA `97f7fcdb7ed21244bdf2f9546efa3389520c25a49dad54ecfecf19ba7189fd35`
+的照片显示 PASS/PRL1/RETURN/CHARS/MAGIC 及其他 controller 报告字段全零，
+VM1=0/VMSTATE=8/PC=800D8710，原版本正文未出现，**未通过冻结判据**。
+照片 SHA `86d24b7004e60b6368641d37cf931891d8c1f87914ae46e9e404b57ac0c7d874`。
+raw 入口 CPSR/MPIDR 未采样；CPSR F=1 guard 与历史 F=0 是待验证候选，未定因、不放宽 guard。
+用户手动恢复新 Android boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`，身份、原 kernel/完整 cmdline
+及 boot_completed=1 全通过；首次等待窗口未完成后仅只读复查，未重复 boot。
+累计仍约 53 次；完整判读见 [prl1 专题](aries-xnu-printf-log.md)，证据仅在 out。

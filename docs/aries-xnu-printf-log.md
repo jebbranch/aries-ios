@@ -193,3 +193,55 @@ Sending/Booting OKAY（0.855/0.057 秒，总计 0.918 秒）；累计约 53 次 
 下一步核对完整来源标签、两行正文与 20 行报告，之后用户手动恢复 Android，
 再核新 boot ID、身份、原 kernel/完整 cmdline 与 boot_completed=1。
 无提权或分区写；提交继续保留本地，不 push。
+
+## 真机照片未通过：VM 验收完成，controller 状态全零
+
+用户提供本轮照片并明确正在手动重启。照片原件仅归档 out，SHA-256
+`86d24b7004e60b6368641d37cf931891d8c1f87914ae46e9e404b57ac0c7d874`，绑定上述唯一一次 prl1 dispatch，未新增 RAM boot。
+20 行可读字段与照片顺序一致：
+
+```text
+PASS:   00000000
+PRL1:   00000000
+RETURN: 00000000
+CHARS:  00000000
+WRAPS:  00000000
+REFRESH:00000000
+SCROLLS:00000000
+CALLS:  00000000
+ACCEPT: 00000000
+RESULT: 00000000
+VM1:    00000000
+VMSTATE:00000008
+PC:     800D8710
+COUNT:  00000000
+GATE:   00000000
+C MUTEX:00000000
+O MUTEX:00000000
+IN USE: 00000000
+MAGIC:  00000000
+DETAIL: 00000000
+```
+
+原 Darwin 版本正文未出现，旧 ARM_INIT banner 仍可见，
+不把顶部来源标签或残留文字当作 printf 输出。**prl1 未通过冻结判据**，不修改原成功门槛。
+VM 报告为 0/8/800D8710，但 controller MAGIC/status/计数全零；按固定源码，
+fresh 零状态下 CPSR 入口 guard 或 MPIDR 低八位非零均可在 state_init 前返回。
+busy/accepted 早退要求非零 MAGIC，与照片不符；frame/VM/thread/callback/VFP 等
+后续失败会留下非零 MAGIC 与 81..8A，不能直接拟合当前全零状态。
+照片没有采样 controller 入口 PC、raw CPSR/MPIDR 或具体 branch，不能仅凭 VM 报告
+排除 controller 未进入或其他执行差异。
+
+首 guard 为 `(CPSR & DF) == D3`，要求 SVC、I/F 均为 1；`CPSID AIF` 是写请求，
+不保证实际 F 可置一。既有 [und1/und2/und3](aries-xnu-exception.md) 的真机记录
+曾实测 193 而非 1D3；这是优先调查的模型差异，**不是本轮已确认的原因**。
+主机定向测试也明确把 CPSR=193 的调用判为静默拒绝，成功联合重放则在 VM CPSID 后
+得到 F=1。后续应保留 guard，增加独立入口现场/拒绝原因诊断，不先放宽 F 检查。
+
+用户手动重启后只读核验通过：新 Android boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`，
+transport/ro.serialno/boot serial 均 433a63de，aries/msm8960/MI 2S，原 kernel
+`3.4.113-perf-gd0a163f`、完整 cmdline 与 boot_completed=1 全符。首次 45 秒观察
+窗口尚未等到 boot_completed，未触发重启或重复 dispatch；后续只读复查取得完整报告。
+这是用户手动恢复，不是候选自行返回。累计仍约 53 次 RAM boot。
+证据 `prl1-round-{screen.jpg,observation.json,recovery-android.json}` 仅在 out；
+失败结论及恢复证据提交本地，不 push。
