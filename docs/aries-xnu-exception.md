@@ -144,7 +144,7 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。
 
 
-## und2 续接轮：stock 已发起，USB 身份待恢复
+## und2 续接轮：stock 已通过，候选待启动
 
 从上一会话的 fastboot 状态续接，原第二版候选尚未启动。再次完成 45 项单测、Python/shell 语法、Krait 交叉编译、同版 kernelcache 审计、两份镜像 inspect 和三个输入/候选 SHA 核对；独立离线复核确认 und2 的 MRS/STR/UDF 地址、PRE 与 SPSR 的独立来源及 exc2 无注入，与冻结判据一致。没有修改候选字节。
 
@@ -152,4 +152,4 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 
 有界轮询未取得 `433a63de` 的 Android 自报；用户确认手机显示 Android 开机动画或系统界面。以显式绑定序列号的 `adb -s 433a63de devices -l` 只读清单可见 `product:mk_aries model:MI_2S device:aries` 当前使用占位序列号 `0123456789ABCDEF`。没有向该占位序列号发送 shell/reboot 命令，没有改用另一台设备，也没有重发 RAM boot。历史入口 v2 记录过拔插 USB 后恢复序列号的同类现象，见 [入口探针记录](aries-xnu-entry-probe.md)。
 
-**本轮 stock 对照仍待新 boot ID、设备 serial/cmdline 和 `sys.boot_completed=1` 核验，尚未判为通过。und2/exc2 均未启动。** 用户已确认可观察 und2；当前仅请求重新插拔 Mi 2S USB，恢复后仍须以 `433a63de` 核验身份，不能以占位序列号自行替换目标。
+用户确认重新插拔 Mi 2S USB 后，`adb -s 433a63de` 恢复；设备自报 `aries`、两种 serial 均 `433a63de`、新 boot ID `49368d25-6659-484f-962f-3953d855c36e`、`sys.boot_completed=1`、内核 `3.4.113-perf-gd0a163f`，cmdline 含 `androidboot.serialno=433a63de`。结构化证据为 `out/boot-probe/exception-v2-resume-stock-android.json`。这次未重启、未重发镜像，只恢复 USB 连接。**本轮 stock 对照通过；用户已确认可观察 und2，候选待启动。exc2 未启动。**
