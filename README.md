@@ -149,8 +149,8 @@
 
 **边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：stock 正对照通过后，cnt1 九行符合冻结完成判据（PC/LR `840003C0/840003C4`，PRE=CPSR=`60000193`）；原始 CNTFRQ=`FF75AD8F`，CNTPCT 两样本模差为零。没有计数变化证据，不采纳该原始值为 Hz；用户手动恢复后新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、身份与启动完成已核验。
+**本轮现场**：dgt1 的 96 项离线测试、最终镜像重放及可复建核验通过。独立 stock RAM 正对照已核验新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、目标身份、原 kernel/cmdline 和 `sys.boot_completed=1`；累计约 40 次 RAM boot。dgt1 尚未发起，下一步在同一 guard 下仅运行一次。
 
 **下一步**：`aries.xnu_timer=dgt1` 最小 DGT clock provider 已实现，96 项离线测试、最终镜像原固件调用链重放和可复建核验均通过，尚未上机。一次候选验证配置读回、计数变化、64 位单位一致、原版 helper 返回及微秒换算，集中显示 21 行并停在 parser / 中断依赖之前。判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)；既有真机边界不变。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 39 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 40 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

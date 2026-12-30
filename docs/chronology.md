@@ -52,3 +52,7 @@
 - **设备边界**：本条尚未访问设备，累计仍约 39 次 RAM boot，没有本轮新 boot ID。用户已确认现在方便观察，后续在本地验收与判据提交后执行独立 stock 对照和一次 dgt1；恢复仍长按电源，必要时 Vol Down + Power。cnt1 的最近恢复 ID 不充当本轮 stock 或候选结果。
 
 - **最终离线验收通过**：96 项测试（DGT 19 项）/5.540 秒全过、无 skip；最终镜像真实固件调用链重放普通/回绕两例到达 `DGT1=0/STATE=6/READS=3`，逆算余数分别 26/4 ticks，无 CNTPCT fallback。JSON 精确绑定本条最终镜像 SHA，原 helper/dispatch/microtime 代码区域与固定源逐字节一致，未沿用旧镜像重放。日志 `out/boot-probe/dgt1-final-tests.log`、`dgt1-provider-firmware-integration.json`。判据和实现提交后才进入本轮设备操作。
+
+- **dgt1 同轮 stock 已发起**：`dc757c5` 提交完整候选与冻结判据后，核验目标 `aries/MI 2S`、两种 serial `433a63de`、boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、启动完成及原 kernel/cmdline。wrapper product=`MSM8960` 后，仅 RAM boot 一次已知 stock（上述固定 SHA），Sending/Booting OKAY；累计约 **40 次 RAM boot**。尚待新 boot ID / Android 启动完成核验，不以 OKAY 判定 stock 对照通过，dgt1 尚未发起。证据 `out/boot-probe/dgt1-round-initial-android.json`、`dgt1-round-stock-fastboot.log`、`dgt1-round-stock-dispatch.json`。
+
+- **dgt1 同轮 stock 对照通过**：上述一次 stock 启动后，绑定 serial 核验 `aries`、两种 serial `433a63de`、新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、`sys.boot_completed=1`，kernel 与完整 cmdline 均和本轮初始状态相同。证据 `out/boot-probe/dgt1-round-stock-android.json`；累计仍约 40 次 RAM boot。dgt1 尚未发起。

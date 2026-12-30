@@ -95,3 +95,8 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 最终验收：**96 项测试全部通过、无跳过（5.540 秒），其中 DGT 19 项**；包含实际 A/I 拒绝、F 位为零可接受、setup 现场及 r12 保留、u64 回绕与稳定读取上限、错误路径、微秒逆算边界及完整 21 行栅格绘制。日志 `out/boot-probe/dgt1-final-tests.log`。
 
 从上述最终 SHA 镜像提取 prefix / payload 后，实际执行原 `mach_absolute_time`→CPUData dispatch→provider 两次→原 timebase helper→原返回点 `800D6424`→原 microtime→provider 第三次；普通样本与 raw32 回绕样本均到达集中报告入口 `DGT1=0 / STATE=6 / READS=3`，未执行 CNTPCT fallback。普通合成输入输出 `1s+2us`、逆算余 26 ticks；回绕合成输入末样本 `0066FFAB` 输出 `1s+56us`、余 4 ticks。原函数范围已与固定源逐字节核对；timer 写入仅预期五次。可复跑脚本 `out/boot-probe/replay_dgt1_firmware.py`，结果 `out/boot-probe/dgt1-provider-firmware-integration.json` 精确绑定最终 SHA。以上仍为主机合成 MMIO，不是硬件频率或真机返回证据。
+
+
+## 本轮 stock 对照已通过
+
+实现与判据已提交 `dc757c5`。用户确认现在可观察后，绑定目标身份、wrapper product=`MSM8960` 启动一次固定 SHA stock；核验新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、`aries` / 两种 serial `433a63de`、`sys.boot_completed=1` 和原 kernel/cmdline。同轮 stock gate 通过，累计约 40 次 RAM boot；dgt1 尚未启动。证据 `out/boot-probe/dgt1-round-stock-android.json` 与同轮 stock dispatch/fastboot 日志配对。
