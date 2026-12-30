@@ -149,7 +149,7 @@ fastboot -s 433a63de boot <out.img>
 
 - **fiq1独立自测边界**：`aries.xnu_fiq=fiq1` 主动切FIQ mode、显式写SPSR/LR并跳真实高向量，采用独占64B record/32B行缓冲/64B绘图栈；真机17行已全字段/关系通过，用户手动恢复已核验；只覆盖本次早期post-MMU窗口。合成入口不证明硬件FIQ投递、首次事件、嵌套、异步安全或printf可放行，原F guard保持。见 [fiq1专题](docs/aries-xnu-fiq-selftest.md)。
 - **F0最小窗口离线边界**：原prl3镜像的813F57D0到813F57F4（不含）有32条动态指令、25次精确caller-stack写，未执行printf或CP15访问。其API快照另接独立host1，不是联合向量/MMU或硬件FIQ；API CPSR部分含ITSTATE而原MRS不含，必须分别保留。普通cookie既不保证首次事件也不保证新鲜性，F guard保持。见 [窗口专题](docs/aries-xnu-fiq-window.md)。
-- **fw1离线候选边界**：复用813F8000/9000、镜像自带零gate与arm/disarm，原F guard保持且F1明确stage5返回；F0 active区共41个动态边界。最终像同实例F0/F1/合成raw及逐边界捕获检查通过，真机23行RETURN全字段/关系及用户手动恢复核验通过；RETURN不证明没有硬件FIQ，RAW不证明硬件投递或首次事件，普通latch/读回/cookie不能替代固定代码与精确写集。见 [fw1专题](docs/aries-xnu-fiq-window-device.md)。
+- **fw1有界窗口边界**：复用813F8000/9000、镜像自带零gate与arm/disarm，原F guard保持且F1明确stage5返回；F0 active区共41个动态边界。最终像同实例F0/F1/合成raw及逐边界捕获检查通过，真机23行RETURN全字段/关系及用户手动恢复核验通过；RETURN不证明没有硬件FIQ，RAW不证明硬件投递或首次事件，普通latch/读回/cookie不能替代固定代码与精确写集。见 [fw1专题](docs/aries-xnu-fiq-window-device.md)。
 
 - **后续离线边界**：原 `800D8714 cpu_machine_idle_init` 的低向量映射/复制与当前prefix/bootargs冲突；原 `800D8786` 后空ADT缺64字节EntropyData而panic。irq1省略idle/sleep/SMP reset-vector setup、替换CNTV并在8786前验收原callback/deadline/IRQ，不得称完整arm_init；主机模拟IRQ不证明真机投递。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
 - **irq1 真机边界**：`IRQ1=4/STATE=0` 为 GIC setup 读回 guard 失败，实际 deadline/IRQ 尚未验证；零 `PRIOR/CONFIG` 仍有 enable-bank 隔离、SGI priority 和 IRQ17 priority 整字读零三类分支。不要从 `GROUP=0` 或 control=1 猜安全视图，不要把尚未采样的 callback 零字段当作指针安装失败；先补失败地址/实际读回证据。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。

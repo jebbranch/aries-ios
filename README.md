@@ -174,6 +174,7 @@
 
 - 屏幕诊断：plg1在真机把自然timebase panic的原format与捕获0/1实参交给原XNU formatter，显示完整原文本及返回标签；原九行报告同时符合冻结判据。用户手动重启后的Android身份、完整cmdline与boot_completed=1已核验（[plg1专题](docs/aries-xnu-panic-log.md)）。这未验证正常启动滚屏或完整printf wrapper。
 - FIQ诊断：fiq1真机17行通过，主动CPS切mode并显式构造SPSR/LR后，经真实高向量完成raw记录/读回及有限显示；手动恢复已核验。此为合成入口，不验证硬件FIQ投递或异步安全，printf F guard保持（[fiq1专题](docs/aries-xnu-fiq-selftest.md)）。
+- 有界窗口：fw1真机23行RETURN全部符合冻结判据，PRE=E CPSR=60000193、SP803E6F00、六raw0、GATE0、STATE4/COMMIT31574652及双canary通过；用户手动恢复Android已核验。只证明本次arm/原F0拒绝子路径/finish和报告链完成，不证明无硬件FIQ、真实投递或printf可放行（[fw1专题](docs/aries-xnu-fiq-window-device.md)）。
 - 时钟：dgt1 真机 21 行全部满足冻结判据，确认 DGT 配置/计数变化、CPUData 读取回调、64 位单位、原版 timebase helper 返回及微秒消费者闭环（[dgt1 专题](docs/aries-xnu-dgt-provider.md)）。
 - 早期 VM：vm1 真机 21 行全部满足冻结判据，固定空输入 parser/内联 VM 路径到达 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData callback 均通过运行时检查（[vm1 专题](docs/aries-xnu-vm-bootstrap.md)）。
 
@@ -188,9 +189,10 @@
 | Darwin/iOS用户态启动 | 尚未进入验证；还需rootfs访问、存储与相应驱动/系统接口 |
 
 当前仍属早期内核适配，剩余主线包含尚未验证的机制，无法据探针次数给出可靠完成百分比或工期。
-最新 [fiq1](docs/aries-xnu-fiq-selftest.md)已真机通过17行合成FIQ向量/捕获/显示及手动恢复验收；它完善早期诊断工具，尚未推进真实中断、完整arm_init或调度边界。216项单测、10项联合正向/8项负向和37项产物检查为上机前证据。
+此前 [fiq1](docs/aries-xnu-fiq-selftest.md)已真机通过17行合成FIQ向量/捕获/显示及手动恢复验收；它完善早期诊断工具，尚未推进真实中断、完整arm_init或调度边界。216项单测、10项联合正向/8项负向和37项产物检查为上机前证据。
 后续[prl3窗口审计](docs/aries-xnu-fiq-window.md)已完成32条F0拒绝路径与独立host1数据输入联结；
 模型捕获/重入拒绝及漏写/首次事件反例均有记录。它未执行真实FIQ投递或printf，不改变上述真机功能边界。
+最新 [fw1](docs/aries-xnu-fiq-window-device.md)已完成同轮stock、候选唯一一次上机、23行RETURN照片判读及用户手动恢复核验；243项单测与18项产物检查为上机前依据。本轮累计约61次RAM boot，内核功能边界仍为固定空输入早期VM的800D8710。
 
 **irq3已归档现场**：[irq3](docs/aries-xnu-board-clock-irq3.md)同轮stock通过后仅RAM boot一次（SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`）。照片 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段确认 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`。SGI12/13可见值A0→F0，14/15两次均00；这些异时样本不证明安全分类、永久不可写或真实内部优先级，不放宽guard。IRQ17 priority/config/PMR及真实deadline/IRQ仍未测试。
 
