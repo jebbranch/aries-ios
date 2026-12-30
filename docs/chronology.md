@@ -465,3 +465,16 @@ Python/bash语法、Krait编译、反汇编/无relocation、固定kernelcache审
 未采得新Android boot ID，未发reboot/boot，也未产生stock/candidate dispatch。
 本轮新增0次RAM boot，累计仍约57次；等待Mi 2S连接/进入Android后再继续。
 本次只是连接门阻塞，不是fiq1执行结果；最近历史恢复boot ID保持，不当作本轮新采样。
+
+
+## fiq1 同轮 stock：Android 身份与新 boot ID 验收通过（约58次）
+
+连接门恢复后初始目标433a63de/aries/msm8960/MI 2S、boot_completed=1均符，
+初始boot ID仍2112e360-78f4-4735-8db9-b223c1690969。
+固定stock SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`
+仅RAM boot一次；显式fastboot serial433a63de并先核MSM8960，Sending/Booting OKAY（0.214/0.015秒）。
+新Android boot ID `03d4e2fa-fe5a-4d90-b706-c835ebb94712`、原kernel/完整cmdline与boot_completed=1通过。
+重枚举transport0123456789ABCDEF，最小身份核验确认ro.serialno/ro.boot.serialno及cmdline硬件serial均433a63de，
+aries/msm8960/MI 2S均符；按占位例外显式绑定。
+本轮stock记录绑定候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
+累计约58次；候选尚未dispatch，未重试或push。

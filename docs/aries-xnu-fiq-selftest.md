@@ -117,3 +117,17 @@ Python/bash语法、Krait交叉编译、汇编反汇编/无relocation、固定ke
 因此停在初始身份门，未发送reboot/boot，未生成stock或candidate dispatch记录；
 本轮新增RAM boot为0，累计仍约57次。待目标USB连接并进入Android后继续同轮stock对照。
 这不是候选运行失败，也不推翻历史恢复核验。未触碰另一台设备；无需当前拍屏。
+
+
+## 同轮 stock 对照已通过
+
+用户确认Android/USB已连接后，重新取得目标初始身份：transport/ro.serialno/硬件serial均433a63de，
+aries/msm8960/MI 2S、boot_completed=1，初始boot ID仍为
+`2112e360-78f4-4735-8db9-b223c1690969`。最终host-only validation及全部source hash再次通过。
+只启动一次固定stock镜像，product wrapper核对MSM8960；Sending/Booting OKAY（0.214/0.015秒）。
+新Android boot ID `03d4e2fa-fe5a-4d90-b706-c835ebb94712`，完整cmdline与初始相同、原kernel
+`3.4.113-perf-gd0a163f`、boot_completed=1全部通过。
+本次transport为0123456789ABCDEF，但ro.serialno/ro.boot.serialno及cmdline硬件serial均433a63de，
+并已重新核验aries/msm8960/MI 2S；按AGENTS §1占位例外继续绑定该transport。
+stock证据绑定本候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
+累计约58次RAM boot，候选尚未启动。
