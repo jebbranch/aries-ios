@@ -158,6 +158,7 @@ fastboot -s 433a63de boot <out.img>
 - **prl2 入口诊断边界**：E CPSR=60000193/MPIDR=FFFFFFFF/STAGE=2/E MAGIC=32474944，按冻结判读确认本轮controller首CPSR guard因F=0拒绝，MPIDR未读、printf未调用。VM报告仍0/8/800D8710，入口诊断完成但printf功能未通过；手动恢复已核验。不倒填prl1 raw现场，不据此推断SCR/NMFI、FIQ路由或安全性；先审查调用契约，不直接放宽guard。见[prl2专题](docs/aries-xnu-printf-entry.md)。
 
 - **F前提与SCTLR采样边界**：原preempt helper的I=1快返回不测试F，但shim共享写与原FIQ链仍无完整异步契约，不能放宽guard。最终像最后SCTLR写是保留bit27的读改写，prl3真机26行自洽，既有84000520的post-MMU raw=30C5787D、cookie334C5443，本次所见NMFI bit27=0；入口仍60000193/stage2、printf未调用，手动恢复已核验。仅该较早读取，无新增CP访问，不由NMFI位推断SCR/F0原因/FIQ安全性或倒填历史现场。见[prl3专题](docs/aries-xnu-printf-sctlr.md)。
+- **FIQ离线模型边界**：host1仅在独立主机fixture验证banked raw捕获、无栈及有限写集，未接builder/高向量，模拟地址不是设备分配。普通latch不能保证首次事件或SMP独占，完成cookie也不能代替全部字段与写集检查；合成重入拒绝不证明硬件FIQ投递/嵌套安全，不放宽printf F guard。见[host1专题](docs/aries-xnu-fiq-capture-model.md)。
 
 ## 6. 环境与工具
 

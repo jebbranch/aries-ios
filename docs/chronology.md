@@ -421,3 +421,20 @@ printf未调用。SCTLR30C5787D/S MAGIC334C5443通过冻结raw TE/EE/V/TRE检查
 详见[prl3后续审查](aries-xnu-printf-sctlr.md#后续离线收口原-fiq-首-callee-与独立捕获的设计边界)。
 无设备操作，最近已核Android boot ID仍为2112e360-78f4-4735-8db9-b223c1690969，
 累计仍约57次RAM boot；文档核对通过，原始审计证据仅在out，不push。
+
+## host1 离线：无栈FIQ raw捕获模型通过，真机接入仍未实现
+
+基线 `2659d9a` 后实现独立 `aries.xnu_fiq=host1` 主机模型，未接入builder/高向量。
+code/record只用模拟地址，43条主体/172字节，halt另1条；4KiB section SHA-256
+`335ac547bc02e82e8c86cb731501a993294dd208952456b149578600088162c2`。
+合法FIQ入口捕获raw CPSR/SPSR_FIQ/LR_FIQ及共享r0-r2，成功精确9写，
+不访栈/CPUData/MMIO，不调用printf，不切SVC或返回；SP_FIQ为scratch，非FIQ调用不在保持保证内。
+15项专项/全量200项单测通过，覆盖银行哨兵、变化GPR、字段/写集/canary、缺cookie/陈旧commit、
+权限/搬移及38个边界的部分记录/合成FIQ重入；同时保留首次claim前第二SVC写入者可完成、
+漏payload STR仍可有完成cookie两类反例，不把普通latch当原子首次记录。
+Python/bash语法、Krait C交叉编译、模型反汇编/无relocation和固定kernelcache审计通过。
+
+私有record映射/生命周期、高向量guard、有限显示与真实FIQ路由仍待独立验证，原printf F guard保持。
+没有设备命令、boot镜像SHA或新boot ID；累计仍约57次，最近已核Android boot ID仍为
+`2112e360-78f4-4735-8db9-b223c1690969`（本轮未重新采集）。
+测试/反汇编/摘要仅在out，结论见[host1专题](aries-xnu-fiq-capture-model.md)，提交保留本地，不push。
