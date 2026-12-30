@@ -165,3 +165,66 @@ Sending/Booting均OKAY（0.855/0.058秒，总计0.919秒），累计约57次RAM 
 用户手动恢复Android也待后续独立核验。不自动重复启动或发出重启命令。
 证据 `prl3-round-candidate-dispatch.json` 和绑定product/fastboot日志仅在out；
 无提权/分区写，提交保留本地，不push。
+
+
+## 真机诊断完成：post-MMU SCTLR=30C5787D，printf 仍因 F=0 拒绝
+
+本轮唯一候选 SHA `361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`
+的照片原件已归档，SHA `c73affdb683685cb8df92c54740732ae1aee6d0636a1e056a1fff00c4910e915`。
+26行全部可读，顶部来源标签和旧banner可见，原version正文未出现；ABOOT底图条纹不遮挡数值。
+
+```text
+PASS:   00000000
+PRL3:   00000000
+RETURN: 00000000
+CHARS:  00000000
+WRAPS:  00000000
+REFRESH:00000000
+SCROLLS:00000000
+CALLS:  00000000
+ACCEPT: 00000000
+RESULT: 00000000
+VM1:    00000000
+VMSTATE:00000008
+PC:     800D8710
+COUNT:  00000000
+GATE:   00000000
+C MUTEX:00000000
+O MUTEX:00000000
+IN USE: 00000000
+MAGIC:  00000000
+DETAIL: 00000000
+E CPSR: 60000193
+MPIDR:  FFFFFFFF
+STAGE:  00000002
+E MAGIC:32474944
+SCTLR:  30C5787D
+S MAGIC:334C5443
+```
+
+raw的八位为3/0/C/5/7/8/7/D。两个cookie正确；
+`30C5787D & 42000000 = 0`、`& 2000 = 2000`、`& 10000000 = 10000000`，
+与原TE/EE/V/TRE检查自洽，VM1=0/VMSTATE=8/PC=800D8710。
+因此符合上机前冻结的完整诊断判据，取得本次既有 `84000520` post-MMU读取值。
+`30C5787D & 08000000 = 0`，仅确认这一次读取所见NMFI bit27为0；
+不能改称controller入口SCTLR，不能倒填prl1/prl2或推出SCR.FW、FIQ路由、F=0原因及异步安全性。
+
+入口字段同样自洽：`60000193 & DF = 93 != D3`，STAGE=2，MPIDR为未读哨兵FFFFFFFF。
+本轮原首guard因F=0拒绝，未读MPIDR、未初始化功能STATE或调用printf。
+因此**SCTLR/入口诊断完成，printf功能未通过**；原28个功能guard和F前提保持，
+PASS=0没有事后改判。功能已验证边界仍为固定VM路径800D8710，非自然滚屏或完整arm_init。
+
+用户明确正在手动重启；两次配置45秒的只读等待均未取得授权目标的ADB device报告，随后绑定两种授权ADB serial及fastboot433a63de的只读枚举也均未发现目标；未发重启/boot命令。
+当时恢复待核验，不能称候选自行返回。照片/判读本身未新增RAM boot，累计仍约57次。
+证据 `prl3-round-{observation,recovery-wait}.json`、screen.jpg仅在out，不push。
+
+用户随后澄清此前忘了重启、现在正在启动；此前未枚举样本属于尚未完成手动重启的等待，
+不是Android恢复失败证据。恢复核验按这次手动重启继续，只读等待、不新增RAM boot。
+
+
+用户这次手动恢复后只读核验通过：新Android boot ID
+`2112e360-78f4-4735-8db9-b223c1690969`，transport/ro.serialno/boot serial均433a63de，
+aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、完整cmdline和boot_completed=1全符。
+这是用户手动恢复，不是候选自行返回；未重发候选、未发自动重启命令，累计仍约57次。
+恢复证据 `prl3-round-recovery-android.json` 与上述等待/观察记录仅在out。
+本轮结论为诊断完成、printf功能未通过、手动恢复已核验；不push。

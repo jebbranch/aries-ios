@@ -388,3 +388,24 @@ Sending/Booting OKAY（0.855/0.058秒，总计0.919秒），累计约57次。
 目前只有ABOOT接受证据，26行屏幕判读及用户手动恢复Android待核验；未判成功，不自动重发。
 [专题记录](aries-xnu-printf-sctlr.md#单次候选-ram-dispatchaboot-接受照片与恢复待核验)及
 原始dispatch/product/fastboot日志已保存，无提权/分区写，不push。
+
+
+## prl3 真机：SCTLR/入口诊断完成，NMFI观测为0，printf功能未通过
+
+唯一候选SHA `361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`
+照片SHA `c73affdb683685cb8df92c54740732ae1aee6d0636a1e056a1fff00c4910e915`，26行清楚，
+VM1=0/VMSTATE=8/PC800D8710、其余原controller字段全零、原version正文未显示。
+E CPSR60000193/MPIDR FFFFFFFF/STAGE2/E MAGIC32474944，与原首guard因F0拒绝自洽；
+printf未调用。SCTLR30C5787D/S MAGIC334C5443通过冻结raw TE/EE/V/TRE检查，
+确认本次既有post-MMU读取所见NMFI bit27=0；不由此推出SCR.FW、F0原因或FIQ安全性，
+不倒填历史，不放宽guard。完整26行与边界见[prl3专题](aries-xnu-printf-sctlr.md)。
+用户正在手动重启，两次只读等待均未取得目标ADB报告，绑定两种授权ADB serial及fastboot433a63de均未发现目标，恢复核验继续；未发重启/boot命令。
+本步累计仍约57次，原始照片/字段仅在out，提交保留本地，不push。
+
+用户随后澄清此前忘了重启、现在正在启动；此前未枚举样本属于尚未完成手动重启的等待，
+不是Android恢复失败证据。恢复核验按这次手动重启继续，只读等待、不新增RAM boot。
+
+
+这次用户手动恢复Android核验通过：新boot ID `2112e360-78f4-4735-8db9-b223c1690969`，
+三种serial433a63de、aries/msm8960/MI 2S、原kernel/完整cmdline与boot_completed=1全符。
+不是候选自行返回；恢复等待/照片均未新增RAM boot，累计仍约57次，未重发，不push。
