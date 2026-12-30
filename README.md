@@ -125,7 +125,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`。离线 clock/ADT 契约已重放；同机 ABOOT 交接前关闭 DGT，6.75 MHz 直接输入还会令原版微秒换算失配。只读计时器能力探针 `aries.xnu_timer=cnt1` 已构建并通过 77 项测试、产物核验与独立复核，尚未上机；下一轮先跑 stock 对照，再从精确 PC 区分 CNTFRQ/CNTPCT 读取失败和主动完成 UDF。不修改频率或启动 timer。完整冻结判据见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)，交接证据见 [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md)。
+2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`。离线 clock/ADT 契约已重放；同机 ABOOT 交接前关闭 DGT，6.75 MHz 直接输入还会令原版微秒换算失配。只读计时器能力探针 `aries.xnu_timer=cnt1` 已构建并通过 77 项测试、产物核验与独立复核，本轮 stock 对照通过后已启动，实际九行待确认；下一步从精确 PC 区分 CNTFRQ/CNTPCT 读取失败和主动完成 UDF。不修改频率或启动 timer。完整冻结判据见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)，交接证据见 [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md)。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -148,8 +148,8 @@
 
 **边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：stock 正对照已通过；用户拔插 USB 后恢复 `433a63de`，新 boot ID `c8212ba2-2c94-413e-8730-7805cfb48007`、身份和启动完成已核验。cnt1 尚未启动。
+**本轮现场**：stock 正对照已通过（新 boot ID `c8212ba2-2c94-413e-8730-7805cfb48007`）；cnt1 已经 serial/product guard RAM boot，实际九行待用户抄录。尚不判定 CNTFRQ/CNTPCT 可用，不自动重启。
 
-**下一步**：只读计时器能力探针 `aries.xnu_timer=cnt1` 已完成 77 项离线测试、可复建核验与冻结判据，尚未上机；先经本轮 stock 对照再测 CNTFRQ/CNTPCT。完成报告不证明 timebase 校准、单调性或 timer 中断可用（见上「当前可继续的工作」第 2 条）。
+**下一步**：只读计时器能力探针 `aries.xnu_timer=cnt1` 已完成 77 项离线测试、可复建核验与冻结判据，本轮 stock 对照通过后已启动，正等待实际九行读数。完成报告不证明 timebase 校准、单调性或 timer 中断可用（见上「当前可继续的工作」第 2 条）。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 38 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 39 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

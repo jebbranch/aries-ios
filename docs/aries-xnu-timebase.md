@@ -113,7 +113,7 @@ Aries 公开板级参考中的 DGT/GPT `6,750,000 / 32,768 Hz`、timer `0x0200a0
 
 ## cnt1：只读计时器能力探针的冻结判据
 
-**状态：cnt1 完成离线构建与验证、尚未上机；同轮 stock 正对照已通过，USB 拔插后 `433a63de` 身份、新 boot ID `c8212ba2-2c94-413e-8730-7805cfb48007` 及启动完成均已核验，详见编年记录。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
+**状态：同轮 stock 对照和 `433a63de` 身份/新 boot ID/启动完成均已核验后，cnt1 已经 product guard RAM boot，Sending/Booting OKAY；实际九行读数待确认，尚无新的计数器能力结论，详见编年记录。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
 
 构建命令（仅主机离线打包）：
 
