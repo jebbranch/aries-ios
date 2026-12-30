@@ -177,3 +177,22 @@ boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，serial433a63de/product MSM8960�
 - 原照片SHA-256 `57b5c9ed4206e86d2303cfdf9ccffbbe23a04403d8a3cd1edb46936685ec8bf3`；九行PANIC的PC/LR/CPSR=`80026D80/800DE88B/800000B3`、FSR/FAR=N/A、R0/R1/R2=`80399293/0/1`全部清楚；下方前置标签、原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 及formatter返回标签完整。root与独立审阅逐字段核对，冻结九行+三行判据全部通过，见[plg1专题](aries-xnu-panic-log.md)。照片/observation仅留out。
 - 用户报告设备已重启；只读 `recovery-report` 核验新boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1全部匹配。该证据为手动恢复，不是候选自行返回。
 - 新结论仅为固定真实panic的原format/捕获实参→原formatter→screen sink真机闭环，不证明正常启动滚屏、完整printf/arm_init或IRQ。照片不直接读取STATE内部状态与计数。vm1的功能边界仍为800D8710，irq3原guard保持；后续离线核查原生正常日志调用点。无提权/分区写，未push。
+
+## 正常日志离线观测：固定vm1模型未进入五个具名入口，原printf另用callback
+
+基线 `f31d307` 后，仅给既有VM审计新增执行PC观测，不改镜像、模型、停止或通过判据。
+原vm1 SHA `28187ca17a2ae21929e1f7c9c201c0417f2fe2a909f6a2618142ece27b07a70b`
+重放372,433条指令通过，printf/vprintf/kprintf/conslog/原formatter五入口及PA别名均0次；
+删除新增观测字段后与旧报告完整相等。两项主机内存尾跳变异精确命中printf的VA/PA，
+无BL调用记录，仍在未建模CP指令处停止且不通过，验证观测不依赖调用形式。
+
+同版字节进一步确认printf/vprintf选择 `8003111D`，不同于plg1显式选用的
+conslog `80031161`。已修正early_log注释/manifest的过宽来源描述，执行字节不变；
+尚未建立正常自然日志验收目标，不据五入口0次宣称真机或完整路径无日志。
+153项测试、Python语法和固定源审计通过；plg1复建与已冻结SHA
+`cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`逐字节相同。
+验证与限制见[正常日志专题](aries-xnu-natural-log.md)。
+
+本步无设备操作，无新增镜像dispatch；累计仍约51次RAM boot。
+最近恢复boot ID仍为已归档的 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，
+本步未重新live核验，不把旧恢复记录当本轮采集。用户选择保留本地、继续研究；未push。

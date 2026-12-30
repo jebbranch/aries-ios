@@ -190,3 +190,7 @@ aries/msm8960/MI 2S、transport/ro.serialno/boot serial均433a63de，
 完整 `_printf`/kprintf callback、正常启动日志/滚屏、完整arm_init、GIC/IRQ、驱动和用户态
 仍未验证。后续先离线找出已达路径上的原生正常日志调用点及其依赖，保留irq3原guard。
 全程无提权、自动重发或分区写命令，未push。
+
+后续[正常日志离线审计](aries-xnu-natural-log.md)已补充vm1执行PC入口观测。
+同版printf/vprintf实际选择callback=`8003111D`，并非本模式显式选用的
+conslog=`80031161`；现有hook不会自动覆盖完整wrapper的输出。

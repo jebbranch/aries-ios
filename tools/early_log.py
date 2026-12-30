@@ -1,9 +1,11 @@
-"""Pinned original printf character callback and CPU0 early screen transcript.
+"""Pinned conslog callback and CPU0 early screen transcript.
 
 This is a bounded early replacement for conslog_putc, so original downstream
 console/msgbuf side effects are intentionally not called by this candidate.
-The original printf/vprintf formatters still produce every character. This
-module performs no device operations.
+Bounded shim controllers explicitly select this callback when calling the
+original __doprnt_log formatter. The fixed printf/vprintf wrappers instead
+select 0x8003111d; this hook alone does not redirect their output. This module
+performs no device operations.
 """
 from pathlib import Path
 import hashlib
@@ -75,7 +77,8 @@ def manifest(page: bytes) -> dict:
         "formatter_global_reads": {"0x803d20a4": "fixed stack-canary pointer 0x80456000",
                                    "0x80456000": "stable canary value; no nonzero initialization required"},
         "shim_status": [{"va": hex(a), "text": t} for a, t in STATUS],
-        "original_sink": hex(HOOK), "source_callers": ["printf", "vprintf"],
+        "original_sink": hex(HOOK),
+        "callback_contract": "Explicit bounded shim formatter callback; original printf/vprintf select 0x8003111d instead",
         "original_sink_side_effects": "replaced in this bounded early candidate",
         "formatting": "original fixed-version __doprnt_log, not reconstructed strings",
         "framebuffer_va": "0x90000000", "width": 720, "height": 1280,

@@ -106,6 +106,8 @@ CPU0/SVC/I=1 才绘制并刷新，I=0 只更新 transcript、延迟重绘；IRQ/
 其他 CPU 和重入被拒绝。三条主动状态明确带 `ARIES:` 标签：
 `early screen log attached`、`VM checks passed`、`CPU0 timer ready`。
 它们不是原 XNU 自发日志；没有据此宣称完整 `_printf` wrapper、OS log 或 msgbuf 工作。
+同版printf/vprintf实际使用 `8003111D` 的独立callback，本conslog hook不会自动
+接管它们；见[正常日志输出契约](aries-xnu-natural-log.md#原printf与plg1的callback不同)。
 最终报告前清顶部400像素行，再使用既有高向量 formatter/renderer 绘制21行。
 
 MMIO 写限于既有 DGT 初始化五次写和后续 local MATCH `0200A024`；

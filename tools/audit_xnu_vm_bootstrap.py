@@ -34,6 +34,15 @@ KNOWN_CP = (
 )
 FORBIDDEN = (0x8000800C, 0x8000803C, 0x80008058, 0x80007FC8)
 PANICS = (0x80026D80, 0x80027096, 0x8002712A)
+# Fixed 14G61 symbol entries. Observe executed PCs, including the shared PA
+# alias, rather than infer execution from BL/BLX operands (which omit tails).
+LOG_ENTRIES = {
+    "_printf": 0x800310B2,
+    "_vprintf": 0x800311B4,
+    "_kprintf": 0x8036FD38,
+    "_conslog_putc": 0x80031160,
+    "__doprnt_log": 0x80030788,
+}
 MASK32 = 0xFFFFFFFF
 EXPECTED_DGT_WRITES = (
     (0x0200A02C, 0), (0x0200A034, 3), (0x0200A030, 0),
@@ -165,6 +174,9 @@ def replay(flat, image, manifest, result):
     high_writes, unexpected_mmio = [], []
     transparent_snapshots = {}
     transparent_checks = []
+    log_entries = {address + alias: name for name, address in LOG_ENTRIES.items()
+                   for alias in (0, 0x04000000)}
+    log_hits = []
     steps = 0
 
     def u32(address):
@@ -174,6 +186,12 @@ def replay(flat, image, manifest, result):
         nonlocal steps
         steps += 1
         counts[address] += 1
+        if address in log_entries and len(log_hits) < 64:
+            log_hits.append({"name": log_entries[address], "pc": hex(address),
+                             "lr": hex(machine.reg_read(regs["lr"])),
+                             "sp": hex(machine.reg_read(regs["sp"])),
+                             "cpsr": hex(machine.reg_read(arm.UC_ARM_REG_CPSR)),
+                             "r0_r3": [hex(machine.reg_read(regs[f"r{i}"])) for i in range(4)]})
         thumb = bool(machine.query(UC_QUERY_MODE) & UC_MODE_THUMB)
         if address not in decoded:
             decoded[address] = cpinst.get(address) or next(decoders[thumb].disasm(
@@ -315,6 +333,15 @@ def replay(flat, image, manifest, result):
         initial_sections={hex(k): hex(v) for k, v in initial_sections.items()},
         initial_high_vector_pte="0x84004412", steps=steps, stops=stops,
         final_pc=hex(uc.reg_read(regs["pc"])), trace=list(trace), calls=calls,
+        log_entry_observations={
+            "scope": "Executed entry PCs in this bounded synthetic replay only; not a hardware or all-path absence proof.",
+            "counts": {name: {"va": hex(address), "va_hits": counts[address],
+                              "pa_alias": hex(address + 0x04000000),
+                              "pa_alias_hits": counts[address + 0x04000000]}
+                       for name, address in LOG_ENTRIES.items()},
+            "first_64_hits": log_hits,
+            "hits_truncated": sum(counts[a] for a in log_entries) > len(log_hits),
+        },
         cp_accesses=cp_trace, mmio=mmio, accelerated_display_delays=delays,
         checkpoints=checkpoints, transparent_continuations=transparent_checks,
         screen_fields={k: f"0x{v:08x}" for k, v in values.items()},
