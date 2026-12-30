@@ -90,3 +90,17 @@ iOS target 有既有 sysroot warning。未运行远端 CI。
 截至本节候选未 dispatch，累计仍约 53 次 RAM boot。下一轮先同轮 stock 正对照，
 再仅一次 prl2 RAM boot，核完整照片后用户手动恢复 Android；身份、新 boot ID、原 kernel/
 完整 cmdline 和 boot_completed=1 均需核验。不自动重发；全部提交保留本地，不 push。
+
+
+## 同轮 stock 正对照通过
+
+冻结实现/判据提交 `1aabe45` 后，root 独占设备，先核初始 Android boot ID
+`520353c2-1c17-4b4e-92da-7c53cdae38a0`、aries/msm8960/MI 2S、
+transport/ro.serialno/boot serial 均 433a63de，原 kernel/完整 cmdline 和 boot_completed=1。
+显式绑定 serial 进入 fastboot，经 wrapper 核 product=MSM8960 后，仅 RAM boot 一次固定 stock，
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016 秒），新 Android boot ID `9aecb5ff-739f-4da2-b8d3-70906bd1931e`；
+身份、原 kernel/完整 cmdline、boot_completed=1 全部通过。
+累计约 54 次 RAM boot；截至本节 prl2 候选尚未 dispatch。
+证据 `prl2-round-{initial-android,stock-dispatch,stock-android}.json` 及 product/fastboot 日志仅在 out。
+无提权或分区写；提交保留本地，不 push。

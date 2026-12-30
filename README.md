@@ -165,7 +165,7 @@
 
 **当前plg1结论与下一步**：[plg1](docs/aries-xnu-panic-log.md)同轮stock通过后仅RAM boot一次，SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，累计约51次。照片九行PANIC和下方三行全部符合冻结判据，真实原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 与完成标签清楚可见。用户手动重启后，新Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`、设备身份、原kernel/完整cmdline和boot_completed=1全符。照片/恢复核验未新增boot。主机153项测试、22项路径重放和27项产物检查为上机前依据；照片不直接采样内部STATE。后续[正常日志审计](docs/aries-xnu-natural-log.md)补强直接PC观测：固定vm1合成重放372,433条指令，五个日志入口及PA别名均未命中；原printf/vprintf的8003111D callback与plg1选用的conslog不同，原gate=0的非空固定literal已在联合主机实例中经原console/OS-log完整返回，23,134步、最大栈1,168字节，7用例18检查通过；这限定于映像外synthetic调用者LR及IRQ屏蔽状态，console仍无实际输出，映像内caller编码分支仍未审。独立[prl1候选](docs/aries-xnu-printf-log.md)已在最终镜像中联合通过实际screen callback与原gate=0 OS-log，27项正向/两项禁用负向、171项单测及35项产物检查通过，冻结来源标签+两行原version+20行报告；它是适配层主动调用，不代表自然日志；本轮真机未通过，controller 报告全零，原版本正文未显示，手动恢复已核验。完整arm_init、正常滚屏或IRQ投递仍未证明，irq3 guard保持。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约53次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约54次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
 
 prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-ba36-e44da9f67e9f`，
 设备身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验。候选 SHA
@@ -173,4 +173,4 @@ prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-b
 随后仅 RAM boot 一次，Sending/Booting OKAY（0.855/0.057 秒），累计约 53 次 RAM boot。
 照片确认 prl1 未通过：VM1=0/VMSTATE=8/PC=800D8710，但 controller 状态/MAGIC/字符数全零，原版本正文未显示。用户手动恢复后新 boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`、身份和启动状态全符。raw 入口 CPSR/MPIDR 尚未真机采样；保留 guard 的入口诊断已实现并离线通过，下一步执行 [prl2](docs/aries-xnu-printf-entry.md) 冻结轮次。
 
-[prl2入口诊断](docs/aries-xnu-printf-entry.md)已完成离线验收：178项单测、30项联合正向/四项负向及21项产物检查通过，保留prl1原guard，只补私栈raw CPSR/MPIDR与拒绝阶段；尚未dispatch，累计仍约53次。
+[prl2入口诊断](docs/aries-xnu-printf-entry.md)已完成离线验收：178项单测、30项联合正向/四项负向及21项产物检查通过，保留prl1原guard，只补私栈raw CPSR/MPIDR与拒绝阶段；本轮stock正对照已通过，新Android boot ID `9aecb5ff-739f-4da2-b8d3-70906bd1931e`、身份/原kernel/完整cmdline与boot_completed=1全符；候选尚未dispatch，累计约54次。

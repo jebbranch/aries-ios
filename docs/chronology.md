@@ -324,3 +324,15 @@ raw 入口 CPSR/MPIDR 未采样；CPSR F=1 guard 与历史 F=0 是待验证候�
 `c2cbd3b07ca8ddb8fac518f3f4d8dfd581c70e641561dec53e57dd9394e283dc`。
 178项单测、30项联合正向/四项负向及21项产物检查通过；旧prl1整像字节不变。
 尚未设备dispatch，累计约53次；判据见 [prl2专题](aries-xnu-printf-entry.md)，提交本地不push。
+
+
+## prl2 同轮 stock 正对照：Android 启动与身份核验通过
+
+冻结实现/判据提交 `1aabe45` 后，root 核初始 boot ID
+`520353c2-1c17-4b4e-92da-7c53cdae38a0`，显式绑定433a63de，经MSM8960 product guard
+仅 RAM boot 一次固定 stock，SHA
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016秒），新 boot ID `9aecb5ff-739f-4da2-b8d3-70906bd1931e`；
+aries/msm8960/MI 2S、三种serial433a63de、原kernel/完整cmdline与boot_completed=1全符。
+累计约54次RAM boot；候选尚未dispatch。证据与边界见[prl2专题](aries-xnu-printf-entry.md)。
+无提权/分区写，不push。
