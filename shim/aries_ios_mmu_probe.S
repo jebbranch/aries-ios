@@ -244,6 +244,14 @@ mmu_checkpoint:
         load32  r7, PHYS_BASE + 0x4412
         cmp     r6, r7
         bne     fail_m05
+#ifdef XNU_EXCEPTION_REPORT
+        @ Verify the L1 section used by both emergency exception stacks.
+        load32  r4, TABLE_VA + 0x813 * 4
+        ldr     r6, [r4]
+        load32  r7, 0x85310402
+        cmp     r6, r7
+        bne     fail_map
+#endif
 #ifdef XNU_CONSOLE
         @ Confirm that the early physical writes survived the XNU table setup.
         load32  r4, TABLE_VA
@@ -268,11 +276,28 @@ mmu_checkpoint:
         load32  r7, CONSOLE_TABLE_FB2
         cmp     r6, r7
         bne     fail_map
+#ifdef XNU_EXCEPTION_REPORT
+        @ Existing XNU abort stubs use uninitialized per-CPU state here.
+        @ Install dedicated UND/ABT stacks in the reserved kernel-data tail.
+        push    {r3, r12}
+        cpsid   aif
+        cps     #0x17
+        load32  r12, EXCEPTION_ABT_STACK_TOP
+        mov     sp, r12
+        cps     #0x1b
+        load32  r12, EXCEPTION_UND_STACK_TOP
+        mov     sp, r12
+        cps     #0x13
+        pop     {r3, r12}
+#endif
         push    {r3, lr}               @ Keep XNU's arm_init target across the local call.
         adr     lr, .Lconsole_boot_return
         b       console_boot
 .Lconsole_boot_return:
         pop     {r3, lr}
+#ifdef XNU_EXCEPTION_SELF_TEST
+        udf     #0x5a
+#endif
         @ The displaced instruction at 0x800074b4 reads CPACR into r2.
         mrc     p15, 0, r2, c1, c0, 2
         load32  r3, XNU_MMU_CONTINUE_PHYS
@@ -522,8 +547,13 @@ console_draw_line:
         push    {r3-r11, lr}
         mov     r4, r0                  @ String pointer.
         mov     r5, r1                  @ Top-left RGB888 destination.
+#ifdef XNU_EXCEPTION_REPORT
+        ldr     r6, .Lexception_font_map_literal
+        ldr     r10, .Lexception_font_data_literal
+#else
         adr     r6, console_font_map
         adr     r10, console_font_data
+#endif
         movw    lr, #2160               @ ABOOT row pitch in bytes.
 .Lconsole_char:
         ldrb    r7, [r4], #1
@@ -572,6 +602,12 @@ console_draw_line:
         b       .Lconsole_char
 .Lconsole_draw_done:
         pop     {r3-r11, pc}
+#ifdef XNU_EXCEPTION_REPORT
+.Lexception_font_map_literal:
+        .word   0x84004700
+.Lexception_font_data_literal:
+        .word   0x84004740
+#endif
 
         .org    0xC70
 console_arm_init_hook:

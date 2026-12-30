@@ -48,6 +48,20 @@ ARM_INIT_CPU_STATE_BYTES = bytes.fromhex("41 f2 9a 30 c0 f2 36 00")
 ARM_INIT_CPU_STATE_THUNK_OFFSET = 0xF00
 ARM_INIT_CPU_STATE_HOOK_OFFSET = 0xF80
 ARM_INIT_CPU_STATE_LINE = 0x85132A30
+XNU_VECTOR_PAGE = 0x80004000
+XNU_VECTOR_CAVE_OFFSET = 0x200
+XNU_VECTOR_CAVE_PREFIX = b"Octopus "
+XNU_VECTOR_SLOTS = (
+    (0x04, bytes.fromhex("24 f0 8f e2"), "undef"),
+    (0x0C, bytes.fromhex("3c f0 8f e2"), "prefetch_abort"),
+    (0x10, bytes.fromhex("48 f0 8f e2"), "data_abort"),
+)
+EXCEPTION_ABT_STACK_TOP = 0x813FE000
+EXCEPTION_UND_STACK_TOP = 0x813FD000
+CONSOLE_DRAW_LINE_IDENTITY = 0x84000BA8
+EXCEPTION_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und1"
+EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=armed"
+EXCEPTION_SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_exception_report.S"
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
 MMU_PATCH = (0x800074B4, 0xEE112F50, VIRT_BASE + MMU_CALLBACK_OFFSET)
@@ -94,7 +108,12 @@ def thumb_branch_w(source: int, target: int) -> bytes:
     return struct.pack("<HH", first, second)
 
 
-def console_input_marker(arm_init_progress: bool, arm_init_cpu_state: bool) -> str:
+def console_input_marker(
+    arm_init_progress: bool, arm_init_cpu_state: bool,
+    exception_report: bool = False, exception_self_test: bool = False,
+) -> str:
+    if exception_report:
+        return EXCEPTION_SELF_TEST_INPUT_MARKER if exception_self_test else EXCEPTION_ARMED_INPUT_MARKER
     if arm_init_cpu_state:
         return CONSOLE_CPU_STATE_INPUT_MARKER
     if arm_init_progress:
@@ -104,8 +123,13 @@ def console_input_marker(arm_init_progress: bool, arm_init_cpu_state: bool) -> s
 
 def patch_flat(
     flat: bytes, console: bool = False, arm_init_progress: bool = False,
-    arm_init_cpu_state: bool = False,
+    arm_init_cpu_state: bool = False, exception_report: bool = False,
+    exception_self_test: bool = False, exception_page: bytes | None = None,
 ) -> tuple[bytes, tuple[dict, ...]]:
+    if exception_report and not console:
+        raise ValueError("XNU exception reporting requires the guarded console mappings")
+    if exception_self_test and not exception_report:
+        raise ValueError("exception self-test requires the XNU exception reporter")
     if arm_init_cpu_state and not arm_init_progress:
         raise ValueError("arm_init CPU-state progress requires the first progress hook")
     if arm_init_progress and not console:
@@ -131,6 +155,44 @@ def patch_flat(
     if mmu_continue != 0xE3A0300F:
         raise ValueError("unexpected XNU instruction after the post-MMU checkpoint")
     extended_plan = list(plan)
+    if exception_report:
+        if exception_page is None or len(exception_page) != PAGE:
+            raise ValueError("exception reporting requires an assembled 4 KiB vector page")
+        vector_offset = XNU_VECTOR_PAGE - (VIRT_BASE + PAGE)
+        if bytes(result[vector_offset + 0x100:vector_offset + 0x108]) != XNU_VECTOR_CAVE_PREFIX:
+            raise ValueError("unexpected data in the pinned high-vector page")
+        if any(result[vector_offset + 0x108:vector_offset + PAGE]):
+            raise ValueError("high-vector exception code cave is not zero-filled")
+        for slot, expected, name in XNU_VECTOR_SLOTS:
+            observed = bytes(result[vector_offset + slot:vector_offset + slot + 4])
+            if observed != expected:
+                raise ValueError(f"unexpected XNU {name} vector at 0x{XNU_VECTOR_PAGE + slot:08x}: {observed.hex()}")
+            replacement = exception_page[slot:slot + 4]
+            result[vector_offset + slot:vector_offset + slot + 4] = replacement
+            extended_plan.append({
+                "vm_address": XNU_VECTOR_PAGE + slot,
+                "expected_bytes": expected.hex(),
+                "replacement_bytes": replacement.hex(),
+                "kind": f"guarded high-vector {name} branch to standalone reporter",
+                "runtime_vector_vm_address": hex(0xFFFF0000 + slot),
+                "handler_vector_page_offset": hex(XNU_VECTOR_CAVE_OFFSET),
+            })
+        result[vector_offset + XNU_VECTOR_CAVE_OFFSET:vector_offset + PAGE] = exception_page[XNU_VECTOR_CAVE_OFFSET:]
+        extended_plan.append({
+            "vm_address": XNU_VECTOR_PAGE + XNU_VECTOR_CAVE_OFFSET,
+            "original_cave_bytes": "all zero after the preserved Octopus string",
+            "kind": "guarded 0x80004000 code cave for UND/ABT capture, formatter, and report data",
+            "runtime_high_vector_alias": "0xffff0200",
+            "runtime_linear_identity_alias": "0x84004200",
+            "report_data_identity_range": "0x84004700-0x84004a8f",
+            "font_map_identity": "0x84004700",
+            "font_data_identity": "0x84004740",
+            "exception_record_identity": "0x840048c0",
+            "uDF_abort_stack_tops": {
+                "abt": hex(EXCEPTION_ABT_STACK_TOP),
+                "und": hex(EXCEPTION_UND_STACK_TOP),
+            },
+        })
     if console:
         hook_offset = ARM_INIT_ENTRY - (VIRT_BASE + PAGE)
         observed = bytes(result[hook_offset:hook_offset + len(ARM_INIT_ENTRY_BYTES)])
@@ -239,8 +301,13 @@ def loader_definitions(image_span: int, source_offset: int, payload_size: int) -
 def build(
     stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None,
     console: bool = False, arm_init_progress: bool = False,
-    arm_init_cpu_state: bool = False,
+    arm_init_cpu_state: bool = False, exception_report: bool = False,
+    exception_self_test: bool = False,
 ) -> tuple[bytes, dict]:
+    if exception_report and not console:
+        raise ValueError("XNU exception reporting requires --xnu-console")
+    if exception_self_test and not exception_report:
+        raise ValueError("exception self-test requires --xnu-exception-report")
     if arm_init_cpu_state and not arm_init_progress:
         raise ValueError("arm_init CPU-state progress requires --arm-init-progress")
     if arm_init_progress and not console:
@@ -262,9 +329,25 @@ def build(
         VIRT_BASE + PAGE, 0x80007084, 0x13F3000,
     ):
         raise ValueError("unexpected iOS flat image layout")
+    exception_page = None
+    if exception_report:
+        exception_defs = {
+            "FB_LINE_0": 0x85108730,
+            "FB_LINE_1": 0x85110E30,
+            "FB_LINE_2": 0x85119530,
+            "FB_LINE_3": 0x85121C30,
+            "FB_LINE_4": ARM_INIT_PROGRESS_LINE,
+            "FB_LINE_5": ARM_INIT_CPU_STATE_LINE,
+            "CONSOLE_DRAW_LINE_VA": CONSOLE_DRAW_LINE_IDENTITY,
+        }
+        exception_page = assemble(
+            clang, exception_defs, EXCEPTION_SOURCE,
+            section=b".text.aries_xnu_exception",
+        )
     payload, patches = patch_flat(
         flat, console=console, arm_init_progress=arm_init_progress,
-        arm_init_cpu_state=arm_init_cpu_state,
+        arm_init_cpu_state=arm_init_cpu_state, exception_report=exception_report,
+        exception_self_test=exception_self_test, exception_page=exception_page,
     )
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
@@ -320,6 +403,14 @@ def build(
                 definitions["ARM_INIT_PROGRESS"] = 1
             if arm_init_cpu_state:
                 definitions["ARM_INIT_CPU_STATE_PROGRESS"] = 1
+            if exception_report:
+                definitions.update({
+                    "XNU_EXCEPTION_REPORT": 1,
+                    "EXCEPTION_ABT_STACK_TOP": EXCEPTION_ABT_STACK_TOP,
+                    "EXCEPTION_UND_STACK_TOP": EXCEPTION_UND_STACK_TOP,
+                })
+            if exception_self_test:
+                definitions["XNU_EXCEPTION_SELF_TEST"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -327,7 +418,19 @@ def build(
             screen_lines.append("ARM_INIT RESUMED")
         if arm_init_cpu_state:
             screen_lines.append("ARM STATE")
-        if arm_init_cpu_state:
+        if exception_self_test:
+            screen_lines = ["post-MMU three-line positive path", "deliberate UDF", "PC / LR / CPSR / FSR / FAR"]
+            screen_meaning = (
+                "the deliberately injected Undefined Instruction must replace the banner with a readable report "
+                "before the original arm_init continuation"
+            )
+        elif exception_report and arm_init_cpu_state:
+            screen_lines.append("UND/PABT/DABT reporters armed")
+            screen_meaning = (
+                "the last boot-banner checkpoint is ARM STATE; later exceptions are intended to replace it "
+                "with type, PC, LR, CPSR, and IFSR/IFAR or DFSR/DFAR"
+            )
+        elif arm_init_cpu_state:
             screen_meaning = (
                 "the sixth line is drawn after the CPU-data helper and TTBR0/TTBR1/TTBCR saves at 0x800d63e2, "
                 "before boot-argument parsing; it does not prove later XNU initialization"
@@ -349,6 +452,8 @@ def build(
                 "patterns": ({
                     "text": screen_lines,
                     "meaning": screen_meaning,
+                    "exception_report": exception_report,
+                    "exception_self_test": exception_self_test,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -376,7 +481,9 @@ def build(
         if any(header[608:1632]):
             raise ValueError("XNU console requires the pinned short stock cmdline")
         original_cmdline = header[64:576].split(b"\0", 1)[0]
-        input_marker = console_input_marker(arm_init_progress, arm_init_cpu_state)
+        input_marker = console_input_marker(
+            arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
+        )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
             raise ValueError("XNU console input marker does not fit the stock cmdline")
@@ -385,7 +492,9 @@ def build(
     header[576:608] = boot.image_id([kernel, ramdisk, b""])
     image = bytes(header) + kernel + bytes(boot.align(len(kernel)) - len(kernel)) + stock[rstart:]
     inspected = boot.inspect(image)
-    input_marker = console_input_marker(arm_init_progress, arm_init_cpu_state)
+    input_marker = console_input_marker(
+        arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
+    )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
         expected_cmdline, original["ramdisk_sha256"],
@@ -436,6 +545,11 @@ def build(
             "arm_init_cpu_state_site": hex(ARM_INIT_CPU_STATE_SITE) if arm_init_cpu_state else None,
             "arm_init_cpu_state_thunk_va": hex(VIRT_BASE + ARM_INIT_CPU_STATE_THUNK_OFFSET) if arm_init_cpu_state else None,
             "arm_init_cpu_state_hook_pa": hex(PHYS_BASE + ARM_INIT_CPU_STATE_HOOK_OFFSET) if arm_init_cpu_state else None,
+            "exception_report": exception_report,
+            "exception_self_test": exception_self_test,
+            "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
+            "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
+            "exception_report_code_pa": hex(PHYS_BASE + XNU_VECTOR_CAVE_OFFSET) if exception_report else None,
             "table_entries": {hex(index): hex(value) for index, value in CONSOLE_TABLE_ENTRIES.items()},
             "exception_vector_patch": False,
         } if console else None),
@@ -459,6 +573,14 @@ def main() -> None:
         "--arm-init-cpu-state", action="store_true",
         help="after arm_init initializes CPU data and saves TTBRs, draw a sixth line and continue to argument parsing",
     )
+    parser.add_argument(
+        "--xnu-exception-report", action="store_true",
+        help="install guarded high-vector Undef/Prefetch/Data Abort framebuffer reports and banked exception stacks",
+    )
+    parser.add_argument(
+        "--exception-self-test", action="store_true",
+        help="after the guarded post-MMU display path, deliberately execute UDF and halt on its register report",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -469,6 +591,8 @@ def main() -> None:
             args.stock.read_bytes(), args.macho.read_bytes(), args.clang,
             screen, console=args.xnu_console, arm_init_progress=args.arm_init_progress,
             arm_init_cpu_state=args.arm_init_cpu_state,
+            exception_report=args.xnu_exception_report,
+            exception_self_test=args.exception_self_test,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)
