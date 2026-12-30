@@ -145,6 +145,7 @@ fastboot -s 433a63de boot <out.img>
 - **未验证（不要当已完成）**：Krait 上未走路径的 cache-maintenance 安全性、非空 boot-argument parser、Aries ADT、APQ8064 GIC/decrementer/时钟中断、驱动、rootfs 与用户态；`mm1` 仅证绕过 cache/c15 后通过五项检查并返回；`virtBase=0x80000000`/`physBase=0x80200000` 覆盖物理 PC 恒等项已否定；纯 HANG 无独立 watchdog。见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。
 
 - **后续离线边界**：原 `800D8714 cpu_machine_idle_init` 的低向量映射/复制与当前prefix/bootargs冲突；原 `800D8786` 后空ADT缺64字节EntropyData而panic。irq1省略idle/sleep/SMP reset-vector setup、替换CNTV并在8786前验收原callback/deadline/IRQ，不得称完整arm_init；主机模拟IRQ不证明真机投递。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
+- **irq1 真机边界**：`IRQ1=4/STATE=0` 为 GIC setup 读回 guard 失败，实际 deadline/IRQ 尚未验证；零 `PRIOR/CONFIG` 仍有 enable-bank 隔离、SGI priority 和 IRQ17 priority 整字读零三类分支。不要从 `GROUP=0` 或 control=1 猜安全视图，不要把尚未采样的 callback 零字段当作指针安装失败；先补失败地址/实际读回证据。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
 
 ## 6. 环境与工具
 

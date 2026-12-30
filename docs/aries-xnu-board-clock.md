@@ -3,7 +3,7 @@
 本步承接已真机通过的 `vm1`（`800D8710`），目标是在 `800D8786` 的
 EntropyData 消费者调用前完成 CPU0 callback 安装、原 deadline consumer、
 两次分别重装的 DGT PPI17 IRQ，以及持续早期屏幕日志的集中验收。
-**同轮 stock 已通过；irq1 已单次 RAM boot，ABOOT 接受，屏幕报告和恢复待核验，累计约45次 RAM boot。**
+**irq1 真机未通过：`IRQ1=4/STATE=0`，GIC setup 读回 guard 失败；用户手动恢复 Android 已核验，累计约45次 RAM boot。**
 
 唯一输入 marker：`aries.xnu_clock=irq1`。最终镜像
 `out/boot-probe/aries-xnu-board-irq1.img`，27,887,616 bytes，SHA-256：
@@ -200,9 +200,55 @@ transport/ro.serialno/硬件serial均433a63de，初始boot ID为
 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-board-irq1.img`。
 Sending/Booting 均 OKAY（0.856/0.058秒），累计约45次 RAM boot。
 证据 `irq1-round-candidate-dispatch.json`、`irq1-round-candidate-{product,fastboot}.log`。
-**当前仅确认 ABOOT 接受，尚未收到本轮屏幕报告；未判定 CPU0 IRQ/日志功能通过，
-未取得候选后的 Android 恢复 boot ID。** 保留当前画面，不自动重发或重启；
-先按上述冻结21行判据核对照片，再由用户手动恢复并核验 Android。
+dispatch 阶段仅确认 ABOOT 接受，当时尚无屏幕报告，未判定 CPU0 IRQ/日志功能通过。
+
+## 真机结果：GIC setup 冻结失败，Android 恢复通过
+
+用户完整照片原样转录（十六进制），绑定上述最终镜像和同轮 stock boot ID：
+
+```text
+IRQ1:    00000004
+STATE:   00000000
+IRQS:    00000000
+EOIS:    00000000
+TOKEN A: 00000000
+TOKEN B: 00000000
+RAW A:   00000000
+RAW B:   00000000
+CLOCK:   00000000
+GETDEC:  00000000
+SETDEC:  00000000
+READS:   00000003
+TIMERR:  00000000
+DGT1:    00000000
+MASKED:  00000000
+GROUP:   00000000
+CPU CTL: 00000001
+DISTCTL: 00000001
+CONFIG:  00000000
+PRIOR:   00000000
+EXPIRED: 00000000
+```
+
+**未通过上机前冻结判据。** `STATE=0` 表明 setup 尚未成功返回，实际 deadline/IRQ
+投递阶段未执行。按实际指令顺序，仍有三类可能：implemented enable-bank 隔离读回
+非零；四个 SGI priority word 之一不等于 F0F0F0F0；IRQ17 priority RMW 后整字读回零。
+最后一种不能由 `PRIOR=0` 排除，因为代码先存读回再检查 A0。
+`CONFIG=0/PRIOR=0` 可排除后面的 config bit3/PMR 失败（要先通过 A0 检查）。
+现有报告没有具体失败 bank、MMIO 地址或实际读回，不能进一步确定根因；
+`GROUP=0` 与两个 control=1 仍不证明安全/非安全分类。零 callback 字段是未到采样点，
+不是安装指针为零的证据；READS=3 和 TIMERR/DGT1=0 也不证明后续 IRQ 功能。
+报告已真实可见，但照片不证明清屏前曾出现三条持续日志。
+
+原始照片 SHA-256 `736a71cefe2cbddbddeb2e273ee3dbf262a298aa1727523d5968543cdeae65aa`；
+照片、完整字段和失败判定仅保存在 `out/boot-probe/irq1-round-screen.jpg`、
+`irq1-round-observation.json`。没有自动重发候选或恢复命令。
+
+用户主动手动重启后，普通只读 ADB 核验 transport/ro.serialno/boot serial 均
+433a63de、aries/msm8960/MI 2S、新 boot ID
+`b3b8cad4-85e4-4195-8b00-3cabaf0eed3f`、Linux `3.4.113-perf-gd0a163f`、
+完整原 cmdline 和 boot_completed=1；证据 `irq1-round-recovery-android.json`。
+这是手动恢复，不是候选自行返回。累计仍约45次 RAM boot，不推送。
 
 完整 `arm_init`、idle/sleep/SMP reset-vector、EntropyData、kernel allocator/bootstrap、scheduler IRQ、Aries ADT、
 独立频率校准、SMP、休眠、驱动与 userland 均不属于本步已验证事实。
