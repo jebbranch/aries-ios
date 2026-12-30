@@ -2,6 +2,15 @@
 #ifdef FB_MARK_ADDRESS
 #include "aries_display_mark.inc"
 #endif
+#ifdef XNU_EXCEPTION_REPORT
+#define CONSOLE_FB_SLOT0 0x400
+#define CONSOLE_FB_SLOT1 0x404
+#define CONSOLE_FB_SLOT2 0x408
+#else
+#define CONSOLE_FB_SLOT0 0x144
+#define CONSOLE_FB_SLOT1 0x148
+#define CONSOLE_FB_SLOT2 0x14c
+#endif
         .syntax unified
         .arm
         .section .text.aries_ios_loader,"ax",%progbits
@@ -244,14 +253,6 @@ mmu_checkpoint:
         load32  r7, PHYS_BASE + 0x4412
         cmp     r6, r7
         bne     fail_m05
-#ifdef XNU_EXCEPTION_REPORT
-        @ Verify the L1 section used by both emergency exception stacks.
-        load32  r4, TABLE_VA + 0x813 * 4
-        ldr     r6, [r4]
-        load32  r7, 0x85310402
-        cmp     r6, r7
-        bne     fail_map
-#endif
 #ifdef XNU_CONSOLE
         @ Confirm that the early physical writes survived the XNU table setup.
         load32  r4, TABLE_VA
@@ -259,36 +260,46 @@ mmu_checkpoint:
         load32  r7, CONSOLE_TABLE_DSI
         cmp     r6, r7
         bne     fail_map
-        ldr     r6, [r4, #0x144]
+        ldr     r6, [r4, #0x144]         @ MDP L1[0x051], independent of FB VA.
         load32  r7, CONSOLE_TABLE_MDP
         cmp     r6, r7
         bne     fail_map
         add     r4, r4, #0x2000
-        ldr     r6, [r4, #0x144]
+        ldr     r6, [r4, #CONSOLE_FB_SLOT0]
         load32  r7, CONSOLE_TABLE_FB0
         cmp     r6, r7
         bne     fail_map
-        ldr     r6, [r4, #0x148]
+        ldr     r6, [r4, #CONSOLE_FB_SLOT1]
         load32  r7, CONSOLE_TABLE_FB1
         cmp     r6, r7
         bne     fail_map
-        ldr     r6, [r4, #0x14c]
+        ldr     r6, [r4, #CONSOLE_FB_SLOT2]
         load32  r7, CONSOLE_TABLE_FB2
         cmp     r6, r7
         bne     fail_map
 #ifdef XNU_EXCEPTION_REPORT
-        @ Existing XNU abort stubs use uninitialized per-CPU state here.
-        @ Install dedicated UND/ABT stacks in the reserved kernel-data tail.
-        push    {r3, r12}
-        cpsid   aif
-        cps     #0x17
-        load32  r12, EXCEPTION_ABT_STACK_TOP
-        mov     sp, r12
-        cps     #0x1b
-        load32  r12, EXCEPTION_UND_STACK_TOP
-        mov     sp, r12
-        cps     #0x13
-        pop     {r3, r12}
+        @ Standalone handlers set their own SP on entry. Require high vectors,
+        @ A32 exceptions, LE data and the pinned TEX-remap interpretation.
+        mrc     p15, 0, r4, c1, c0, 0
+        tst     r4, #0x42000000         @ TE | EE must both be clear.
+        bne     fail_map
+        tst     r4, #0x2000            @ V: high vectors.
+        beq     fail_map
+        tst     r4, #0x10000000        @ TRE: PRRR/NMRR are in use.
+        beq     fail_map
+        mrc     p15, 0, r6, c10, c2, 0
+        load32  r7, 0x1f08022a
+        cmp     r6, r7
+        bne     fail_map
+        mrc     p15, 0, r6, c10, c2, 1
+        load32  r7, 0x01210121
+        cmp     r6, r7
+        bne     fail_map
+        @ Private record/stack page occupies only the last 4 KiB of the known
+        @ active framebuffer. Initialize its one-shot lock before arm_init.
+        load32  r4, 0x902a2980
+        mov     r6, #0
+        str     r6, [r4]
 #endif
         push    {r3, lr}               @ Keep XNU's arm_init target across the local call.
         adr     lr, .Lconsole_boot_return
@@ -296,6 +307,11 @@ mmu_checkpoint:
 .Lconsole_boot_return:
         pop     {r3, lr}
 #ifdef XNU_EXCEPTION_SELF_TEST
+        @ Deterministic SPSR for the deliberate A32 UDF positive control.
+        cpsid   aif
+        mov     r3, #0
+        msr     cpsr_fs, r3
+        cmp     r3, #1
         udf     #0x5a
 #endif
         @ The displaced instruction at 0x800074b4 reads CPACR into r2.
@@ -474,13 +490,13 @@ console_map:
         cmp     r4, #0
         bne     .Lconsole_map_no
         add     r6, r3, #0x2000
-        ldr     r4, [r6, #0x144]
+        ldr     r4, [r6, #CONSOLE_FB_SLOT0]
         cmp     r4, #0
         bne     .Lconsole_map_no
-        ldr     r4, [r6, #0x148]
+        ldr     r4, [r6, #CONSOLE_FB_SLOT1]
         cmp     r4, #0
         bne     .Lconsole_map_no
-        ldr     r4, [r6, #0x14c]
+        ldr     r4, [r6, #CONSOLE_FB_SLOT2]
         cmp     r4, #0
         bne     .Lconsole_map_no
         load32  r4, CONSOLE_TABLE_DSI
@@ -488,11 +504,11 @@ console_map:
         load32  r4, CONSOLE_TABLE_MDP
         str     r4, [r3, #0x144]
         load32  r4, CONSOLE_TABLE_FB0
-        str     r4, [r6, #0x144]
+        str     r4, [r6, #CONSOLE_FB_SLOT0]
         load32  r4, CONSOLE_TABLE_FB1
-        str     r4, [r6, #0x148]
+        str     r4, [r6, #CONSOLE_FB_SLOT1]
         load32  r4, CONSOLE_TABLE_FB2
-        str     r4, [r6, #0x14c]
+        str     r4, [r6, #CONSOLE_FB_SLOT2]
         mov     r0, #1
         bx      lr
 .Lconsole_map_no:
@@ -547,13 +563,8 @@ console_draw_line:
         push    {r3-r11, lr}
         mov     r4, r0                  @ String pointer.
         mov     r5, r1                  @ Top-left RGB888 destination.
-#ifdef XNU_EXCEPTION_REPORT
-        ldr     r6, .Lexception_font_map_literal
-        ldr     r10, .Lexception_font_data_literal
-#else
         adr     r6, console_font_map
         adr     r10, console_font_data
-#endif
         movw    lr, #2160               @ ABOOT row pitch in bytes.
 .Lconsole_char:
         ldrb    r7, [r4], #1
@@ -602,12 +613,6 @@ console_draw_line:
         b       .Lconsole_char
 .Lconsole_draw_done:
         pop     {r3-r11, pc}
-#ifdef XNU_EXCEPTION_REPORT
-.Lexception_font_map_literal:
-        .word   0x84004700
-.Lexception_font_data_literal:
-        .word   0x84004740
-#endif
 
         .org    0xC70
 console_arm_init_hook:

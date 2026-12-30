@@ -1,13 +1,19 @@
         .syntax unified
         .arm
         .section .text.aries_xnu_exception,"ax",%progbits
-        .macro  load32 reg, value
+        .macro load32 reg, value
         movw    \reg, #((\value) & 0xffff)
         movt    \reg, #(((\value) >> 16) & 0xffff)
         .endm
+        .macro localcall target
+        adr     lr, 1f
+        b       \target
+1:
+        .endm
 
-        @ Replacement high-vector instructions. The builder copies these three
-        @ guarded words only and preserves XNU's reset/SVC/IRQ/FIQ entries.
+        @ Only these three guarded vector words are copied over XNU's entries.
+        @ Code and immutable data use the high alias; writable capture state,
+        @ strings and stacks use the last page of the active framebuffer.
         .org    0x04
         b       exception_undef
         .org    0x0c
@@ -15,213 +21,287 @@
         .org    0x10
         b       exception_data_abort
 
-        .macro  save_exception type
-        cpsid   aif
+        @ Pinned Thumb panic prologues B.W to these low linear aliases. A
+        @ word-aligned LDR.W PC literal then selects our high A32 entry.
+        .thumb
+        .org    0x180
+        ldr.w   pc, [pc, #0]
+        .word   0xffff0290
+        .org    0x190
+        ldr.w   pc, [pc, #0]
+        .word   0xffff02c0
+        .arm
+
+        .macro save_exception kind, stack_top
+        cpsid   aif                      @ Never changes the interrupted SPSR.
+        load32  sp, \stack_top
         stmdb   sp!, {r0-r12, lr}
+        sub     sp, sp, #8               @ 64-byte, eight-byte-aligned frame.
         mrs     r0, spsr
-        stmdb   sp!, {r0}
-        mov     r1, #\type
+        str     r0, [sp]
+        mov     r1, #\kind
         b       exception_capture
         .endm
-
         .org    0x200
 exception_undef:
-        save_exception 1
+        save_exception 1, 0x902a2e00
+        .org    0x230
 exception_prefetch_abort:
-        save_exception 2
+        save_exception 2, 0x902a2f00
+        .org    0x260
 exception_data_abort:
-        save_exception 3
+        save_exception 3, 0x902a2f00
+
+        .macro save_panic kind
+        load32  sp, 0x902a3000
+        stmdb   sp!, {r0-r12, lr}
+        mrs     r0, cpsr                 @ Capture flags/masks before masking.
+        cpsid   aif
+        sub     sp, sp, #8
+        orr     r0, r0, #0x20            @ Original panic entry was Thumb.
+        str     r0, [sp]
+        mov     r1, #\kind
+        b       exception_capture
+        .endm
+        .org    0x290
+exception_panic:
+        save_panic 4
+        .org    0x2c0
+exception_panic_options:
+        save_panic 5
 
 exception_capture:
-        @ Frame: SPSR at +0, r0-r12 at +4..+52, exception LR at +56.
-        ldr     r4, [sp]                @ SPSR: interrupted/fault CPSR.
-        ldr     r5, [sp, #56]          @ Raw LR_und or LR_abt.
+        @ Frame: saved CPSR/SPSR +0, padding +4, r0-r12 +8..+56,
+        @ raw LR_und/LR_abt or panic caller LR +60. The record is one-shot;
+        @ a nested fault may overwrite a frame, but cannot replace the record.
+        load32  r9, 0x902a2980
+        ldr     r2, [r9]
+        cmp     r2, #0
+        bne     .Lreport_halt
+        mov     r2, #1
+        str     r2, [r9]
+        ldr     r4, [sp]
+        ldr     r5, [sp, #60]
         mov     r6, r5
-        cmp     r1, #3
-        subeq   r6, r6, #8             @ Data-abort instruction PC.
-        cmp     r1, #2
-        subeq   r6, r6, #4             @ Prefetch-abort instruction PC.
         cmp     r1, #1
-        subeq   r6, r6, #4             @ Undefined-instruction PC.
-
-        mov     r7, #0                 @ Undef has no IFSR/DFSR or FAR.
+        bne     .Lnot_undef
+        @ The pinned iOS 10.3.4 handler at 0x80005024..30 uses this T test.
+        tst     r4, #0x20
+        subeq   r6, r6, #4
+        subne   r6, r6, #2
+        b       .Lpc_ready
+.Lnot_undef:
+        cmp     r1, #2
+        subeq   r6, r6, #4
+        cmp     r1, #3
+        subeq   r6, r6, #8
+        cmp     r1, #4
+        bne     .Lnot_panic
+        load32  r6, 0x80026d80
+        b       .Lpc_ready
+.Lnot_panic:
+        cmp     r1, #5
+        bne     .Lpc_ready
+        load32  r6, 0x80027096
+.Lpc_ready:
+        mov     r7, #0
         mov     r8, #0
         cmp     r1, #2
-        beq     .Lread_prefetch_fault
+        beq     .Lread_prefetch
         cmp     r1, #3
-        beq     .Lread_data_fault
-        b       .Lfault_registers_ready
-.Lread_prefetch_fault:
-        mrc     p15, 0, r7, c5, c0, 1  @ IFSR.
-        mrc     p15, 0, r8, c6, c0, 2  @ IFAR.
-        b       .Lfault_registers_ready
-.Lread_data_fault:
-        mrc     p15, 0, r7, c5, c0, 0  @ DFSR.
-        mrc     p15, 0, r8, c6, c0, 0  @ DFAR.
-.Lfault_registers_ready:
-        load32  r9, 0x840048c0
-        str     r1, [r9]
-        str     r6, [r9, #4]
-        str     r5, [r9, #8]
-        str     r4, [r9, #12]
-        str     r7, [r9, #16]
-        str     r8, [r9, #20]
-        mrc     p15, 0, r2, c1, c0, 0
-        tst     r2, #1
-        beq     .Lphysical_fb
-        load32  r2, 0x85100000
-        b       .Lfb_base_ready
-.Lphysical_fb:
-        load32  r2, 0x89100000
-.Lfb_base_ready:
-        str     r2, [r9, #36]
+        bne     .Lfault_regs_ready
+        mrc     p15, 0, r7, c5, c0, 0    @ DFSR; PC/FAR precision depends on status.
+        mrc     p15, 0, r8, c6, c0, 0    @ DFAR.
+        b       .Lfault_regs_ready
+.Lread_prefetch:
+        mrc     p15, 0, r7, c5, c0, 1    @ IFSR.
+        mrc     p15, 0, r8, c6, c0, 2    @ IFAR.
+.Lfault_regs_ready:
+        str     r1, [r9, #4]
+        str     r6, [r9, #8]
+        str     r5, [r9, #12]
+        str     r4, [r9, #16]
+        str     r7, [r9, #20]
+        str     r8, [r9, #24]
 
-        cmp     r1, #1
-        beq     .Lformat_undef
+        @ The vector page becomes read-only later in arm_init. Copy writable
+        @ formatting templates into the last active framebuffer page instead.
+        load32  r0, 0xffff0a00
+        load32  r2, 0x902a2a00
+        mov     r3, #128
+.Lcopy_templates:
+        ldr     r4, [r0], #4
+        str     r4, [r2], #4
+        subs    r3, r3, #1
+        bne     .Lcopy_templates
+
+        @ One 32-byte type slot per kind. UDF and software panic do not read
+        @ stale abort registers; their FSR/FAR lines remain explicitly N/A.
+        load32  r0, 0x902a2a00 - 32
+        add     r0, r0, r1, lsl #5
+        str     r0, [r9, #28]
+        load32  r0, 0x902a2b00
+        load32  r2, 0x902a2b20
         cmp     r1, #2
-        beq     .Lformat_prefetch
-        load32  r0, 0x84004940
-        load32  r10, 0x84004a00
-        load32  r11, 0x84004a60
-        b       .Lformat_values
-.Lformat_undef:
-        load32  r0, 0x84004900
-        load32  r10, 0x840049c0
-        load32  r11, 0x84004a20
-        b       .Lformat_values
-.Lformat_prefetch:
-        load32  r0, 0x84004920
-        load32  r10, 0x840049e0
-        load32  r11, 0x84004a40
-.Lformat_values:
-        load32  r9, 0x840048c0
-        str     r0, [r9, #24]
-        str     r10, [r9, #28]
-        str     r11, [r9, #32]
-        ldr     r1, [r9, #4]
-        load32  r0, 0x84004960
-        add     r0, r0, #4
-.Lhex_pc_call:
-        adr     lr, .Lhex_pc_return
-        b       format_hex8
-.Lhex_pc_return:
+        beq     .Lprefetch_labels
+        cmp     r1, #3
+        bne     .Llabels_ready
+        load32  r0, 0x902a2b80
+        load32  r2, 0x902a2ba0
+        b       .Llabels_ready
+.Lprefetch_labels:
+        load32  r0, 0x902a2b40
+        load32  r2, 0x902a2b60
+.Llabels_ready:
+        str     r0, [r9, #32]
+        str     r2, [r9, #36]
+        load32  r0, 0x902a2ac0
+        cmp     r1, #4
+        blo     .Llr_label_ready
+        load32  r0, 0x902a2be0
+.Llr_label_ready:
+        str     r0, [r9, #40]
+
         ldr     r1, [r9, #8]
-        load32  r0, 0x84004980
-        add     r0, r0, #4
-        adr     lr, .Lhex_lr_return
-        b       format_hex8
-.Lhex_lr_return:
+        load32  r0, 0x902a2aa4
+        localcall format_hex8
         ldr     r1, [r9, #12]
-        load32  r0, 0x840049a0
-        add     r0, r0, #6
-        adr     lr, .Lhex_cpsr_return
-        b       format_hex8
-.Lhex_cpsr_return:
+        ldr     r0, [r9, #40]
+        ldr     r2, [r9, #4]
+        cmp     r2, #4
+        addlo   r0, r0, #8               @ EXC LR: has eight prefix bytes.
+        addhs   r0, r0, #4               @ Software panic shows the caller LR.
+        localcall format_hex8
         ldr     r1, [r9, #16]
-        ldr     r0, [r9, #28]
-        cmp     r1, #1                 @ UDF's "FSR" label is one char shorter.
-        addeq   r0, r0, #5
-        addne   r0, r0, #6
-        adr     lr, .Lhex_fsr_return
-        b       format_hex8
-.Lhex_fsr_return:
+        load32  r0, 0x902a2ae6
+        localcall format_hex8
+        ldr     r2, [r9, #4]
+        cmp     r2, #2
+        beq     .Lformat_abort
+        cmp     r2, #3
+        bne     .Ldraw_report
+.Lformat_abort:
         ldr     r1, [r9, #20]
         ldr     r0, [r9, #32]
-        cmp     r1, #1                 @ UDF's "FAR" label is one char shorter.
-        addeq   r0, r0, #5
-        addne   r0, r0, #6
-        adr     lr, .Lhex_far_return
-        b       format_hex8
-.Lhex_far_return:
+        add     r0, r0, #6
+        localcall format_hex8
+        ldr     r1, [r9, #24]
+        ldr     r0, [r9, #36]
+        add     r0, r0, #6
+        localcall format_hex8
 
-        ldr     r0, [r9, #24]
-        ldr     r1, [r9, #36]
-        load32  r10, 0x8730
-        add     r1, r1, r10
-        adr     lr, .Lreport_line0_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line0_return:
-        load32  r0, 0x84004960
-        ldr     r1, [r9, #36]
-        load32  r10, 0x10e30
-        add     r1, r1, r10
-        adr     lr, .Lreport_line1_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line1_return:
-        load32  r0, 0x84004980
-        ldr     r1, [r9, #36]
-        load32  r10, 0x19530
-        add     r1, r1, r10
-        adr     lr, .Lreport_line2_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line2_return:
-        load32  r0, 0x840049a0
-        ldr     r1, [r9, #36]
-        load32  r10, 0x21c30
-        add     r1, r1, r10
-        adr     lr, .Lreport_line3_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line3_return:
+.Ldraw_report:
         ldr     r0, [r9, #28]
-        ldr     r1, [r9, #36]
-        load32  r10, 0x2a330
-        add     r1, r1, r10
-        adr     lr, .Lreport_line4_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line4_return:
+        load32  r1, 0x90008730
+        localcall draw_line
+        load32  r0, 0x902a2aa0
+        load32  r1, 0x90010e30
+        localcall draw_line
+        ldr     r0, [r9, #40]
+        load32  r1, 0x90019530
+        localcall draw_line
+        load32  r0, 0x902a2ae0
+        load32  r1, 0x90021c30
+        localcall draw_line
         ldr     r0, [r9, #32]
-        ldr     r1, [r9, #36]
-        load32  r10, 0x32a30
-        add     r1, r1, r10
-        adr     lr, .Lreport_line5_return
-        load32  r12, CONSOLE_DRAW_LINE_VA
-        bx      r12
-.Lreport_line5_return:
+        load32  r1, 0x9002a330
+        localcall draw_line
+        ldr     r0, [r9, #36]
+        load32  r1, 0x90032a30
+        localcall draw_line
         dsb     sy
         load32  r12, 0x0510000c
         mov     r2, #1
         str     r2, [r12]
         dsb     sy
         mov     r3, #0x01000000
-.Lreport_mdp_delay:
+.Lmdp_delay:
         subs    r3, r3, #1
-        bne     .Lreport_mdp_delay
+        bne     .Lmdp_delay
         load32  r12, 0x04700090
         str     r2, [r12]
         dsb     sy
         mov     r3, #0x01000000
-.Lreport_dsi_delay:
+.Ldsi_delay:
         subs    r3, r3, #1
-        bne     .Lreport_dsi_delay
+        bne     .Ldsi_delay
 .Lreport_halt:
         b       .Lreport_halt
 
 format_hex8:
-        load32  r5, 0x84004a80
+        load32  r5, 0xffff0bc0
         mov     r2, #8
         mov     r3, #28
-.Lformat_hex_loop:
+.Lhex_loop:
         mov     r4, r1, lsr r3
         and     r4, r4, #0xf
         ldrb    r4, [r5, r4]
         strb    r4, [r0], #1
-        subs    r3, r3, #4
+        sub     r3, r3, #4
         subs    r2, r2, #1
-        bne     .Lformat_hex_loop
+        bne     .Lhex_loop
         bx      lr
 
-        .org    0x700
+        @ Standalone renderer. Immutable high-vector data remains readable
+        @ after XNU protects that page; writable state/stacks use Normal NC
+        @ framebuffer memory. No CPUData or external stack/helper.
+        @ Maximum stack use is the 64-byte entry frame plus these 40 bytes.
+draw_line:
+        push    {r3-r11, lr}
+        mov     r4, r0
+        mov     r5, r1
+        load32  r6, 0xffff0800
+        load32  r10, 0xffff0840
+        movw    lr, #2160
+.Lchar:
+        ldrb    r7, [r4], #1
+        cmp     r7, #0
+        beq     .Ldraw_done
+        sub     r8, r7, #32
+        cmp     r8, #64
+        movhs   r8, #0
+        ldrb    r8, [r6, r8]
+        add     r9, r10, r8, lsl #3
+        mov     r8, #8
+        mov     r12, r5
+.Lglyph_row:
+        ldrb    r11, [r9], #1
+        mov     r2, #2
+.Lglyph_y:
+        mov     r1, r12
+        mov     r3, r11
+        mov     r0, #8
+.Lglyph_x:
+        tst     r3, #0x80
+        moveq   r7, #0
+        movne   r7, #0xff
+        .rept 6
+        strb    r7, [r1], #1
+        .endr
+        lsl     r3, r3, #1
+        subs    r0, r0, #1
+        bne     .Lglyph_x
+        mov     r7, #0
+        .rept 6
+        strb    r7, [r1], #1
+        .endr
+        add     r12, r12, lr
+        subs    r2, r2, #1
+        bne     .Lglyph_y
+        subs    r8, r8, #1
+        bne     .Lglyph_row
+        add     r5, r5, #54
+        b       .Lchar
+.Ldraw_done:
+        pop     {r3-r11, pc}
+
+        .org    0x800
 exception_font_map:
-        .byte   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        .byte   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31
         .byte   14,15,20,21,22,16,17,23,18,24,30,0,0,0,0,0
-        .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,0
+        .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,32
         .byte   29,0,8,9,10,11,12,0,13,0,0,0,0,0,0,19
-        .org    0x740
+        .org    0x840
 exception_font_data:
         .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00 @ space
         .byte 0x18,0x24,0x42,0x42,0x7e,0x42,0x42,0x00 @ A
@@ -254,47 +334,65 @@ exception_font_data:
         .byte 0x40,0x40,0x40,0x40,0x40,0x40,0x7e,0x00 @ L
         .byte 0x7c,0x42,0x42,0x7c,0x40,0x40,0x40,0x00 @ P
         .byte 0x00,0x18,0x18,0x00,0x18,0x18,0x00,0x00 @ colon
-
-        .org    0x8c0
-exception_record:
-        .space  40, 0
-        .org    0x900
-report_type_undef:
-        .asciz  "UDF               "
-        .org    0x920
-report_type_prefetch:
-        .asciz  "PREFETCH          "
-        .org    0x940
-report_type_data:
-        .asciz  "DATA              "
-        .org    0x960
-report_pc:
-        .asciz  "PC: 00000000      "
+        .byte 0x02,0x04,0x08,0x10,0x20,0x40,0x00,0x00 @ slash
+        .byte 0x3c,0x42,0x42,0x42,0x42,0x42,0x3c,0x00 @ O
         .org    0x980
-report_lr:
-        .asciz  "LR: 00000000      "
-        .org    0x9a0
-report_cpsr:
-        .asciz  "CPSR: 00000000    "
-        .org    0x9c0
-report_fsr_undef:
-        .asciz  "FSR: 00000000     "
-        .org    0x9e0
-report_fsr_prefetch:
-        .asciz  "IFSR: 00000000    "
+exception_record:
+        .space  0x80, 0
+
+        .macro report_string text
+        .ascii  "\text"
+        .fill   31-(.-.Lstring_start),1,32
+        .byte   0
+        .endm
         .org    0xa00
-report_fsr_data:
-        .asciz  "DFSR: 00000000    "
+.Lstring_start:
+        report_string "UDF"
         .org    0xa20
-report_far_undef:
-        .asciz  "FAR: 00000000     "
+.Lstring_start2:
+        .ascii  "PREFETCH                       "
+        .byte   0
         .org    0xa40
-report_far_prefetch:
-        .asciz  "IFAR: 00000000    "
+        .ascii  "DATA                           "
+        .byte   0
         .org    0xa60
-report_far_data:
-        .asciz  "DFAR: 00000000    "
+        .ascii  "PANIC                          "
+        .byte   0
         .org    0xa80
-exception_hex_digits:
+        .ascii  "PANIC OPTIONS                  "
+        .byte   0
+        .org    0xaa0
+        .ascii  "PC: 00000000                   "
+        .byte   0
+        .org    0xac0
+        .ascii  "EXC LR: 00000000               "
+        .byte   0
+        .org    0xae0
+        .ascii  "CPSR: 00000000                 "
+        .byte   0
+        .org    0xb00
+        .ascii  "FSR: N/A                       "
+        .byte   0
+        .org    0xb20
+        .ascii  "FAR: N/A                       "
+        .byte   0
+        .org    0xb40
+        .ascii  "IFSR: 00000000                 "
+        .byte   0
+        .org    0xb60
+        .ascii  "IFAR: 00000000                 "
+        .byte   0
+        .org    0xb80
+        .ascii  "DFSR: 00000000                 "
+        .byte   0
+        .org    0xba0
+        .ascii  "DFAR: 00000000                 "
+        .byte   0
+        .org    0xbc0
         .ascii  "0123456789ABCDEF"
+        .org    0xbe0
+        .ascii  "LR: 00000000                   "
+        .byte   0
+        @ Scratch-page offsets 0xd00..0xdff UND, 0xe00..0xeff ABT,
+        @ 0xf00..0xfff panic. These reserved bytes in the code page stay zero.
         .org    4096

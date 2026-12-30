@@ -49,18 +49,25 @@ ARM_INIT_CPU_STATE_THUNK_OFFSET = 0xF00
 ARM_INIT_CPU_STATE_HOOK_OFFSET = 0xF80
 ARM_INIT_CPU_STATE_LINE = 0x85132A30
 XNU_VECTOR_PAGE = 0x80004000
-XNU_VECTOR_CAVE_OFFSET = 0x200
+XNU_VECTOR_CAVE_OFFSET = 0x180
 XNU_VECTOR_CAVE_PREFIX = b"Octopus "
 XNU_VECTOR_SLOTS = (
     (0x04, bytes.fromhex("24 f0 8f e2"), "undef"),
     (0x0C, bytes.fromhex("3c f0 8f e2"), "prefetch_abort"),
     (0x10, bytes.fromhex("48 f0 8f e2"), "data_abort"),
 )
-EXCEPTION_ABT_STACK_TOP = 0x813FE000
-EXCEPTION_UND_STACK_TOP = 0x813FD000
-CONSOLE_DRAW_LINE_IDENTITY = 0x84000BA8
+EXCEPTION_ABT_STACK_TOP = 0x902A2F00
+EXCEPTION_UND_STACK_TOP = 0x902A2E00
+EXCEPTION_PANIC_STACK_TOP = 0x902A3000
+PANIC_HOOKS = (
+    (0x80026D80, bytes.fromhex("83 b0 f0 b5"), 0x180, "panic"),
+    (0x80027096, bytes.fromhex("f0 b5 03 af"), 0x190, "panic_with_options"),
+)
+EXCEPTION_SELF_TEST_UDF = struct.pack("<I", 0xE7F005FA)
 EXCEPTION_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und1"
-EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=armed"
+EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=exc1"
+EXCEPTION_FRAMEBUFFER_VA = 0x90000000
+EXCEPTION_DATA_PAGE_VA = 0x902A2000
 EXCEPTION_SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_exception_report.S"
 PRE_PATCH = (0x800072FC, 0xE3A0B000, VIRT_BASE + PRE_CALLBACK_OFFSET)
 KRAIT_PATCH = (0x80007378, 0xEE7FBF70, 0x8000744C)
@@ -80,6 +87,12 @@ CONSOLE_TABLE_ENTRIES = {
     0x852: 0x89210416,
     0x853: 0x89310416,
 }
+
+
+def console_table_entries(exception_report: bool = False) -> dict[int, int]:
+    """Diagnostic FB aliases survive arm_init's removal of PA identity slots."""
+    return {((index - 0x851 + 0x900) if exception_report and index >= 0x851 else index): value
+            for index, value in CONSOLE_TABLE_ENTRIES.items()}
 
 
 def patch_plan() -> tuple[dict, ...]:
@@ -175,24 +188,42 @@ def patch_flat(
                 "replacement_bytes": replacement.hex(),
                 "kind": f"guarded high-vector {name} branch to standalone reporter",
                 "runtime_vector_vm_address": hex(0xFFFF0000 + slot),
-                "handler_vector_page_offset": hex(XNU_VECTOR_CAVE_OFFSET),
+                "handler_vector_page_offset": hex({0x04: 0x200, 0x0C: 0x230, 0x10: 0x260}[slot]),
             })
         result[vector_offset + XNU_VECTOR_CAVE_OFFSET:vector_offset + PAGE] = exception_page[XNU_VECTOR_CAVE_OFFSET:]
         extended_plan.append({
             "vm_address": XNU_VECTOR_PAGE + XNU_VECTOR_CAVE_OFFSET,
             "original_cave_bytes": "all zero after the preserved Octopus string",
             "kind": "guarded 0x80004000 code cave for UND/ABT capture, formatter, and report data",
-            "runtime_high_vector_alias": "0xffff0200",
-            "runtime_linear_identity_alias": "0x84004200",
-            "report_data_identity_range": "0x84004700-0x84004a8f",
-            "font_map_identity": "0x84004700",
-            "font_data_identity": "0x84004740",
-            "exception_record_identity": "0x840048c0",
-            "uDF_abort_stack_tops": {
+            "runtime_high_vector_alias": "0xffff0180",
+            "runtime_linear_identity_alias": "0x84004180",
+            "font_map_high_va": "0xffff0800",
+            "font_data_high_va": "0xffff0840",
+            "exception_record_va": "0x902a2980",
+            "private_data_page_va": "0x902a2000",
+            "private_data_page_pa": "0x893a2000",
+            "emergency_stack_tops": {
                 "abt": hex(EXCEPTION_ABT_STACK_TOP),
                 "und": hex(EXCEPTION_UND_STACK_TOP),
+                "panic": hex(EXCEPTION_PANIC_STACK_TOP),
             },
         })
+        for address, expected, veneer, name in PANIC_HOOKS:
+            offset = address - (VIRT_BASE + PAGE)
+            observed = bytes(result[offset:offset + len(expected)])
+            if observed != expected:
+                raise ValueError(f"unexpected Thumb {name} prologue at 0x{address:08x}: {observed.hex()}")
+            target = XNU_VECTOR_PAGE + veneer
+            replacement = thumb_branch_w(address, target)
+            result[offset:offset + len(replacement)] = replacement
+            extended_plan.append({
+                "vm_address": address,
+                "expected_bytes": expected.hex(),
+                "replacement_bytes": replacement.hex(),
+                "target_vm_address": target,
+                "kind": f"guarded Thumb {name} entry to standalone high-vector report",
+                "entry_pc_meaning": "hooked panic entry; LR is the original caller return address",
+            })
     if console:
         hook_offset = ARM_INIT_ENTRY - (VIRT_BASE + PAGE)
         observed = bytes(result[hook_offset:hook_offset + len(ARM_INIT_ENTRY_BYTES)])
@@ -298,6 +329,18 @@ def loader_definitions(image_span: int, source_offset: int, payload_size: int) -
     }
 
 
+def patch_report(item: dict) -> dict:
+    """Serialize mixed word/byte/cave patches without inventing absent fields."""
+    report = dict(item)
+    for field in ("vm_address", "expected_word", "replacement_word", "target_vm_address",
+                  "runtime_identity_target_pa"):
+        if field in report:
+            report[field] = hex(report[field])
+    if "target_vm_address" in item and "runtime_identity_target_pa" not in item:
+        report["runtime_identity_target_pa"] = hex(PHYS_BASE + item["target_vm_address"] - VIRT_BASE)
+    return report
+
+
 def build(
     stock: bytes, macho: bytes, clang: str, screen: Scanout | None = None,
     console: bool = False, arm_init_progress: bool = False,
@@ -331,18 +374,8 @@ def build(
         raise ValueError("unexpected iOS flat image layout")
     exception_page = None
     if exception_report:
-        exception_defs = {
-            "FB_LINE_0": 0x85108730,
-            "FB_LINE_1": 0x85110E30,
-            "FB_LINE_2": 0x85119530,
-            "FB_LINE_3": 0x85121C30,
-            "FB_LINE_4": ARM_INIT_PROGRESS_LINE,
-            "FB_LINE_5": ARM_INIT_CPU_STATE_LINE,
-            "CONSOLE_DRAW_LINE_VA": CONSOLE_DRAW_LINE_IDENTITY,
-        }
         exception_page = assemble(
-            clang, exception_defs, EXCEPTION_SOURCE,
-            section=b".text.aries_xnu_exception",
+            clang, {}, EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
         flat, console=console, arm_init_progress=arm_init_progress,
@@ -385,14 +418,15 @@ def build(
         if console:
             if screen.refresh_mode != "aries-aboot-dsi-cmd-v1":
                 raise ValueError("XNU console requires the exact audited command-panel profile")
+            framebuffer_va = EXCEPTION_FRAMEBUFFER_VA if exception_report else 0x85100000
             definitions.update({
                 "XNU_CONSOLE": 1,
-                "FB_LINE_0": 0x85108730,
-                "FB_LINE_1": 0x85110E30,
-                "FB_LINE_2": 0x85119530,
-                "FB_LINE_3": 0x85121C30,
-                "FB_LINE_4": ARM_INIT_PROGRESS_LINE,
-                "FB_LINE_5": ARM_INIT_CPU_STATE_LINE,
+                "FB_LINE_0": framebuffer_va + 0x8730,
+                "FB_LINE_1": framebuffer_va + 0x10e30,
+                "FB_LINE_2": framebuffer_va + 0x19530,
+                "FB_LINE_3": framebuffer_va + 0x21c30,
+                "FB_LINE_4": framebuffer_va + 0x2a330,
+                "FB_LINE_5": framebuffer_va + 0x32a30,
                 "CONSOLE_TABLE_DSI": CONSOLE_TABLE_ENTRIES[0x047],
                 "CONSOLE_TABLE_MDP": CONSOLE_TABLE_ENTRIES[0x051],
                 "CONSOLE_TABLE_FB0": CONSOLE_TABLE_ENTRIES[0x851],
@@ -406,8 +440,6 @@ def build(
             if exception_report:
                 definitions.update({
                     "XNU_EXCEPTION_REPORT": 1,
-                    "EXCEPTION_ABT_STACK_TOP": EXCEPTION_ABT_STACK_TOP,
-                    "EXCEPTION_UND_STACK_TOP": EXCEPTION_UND_STACK_TOP,
                 })
             if exception_self_test:
                 definitions["XNU_EXCEPTION_SELF_TEST"] = 1
@@ -419,16 +451,17 @@ def build(
         if arm_init_cpu_state:
             screen_lines.append("ARM STATE")
         if exception_self_test:
-            screen_lines = ["post-MMU three-line positive path", "deliberate UDF", "PC / LR / CPSR / FSR / FAR"]
+            screen_lines = ["UDF", "PC: <injection PC>", "EXC LR: <PC+4>",
+                            "CPSR: 800001D3", "FSR: N/A", "FAR: N/A"]
             screen_meaning = (
                 "the deliberately injected Undefined Instruction must replace the banner with a readable report "
                 "before the original arm_init continuation"
             )
-        elif exception_report and arm_init_cpu_state:
-            screen_lines.append("UND/PABT/DABT reporters armed")
+        elif exception_report:
             screen_meaning = (
-                "the last boot-banner checkpoint is ARM STATE; later exceptions are intended to replace it "
-                "with type, PC, LR, CPSR, and IFSR/IFAR or DFSR/DFAR"
+                "the original boot banners continue; Undef/Prefetch/Data Abort and two named panic entries "
+                "replace six rows with type, PC, EXC LR (or caller LR), CPSR, FSR/FAR or N/A; "
+                "there is no periodic redraw or general hang watchdog"
             )
         elif arm_init_cpu_state:
             screen_meaning = (
@@ -475,6 +508,17 @@ def build(
         raise ValueError("loader marker must appear once and be 13 bytes")
     if any(len(marker) != 13 for marker in expected_markers):
         raise ValueError("loader status markers must be equal length")
+    self_test_expected = None
+    udf_count = prefix.count(EXCEPTION_SELF_TEST_UDF)
+    if exception_report:
+        if udf_count != int(exception_self_test):
+            raise ValueError("unexpected number of deliberate UDF injection instructions")
+        if exception_self_test:
+            pc = PHYS_BASE + prefix.index(EXCEPTION_SELF_TEST_UDF)
+            self_test_expected = {
+                "kind": "UDF", "pc": hex(pc), "exception_lr": hex(pc + 4),
+                "cpsr": "0x800001d3", "fsr": "N/A", "far": "N/A",
+            }
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])
     if console:
@@ -506,17 +550,7 @@ def build(
         "stock_image_sha256": STOCK_SHA256,
         "source_kernelcache_sha256": EXPECTED_SOURCE_SHA256,
         "checkpoint": "after SCTLR.M/C enable and ISB at VM 0x800074b0",
-        "patches": [
-            {**item, "vm_address": hex(item["vm_address"]),
-             "expected_word": hex(item["expected_word"]),
-             "replacement_word": hex(item["replacement_word"]),
-             "target_vm_address": hex(item["target_vm_address"]),
-             "runtime_identity_target_pa": hex(item.get(
-                 "runtime_identity_target_pa",
-                 PHYS_BASE + item["target_vm_address"] - VIRT_BASE,
-             ))}
-            for item in patches
-        ],
+        "patches": [patch_report(item) for item in patches],
         "ios_entry_pa": hex(PHYS_BASE + 0x7084),
         "ios_kernel_source_pa": hex(KERNEL_LOAD + source_offset),
         "ios_kernel_dest_pa": hex(PHYS_BASE + PAGE),
@@ -531,9 +565,7 @@ def build(
             marker.decode() for marker in (CONSOLE_MARKERS if console else MARKERS)
         ],
         "console": ({
-            "input_marker": (
-                CONSOLE_CPU_STATE_INPUT_MARKER if arm_init_cpu_state else input_marker
-            ),
+            "input_marker": input_marker,
             "continuation_vm": hex(POST_MMU_CONTINUE),
             "continuation_pa": hex(PHYS_BASE + POST_MMU_CONTINUE - VIRT_BASE),
             "arm_init_thumb": hex(ARM_INIT_ENTRY | 1),
@@ -549,9 +581,15 @@ def build(
             "exception_self_test": exception_self_test,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
-            "exception_report_code_pa": hex(PHYS_BASE + XNU_VECTOR_CAVE_OFFSET) if exception_report else None,
-            "table_entries": {hex(index): hex(value) for index, value in CONSOLE_TABLE_ENTRIES.items()},
-            "exception_vector_patch": False,
+            "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
+            "exception_report_code_pa": hex(PHYS_BASE + 0x4200) if exception_report else None,
+            "exception_report_code_high_va": "0xffff0200" if exception_report else None,
+            "exception_self_test_expected": self_test_expected,
+            "exception_scope": ("early high-vector A32 LE Undef, PABT, DABT; two named Thumb panic entries; "
+                                "requires the retained mappings and working display bus; no general hang watchdog") if exception_report else None,
+            "framebuffer_va": hex(EXCEPTION_FRAMEBUFFER_VA if exception_report else 0x85100000),
+            "table_entries": {hex(index): hex(value) for index, value in console_table_entries(exception_report).items()},
+            "exception_vector_patch": exception_report,
         } if console else None),
         **screen_report,
     }
@@ -575,7 +613,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--xnu-exception-report", action="store_true",
-        help="install guarded high-vector Undef/Prefetch/Data Abort framebuffer reports and banked exception stacks",
+        help="install guarded Undef/Prefetch/Data Abort and named panic framebuffer reports with private emergency stacks",
     )
     parser.add_argument(
         "--exception-self-test", action="store_true",

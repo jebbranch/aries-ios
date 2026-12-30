@@ -1,19 +1,92 @@
-# XNU early-stop report — implementation baseline
+# Aries XNU early-stop report
 
-Target: the pinned iPhone5,1 iOS 10.3.4 kernelcache on Aries, RAM-only.
-The first draft adds three guarded vector branches and a framebuffer formatter.
-It has only been assembled independently; no complete candidate or device test
-has passed. This baseline preserves the draft before further changes.
+状态：两个 RAM-only 候选已完成离线验证，**尚未真机自测**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 29 次 RAM boot，异常候选为 0 次。
 
-Known defects found during review: Undef PC must use SPSR.T (ARM LR-4,
-Thumb LR-2, as in this kernelcache at 0x80005024..0x80005030); formatter field
-offsets incorrectly compare FSR/FAR values with the exception kind; JSON patch
-metadata assumes every patch has word fields; code-PA metadata omits 0x4000.
-The draft also depends on a separate renderer and preinstalled banked stacks.
+## 候选与冻结判据
 
-Required gate: build/inspect both injected-UDF and real-path images, audit all
-vector/code/data ranges and original carrier bytes, pass local preflight, then
-run a same-round stock control. The injected exception must produce readable
-values matching its actual PC/LR/CPSR before running the real path. No exception
-report has yet been observed. Pure loops, deadlocks and unresponsive hardware
-do not necessarily raise a synchronous exception.
+固定输入：stock image SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；iPhone5,1 / 14G61 Mach-O SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`。
+
+| 本地产物 | 输入 marker | SHA-256 |
+|---|---|---|
+| `out/boot-probe/aries-xnu-exception-und1.img` | `aries.xnu_exception=und1` | `7e4062cd0b789e232025aa796b9100e1a5bf38052fe55d87b0415b357f58fd05` |
+| `out/boot-probe/aries-xnu-exception-exc1.img` | `aries.xnu_exception=exc1` | `ab06e7246c53d4db5288ccfd757991d1a5f394393f146cffae7b0a6a4a9074ae` |
+
+每个镜像 kernel section 仍为 26,099,712 字节。Header marker 仅是输入，不是执行证据。
+
+1. 完成本地 preflight、核对设备 `433a63de` / `aries`、确认长按电源及 Vol Down + Power / Vol Up + Power 的恢复路径。仅 RAM boot，不写分区，不提权。
+2. 同轮先启动 stock repack，记录新 boot ID、serial、cmdline、`sys.boot_completed=1`。它验证 carrier/恢复路径；不证明 XNU 健康。
+3. 用户准备观察后启动 **und1**。必须由旧 banner 被以下六行覆盖，且所有数值可读、与预期相符，才能认定这条异常报告通道阳性：
+
+```text
+UDF
+PC: 84000560
+EXC LR: 84000564
+CPSR: 800001D3
+FSR: N/A
+FAR: N/A
+```
+
+`0x84000560` 是实际 A32 `UDF #0x5a` 地址；紧前设置确定的 flags 与 A/I/F masks。LR 是 **异常 banked LR**，不是被中断函数的 caller LR。此处 `SPSR=0x800001d3` 表示 ARM / SVC。只出现 UDF 字样、只有旧 banner、不可读数值或错误 PC/LR 都不通过；`fastboot boot OKAY` 不替代这些判据。
+
+4. 用户手动恢复 Android，核验身份、boot ID 与启动完成后，才启动无注入的 **exc1**。它继续原 v4 路径，遇到受覆盖的异常/panic 时覆盖六行。记录完整 type/PC/LR/CPSR/FSR/FAR 与该镜像 SHA。若仍为 `ARM STATE` 且没有报告，结果是“真实停机尚未取到现场”，不能声称一定 panic 或归因于某个调用。
+5. 候选停在报告后不自动回 Android。用户长按电源恢复；恢复后的 Android boot ID 属于新开机，不是候选自报。每次结果同轮写回本文、README、AGENTS。
+
+## 实现及地址
+
+构建：
+
+```bash
+python3 tools/build_kernel_mmu_probe.py \
+  out/boot-probe/installed-android-boot.img firmware/extracted/kernelcache.iphone5.macho \
+  --screen-profile out/display-research/aboot-command-profile.json \
+  --xnu-console --arm-init-progress --arm-init-cpu-state \
+  --xnu-exception-report --exception-self-test \
+  -o out/boot-probe/aries-xnu-exception-und1.img
+```
+
+真实路径去掉 `--exception-self-test`，输出 `aries-xnu-exception-exc1.img`。原 MMU v3 与 console v4 不加新开关时保持历史镜像字节不变。
+
+`shim/aries_xnu_exception_report.S` 是独立 4 KiB 页映像。builder 对原向量页 `0x80004000` 的三个原字节及 `Octopus ` / 空白区作保护，只修改 `+0x04/+0x0c/+0x10` 的分支及 `+0x180..+0xfff` 的已确认空白区；reset/SVC/reserved/IRQ/FIQ 槽和原桩保留。代码在 MMU 开启前复制到 RAM，原 loader 在进入 XNU 前执行 I-cache/branch predictor invalidate。
+
+| 内容 | 地址/范围 |
+|---|---|
+| 高向量页 | VA `0xffff0000` → PA `0x84004000`，原 PTE `0x84004412` |
+| Undef / Prefetch / Data entry | VA `0xffff0200 / 0xffff0230 / 0xffff0260` |
+| `_panic` / `_panic_with_options` entry | VA `0xffff0290 / 0xffff02c0` |
+| 两个 Thumb veneer | VM `0x80004180 / 0x80004190`，LDR.W PC 到各自高地址 A32 入口 |
+| 字体 / 只读字符串模板 | 高页 `+0x800/+0x840` 与 `+0xa00..+0xbff` |
+| framebuffer 映射 | VA `0x90000000..0x902fffff` → PA `0x89100000..0x893fffff` |
+| 可写 scratch 页 | VA `[0x902a2000,0x902a3000)` → PA `[0x893a2000,0x893a3000)` |
+| record | VA `0x902a2980`，word: lock/type/PC/LR/CPSR/FSR/FAR/type-ptr/FSR-ptr/FAR-ptr/LR-ptr |
+| UND / ABT / panic 栈顶 | `0x902a2e00 / 0x902a2f00 / 0x902a3000`，各 256 字节向下增长 |
+
+scratch 在已验证 RGB888 scanout 的**最后 4096 字节**：`720*1280*3=0x2a3000`。不借用所有权未知的内核后方 RAM。首次进入报告器后复制只读模板到 scratch；记录和栈可能使屏幕底部约两行出现杂点，不覆盖顶部六行报告。每行 31 字符，加 NUL；实际字宽 18 px，总宽 558 px，从 x16 起绘制。顶部六行从 y16 到 y111，RGB888 / stride 2160，明确 MDP `0x0510000c=1` → DSB/有界等待 → DSI `0x04700090=1` → 有界等待 → 停机。
+
+每个入口自行建立 64 字节 frame，不依赖原 banked SP、CPUData 或 XNU helper。frame 保存 CPSR/SPSR 和 r0-r12、raw LR；绘字再用 40 字节，最大栈深 104 字节。一次性 lock 阻止嵌套异常替换首份 record；如果报告器在首份字段尚未写全时自身故障，只能停机，不能认作完整报告。
+
+post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TRE=1` 及 pinned `PRRR=0x1f08022a / NMRR=0x01210121`，然后清零 scratch 的 lock。真实路径不额外修改 A mask。高向量页在该内存属性重映射下为 Normal WBWA；framebuffer 为 Normal non-cacheable，MMIO 为 Strongly-ordered。不能称高向量页 non-cacheable。
+
+## 现场语义及覆盖边界
+
+- Undef：`SPSR.T=0` 用 `LR-4`，`T=1` 用 `LR-2`；同版原处理器 `0x80005024..0x80005030` 是直接证据。
+- Prefetch Abort：PC 为 `LR-4`，读 IFSR / IFAR。
+- Data Abort：显示 `LR-8` 并保留完整 DFSR / DFAR。只有精确同步 abort 能把该 PC 当作故障指令；异步/不精确 abort 必须结合 FSR 解释，FAR 也不保证有效。
+- 软件 panic：字节保护 `_panic=0x80026d80` 的 `83 b0 f0 b5`、`_panic_with_options=0x80027096` 的 `f0 b5 03 af`，各改四字节 B.W。PC 是确定的 **panic 入口**，LR 是原 caller 返回地址，CPSR 在修改 masks 前捕获并补回入口 Thumb T 位。FSR/FAR 显示 N/A，不冒充本次有效状态。`panic_with_options` 的 fmt 在原 `[SP]`，不把 r0 误当 fmt，也不解引用未知字符串。
+- 两个具名 panic 入口不是全部软件停机路径；同版 `0x8002712a` 另有未命名 wrapper，未接管。原 panic/Debugger 依赖 TPIDRPRW/CPUData 的 `+0x59c/+0x5a0`，所以在入口接管，不能等待原输出自己工作。
+- **纯自旋、死锁、屏蔽中断后等待、总线永久阻塞，以及报告器自己的映射/显示总线失效，不保证产生同步异常。** 当前没有独立超时中断/调试通道，不能以 UDF 自测推广为覆盖所有 HANG。
+
+## 页表生命周期审计
+
+`0x800d63a4` 的 0x600 字节复制是 `[0x80408af0,0x804090f0)` → `[0x804090f0,0x804096f0)`，与向量页无重叠。
+
+`0x800d6a68` 复制原 16 KiB L1 到 PA `0x85404000`；`0x800d6ac0..0x800d6b0c` 清除 clone 的 48 个槽 `[0x840,0x870)`。随后 `0x800d6ec4 / 0x800d6ed6` 更换 TTBR，`0x800d6eda` 全局 TLBI。这会撤掉旧 `0x84004xxx` identity 和旧 framebuffer `0x851..0x853`。新 `0x900..0x902` 与 MDP/DSI `0x051/0x047`、高向量 `0xfff` 在该 clone/clear 边界逐字保留。
+
+`0x800d7fb8..0x800d7fc0` 将高向量 PTE 从 `0x84004412` 改为 `0x84004612`，设为只读。实现的可变数据/栈因此移到 framebuffer scratch，高页仅执行和读。此审计证明避开这两处已知失效点，不承诺整个后续内核永久保留这些虚拟地址。
+
+## 离线证据与未通过的草稿
+
+`404993f` 保存最初未验证草稿。复核否定了“Undef 统一 LR-4”“FSR/FAR 值可作为类型比较”“外部 renderer + 0x8400 identity 会一直有效”“向量页一直可写”这些假设；其证据和修正已列在上文。迁移 FB 时曾误把 MDP guard 的固定 `0x144` 换成 FB slot offset；独立复核查出，现已固定，并用实际 callback 指令执行验证到 UDF。上述中间版本均未上机。
+
+最终离线检查：44 项测试全过（含 Unicorn 2.1.4 执行实际 A32/Thumb reporter；六条捕获样例覆盖 ARM/Thumb Undef、两种 abort 和两个 panic，检查 record、完整十六进制/补零、六行所有 framebuffer 字节、MMIO 顺序、递归 lock、只读高向量页和栈深；另执行实际 post-MMU guards/banner 到注入点）。寄存器与地址转换由测试合成，等待循环被缩短；这些**不验证 Krait 硬件异常投递、真实 MMU/cache 或显示硬件**。
+
+`py_compile`、两个 shell 脚本 `bash -n`、Krait clang smoke、reporter ELF 无 relocation/反汇编、pinned kernelcache 审计、两镜像 inspect 均通过。Unicorn 已加入 `requirements-ci.txt`；本机隔离安装到 gitignored `out/exception-emulator`，使用 `PYTHONPATH=out/exception-emulator python3 -m unittest discover -s tests -v`。stock zImage、padding、ramdisk 与 trailer 逐字节保留；载荷变化均在声明的补丁范围内。没有候选真机结果，不能标记目标完成。
