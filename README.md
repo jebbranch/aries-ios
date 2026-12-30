@@ -168,6 +168,8 @@
 
 ## 当前状态
 
+[rf1 前提采样](docs/aries-xnu-printf-readiness.md)的同轮 stock 正对照已通过，Android 新 boot ID、硬件身份、内核与完整启动参数均符合预期。候选尚未发送。
+
 **阶段：P2 早期入口。** 已达成：
 
 - kernelcache：iPhone 5 iOS 10.3.4 A32 入口、初始页表、post-MMU 五项描述符检查（`mm1`）在真机执行并安全返回 stock Android（[docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)）。

@@ -618,3 +618,17 @@ aries/msm8960/MI 2S、transport/ro.serialno/bootserial与cmdline硬件serial433a
 首次全量测试的两处测试代码问题修正后再跑全量通过。Python 和 shell 语法、
 Krait 编译/反汇编、固定 kernelcache 审计、镜像 inspect 及源码摘要核验通过。
 本条仍累计约 61 次 RAM boot，尚未操作设备。预算为同轮 stock 和候选各一次。
+
+## rf1 同轮 stock 正对照通过
+
+实现与判据提交 `1998059`。开机前再次核验 aries / msm8960 / MI 2S，初始 boot ID
+`998d3ae3-7a28-4c7f-a91e-89a331bdad86` 与 fw1 手动恢复一致。
+执行 `adb -s 433a63de reboot bootloader`，经 `tools/fastboot-aries-getvar.sh product`
+确认 MSM8960 后，只执行一次 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+stock SHA-256 为 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending 和 Booting 分别为 0.214 秒和 0.016 秒，均返回 OKAY。累计约 62 次 RAM boot。
+
+Android 新 boot ID 为 `705f381c-3e2a-4f9b-8dfc-3a7c4d10494f`。
+设备身份、transport 和各 serial、完整 cmdline、内核 `3.4.113-perf-gd0a163f`
+及 `sys.boot_completed=1` 全部通过。证据保存在本地 `out/boot-probe/rf1-round-stock-*`。
+本条只记录正对照，候选尚未发送。

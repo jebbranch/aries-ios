@@ -250,4 +250,8 @@ python3 tools/build_printf_readiness_probe.py out/boot-probe/installed-android-b
 python3 tools/audit_xnu_printf_readiness.py firmware/extracted/kernelcache.iphone5.macho --image out/boot-probe/aries-xnu-read-rf1.img -o out/boot-probe/rf1-joint-audit.json
 ```
 
-上机后另行追加设备照片、RAM boot 计数和手动恢复核验。
+## 同轮设备记录
+
+实现 `1998059` 对应的 stock 正对照已通过。第 62 次 RAM boot 后，Android 新 boot ID
+为 `705f381c-3e2a-4f9b-8dfc-3a7c4d10494f`。核对了目标身份、原内核、完整启动参数和
+`sys.boot_completed=1`。命令和执行时间见[逐轮记录](chronology.md)。
