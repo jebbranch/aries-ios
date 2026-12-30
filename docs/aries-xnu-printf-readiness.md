@@ -315,3 +315,23 @@ ERROR、ADDR、ACT、EXP 均为零，DONE 为完成值。屏幕没有单独显�
 拍屏后按手动重启恢复记录核验。Android boot ID 为 `3e5cb9a1-5ee4-4209-898e-25280ac39156`，
 与初始和正对照均不同。身份、原内核、完整 cmdline 和 `sys.boot_completed=1` 均符合预期。
 该 boot ID 仅用于确认 Android 恢复，不能计作 rf1 自行返回或额外一次 RAM boot。
+
+### 拍屏后的主机对照
+
+用上文固定 SHA-256 的 rf1 镜像与配套 manifest 重放四次。每次沿用原 F0 检查，
+从 Thumb `arm_init` 开始执行。初始 SP 的另一组输入取自[入口审计](aries-xnu-entry-probe.md)
+推导的 `803E6FB0`，不直接写入报告行。另一项输入只改 controller 在 `813F9878` 的 MPIDR
+模型读数，保留更早 DGT 读取的原模型值。两处采样不在同一时刻。
+
+| 初始 SP | controller MPIDR 输入 | 观察窗口 SP | 与照片不同的行 |
+|---|---|---|---|
+| `803E1FF0` | `00000000` | `803E1F40` | SP、MPIDR |
+| `803E6FB0` | `00000000` | `803E6F00` | MPIDR |
+| `803E1FF0` | `80000000` | `803E1F40` | SP |
+| `803E6FB0` | `80000000` | `803E6F00` | 全部 32 行一致 |
+
+四组均通过原 F0 检查，窗口均为 281 个动态边界和 68 次写入。两组栈从入口到观察点均下降
+`0xB0`。最后一组采用了照片中的 MPIDR，属于事后一致性检查，不提供独立的硬件读数。
+上机前判据和默认重放脚本保持原样。复现命令为
+`python3 -m unittest discover -s tests -p 'test_xnu_printf_readiness_replay.py' -v`。
+缺少本地固件、镜像或配套 JSON 时只检查归档转录格式及摘要，跳过四组联合重放。
