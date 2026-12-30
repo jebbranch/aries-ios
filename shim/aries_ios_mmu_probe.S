@@ -241,12 +241,14 @@ generic_timer_probe:
         mov     r2, #0
         timer_probe_snapshot
         mrc     p15, 0, r0, c14, c0, 0 @ CNTFRQ: firmware metadata, not calibration.
+        isb
         timer_probe_snapshot
         mrrc    p15, 0, r4, r5, c14    @ First CNTPCT sample, low/high.
         load32  r3, 0x10000
 .Ltimer_probe_delay:
         subs    r3, r3, #1
         bne     .Ltimer_probe_delay     @ Fixed 65,536 iterations; never poll timer.
+        isb
         timer_probe_snapshot
         mrrc    p15, 0, r6, r7, c14    @ Second CNTPCT sample, low/high.
         subs    r1, r6, r4

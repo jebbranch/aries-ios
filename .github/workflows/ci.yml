@@ -14,6 +14,9 @@ on:
       - "tools/audit_xnu_boot_inputs.py"
       - "tests/test_xnu_boot_inputs.py"
       - "tests/test_xnu_exception*.py"
+      - "tests/test_xnu_generic_timer.py"
+      - "tools/audit_xnu_clock_contract.py"
+      - "tests/test_xnu_clock_contract.py"
       - "shim/aries_ios_mmu_probe.S"
       - "shim/aries_xnu_exception_report.S"
   pull_request:
@@ -28,6 +31,9 @@ on:
       - "tools/audit_xnu_boot_inputs.py"
       - "tests/test_xnu_boot_inputs.py"
       - "tests/test_xnu_exception*.py"
+      - "tests/test_xnu_generic_timer.py"
+      - "tools/audit_xnu_clock_contract.py"
+      - "tests/test_xnu_clock_contract.py"
       - "shim/aries_ios_mmu_probe.S"
       - "shim/aries_xnu_exception_report.S"
   workflow_dispatch:
@@ -88,6 +94,8 @@ jobs:
             cat "$RUNNER_TEMP/kernelcache-audit.json"
             python3 tools/audit_xnu_boot_inputs.py firmware/extracted/kernelcache.iphone5.macho > "$RUNNER_TEMP/xnu-boot-inputs-audit.json"
             cat "$RUNNER_TEMP/xnu-boot-inputs-audit.json"
+            python3 tools/audit_xnu_clock_contract.py firmware/extracted/kernelcache.iphone5.macho > "$RUNNER_TEMP/xnu-clock-contract-audit.json"
+            cat "$RUNNER_TEMP/xnu-clock-contract-audit.json"
           else
             echo "No Apple firmware is checked into CI; local kernelcache audit remains local-only."
           fi

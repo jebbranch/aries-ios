@@ -8,6 +8,8 @@ from pathlib import Path
 import struct
 import subprocess
 
+from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
+
 import aries_bootimg as boot
 from build_kernel_display_probe import Scanout, build as build_display_probe
 from build_kernel_entry_probe import assemble
@@ -69,6 +71,8 @@ EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=exc2"
 EXCEPTION_REGISTERS_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und3"
 EXCEPTION_REGISTERS_ARMED_INPUT_MARKER = "aries.xnu_exception=exc3"
 EXCEPTION_SELF_TEST_REGISTERS = (0x01234567, 0x89ABCDEF, 0x13579BDF)
+GENERIC_TIMER_INPUT_MARKER = "aries.xnu_timer=cnt1"
+GENERIC_TIMER_PROBE_OFFSET = 0x340
 EXCEPTION_FRAMEBUFFER_VA = 0x90000000
 EXCEPTION_DATA_PAGE_VA = 0x902A2000
 EXCEPTION_PRE_CPSR_VA = EXCEPTION_DATA_PAGE_VA + 0x980 + 44
@@ -129,7 +133,10 @@ def console_input_marker(
     arm_init_progress: bool, arm_init_cpu_state: bool,
     exception_report: bool = False, exception_self_test: bool = False,
     exception_registers: bool = False,
+    generic_timer_probe: bool = False,
 ) -> str:
+    if generic_timer_probe:
+        return GENERIC_TIMER_INPUT_MARKER
     if exception_report:
         if exception_registers:
             return (EXCEPTION_REGISTERS_SELF_TEST_INPUT_MARKER if exception_self_test
@@ -140,6 +147,47 @@ def console_input_marker(
     if arm_init_progress:
         return CONSOLE_PROGRESS_INPUT_MARKER
     return CONSOLE_INPUT_MARKER
+
+
+def generic_timer_expected(prefix: bytes) -> dict:
+    """Freeze read/fault/completion PCs from the assembled diagnostic itself."""
+    decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
+    instructions = list(decoder.disasm(
+        prefix[GENERIC_TIMER_PROBE_OFFSET:MMU_CALLBACK_OFFSET],
+        PHYS_BASE + GENERIC_TIMER_PROBE_OFFSET,
+    ))
+    reads = [item for item in instructions if item.mnemonic in ("mrc", "mrrc")]
+    if [(item.mnemonic, item.op_str) for item in reads] != [
+        ("mrc", "p15, #0, r0, c14, c0, #0"),
+        ("mrrc", "p15, #0, r4, r5, c14"),
+        ("mrrc", "p15, #0, r6, r7, c14"),
+    ]:
+        raise ValueError("unexpected generic timer read instructions")
+    completions = [item for item in instructions if item.mnemonic == "udf"]
+    if len(completions) != 1 or completions[0].op_str != "#0x5a":
+        raise ValueError("generic timer probe requires one completion UDF")
+    if sum(item.mnemonic == "isb" for item in instructions) != 2 or any(
+        item.mnemonic in ("mcr", "mcrr") for item in instructions
+    ):
+        raise ValueError("unexpected generic timer ordering or control writes")
+    return {
+        "entry_pc": hex(PHYS_BASE + GENERIC_TIMER_PROBE_OFFSET),
+        "reads": [{"register": name, "pc": hex(item.address),
+                   "udf_exception_lr": hex(item.address + 4)}
+                  for name, item in zip(("CNTFRQ", "CNTPCT first", "CNTPCT second"), reads)],
+        "completion_pc": hex(completions[0].address),
+        "completion_exception_lr": hex(completions[0].address + 4),
+        "kind": "UDF",
+        "cpsr_comparison": "exact equality between UDF PRE snapshot and captured SPSR",
+        "fsr": "N/A", "far": "N/A",
+        "registers": {"r0": "raw CNTFRQ metadata, not calibrated Hz",
+                      "r1": "low 32 bits of (second CNTPCT - first CNTPCT) modulo 2^64",
+                      "r2": "high 32 bits of that modulo-2^64 difference"},
+        "cntfrq_failure_sentinel": "0x434e5431",
+        "fixed_delay_iterations": 65536,
+        "arm_init_continues": False,
+        "scope": "readability and two-sample change only; no monotonicity, calibration or interrupt proof",
+    }
 
 
 def patch_flat(
@@ -355,7 +403,13 @@ def build(
     arm_init_cpu_state: bool = False, exception_report: bool = False,
     exception_self_test: bool = False,
     exception_registers: bool = False,
+    generic_timer_probe: bool = False,
 ) -> tuple[bytes, dict]:
+    if generic_timer_probe:
+        if not (console and exception_report and exception_registers):
+            raise ValueError("generic timer probe requires --xnu-console, --xnu-exception-report and --exception-registers")
+        if exception_self_test or arm_init_progress or arm_init_cpu_state:
+            raise ValueError("generic timer probe cannot combine with exception self-test or arm_init progress")
     if exception_report and not console:
         raise ValueError("XNU exception reporting requires --xnu-console")
     if exception_self_test and not exception_report:
@@ -457,6 +511,8 @@ def build(
                 definitions["XNU_EXCEPTION_SELF_TEST"] = 1
             if exception_registers:
                 definitions["XNU_EXCEPTION_REGISTERS"] = 1
+            if generic_timer_probe:
+                definitions["XNU_GENERIC_TIMER_PROBE"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -497,6 +553,19 @@ def build(
             screen_lines.extend([f"R{i}: {value:08X}" if exception_self_test else f"R{i}: <raw saved register>"
                                  for i, value in enumerate(EXCEPTION_SELF_TEST_REGISTERS)])
             screen_meaning += "; three extra rows show the original saved R0/R1/R2 without dereferencing them"
+        if generic_timer_probe:
+            screen_lines = ["UDF PRE: <live pre-read/completion CPSR>",
+                            "PC: <read fault or completion PC>", "EXC LR: <PC+4 for A32 UDF>",
+                            "CPSR: <saved SPSR; must equal PRE>", "FSR: N/A", "FAR: N/A",
+                            "R0: <raw CNTFRQ or pre-read sentinel>",
+                            "R1: <completion delta low; otherwise zero>",
+                            "R2: <completion delta high; otherwise zero>"]
+            screen_meaning = (
+                "after guarded post-MMU console, read CNTFRQ and two CNTPCT samples with two ISBs "
+                "and a fixed bounded delay; UDF reports raw CNTFRQ and modulo-2^64 difference, "
+                "or the exact failing read; never continue into arm_init; no timer control/MMIO writes; "
+                "nonzero difference only establishes different samples, not calibrated or monotonic time"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -507,6 +576,7 @@ def build(
                     "exception_report": exception_report,
                     "exception_self_test": exception_self_test,
                     "exception_registers": exception_registers,
+                    "generic_timer_probe": generic_timer_probe,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -531,7 +601,7 @@ def build(
     self_test_expected = None
     udf_count = prefix.count(EXCEPTION_SELF_TEST_UDF)
     if exception_report:
-        if udf_count != int(exception_self_test):
+        if udf_count != int(exception_self_test or generic_timer_probe):
             raise ValueError("unexpected number of deliberate UDF injection instructions")
         if exception_self_test:
             pc = PHYS_BASE + prefix.index(EXCEPTION_SELF_TEST_UDF)
@@ -545,6 +615,7 @@ def build(
                 self_test_expected["registers"] = {
                     f"r{i}": f"0x{value:08x}" for i, value in enumerate(EXCEPTION_SELF_TEST_REGISTERS)
                 }
+    timer_expected = generic_timer_expected(prefix) if generic_timer_probe else None
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])
     if console:
@@ -554,6 +625,7 @@ def build(
         input_marker = console_input_marker(
             arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
             exception_registers,
+            generic_timer_probe,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -566,6 +638,7 @@ def build(
     input_marker = console_input_marker(
         arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
         exception_registers,
+        generic_timer_probe,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -608,6 +681,8 @@ def build(
             "exception_report": exception_report,
             "exception_self_test": exception_self_test,
             "exception_registers": exception_registers,
+            "generic_timer_probe": generic_timer_probe,
+            "generic_timer_probe_expected": timer_expected,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -652,6 +727,10 @@ def main() -> None:
         "--exception-registers", action="store_true",
         help="add raw saved R0/R1/R2 rows; with self-test, seed three distinct values before UDF",
     )
+    parser.add_argument(
+        "--generic-timer-probe", action="store_true",
+        help="only read CNTFRQ/two CNTPCT samples after post-MMU console, then UDF-report and halt; requires register rows",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -665,6 +744,7 @@ def main() -> None:
             exception_report=args.xnu_exception_report,
             exception_self_test=args.exception_self_test,
             exception_registers=args.exception_registers,
+            generic_timer_probe=args.generic_timer_probe,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

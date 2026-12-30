@@ -110,3 +110,56 @@ bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46
 Aries 公开板级参考中的 DGT/GPT `6,750,000 / 32,768 Hz`、timer `0x0200a000` / TMR0 `0x0208a000`、PPI `17/18` 仅是实现参考，来源见 [硬件文档](aries-hardware.md) 与 [入口审计](aries-kernel-entry.md)。它们不建立 ABOOT 交接时的实际计数源。保存的同机 Linux Image 确有 `msm_dgt_read`、`msm_gpt_read` 和 `msm_timer_init`，但 Linux 后续配置也不能冒充 ABOOT 已完成的配置。
 
 本轮除引用 exc3 已取得的屏幕读数外，新增工作均为主机上的静态审计和合成重放，未访问设备、未写分区，也未把合成频率写入真机候选。
+
+## cnt1：只读计时器能力探针的冻结判据
+
+**状态：完成离线构建与验证，尚未上机。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
+
+构建命令（仅主机离线打包）：
+
+```sh
+python3 tools/build_kernel_mmu_probe.py \
+  out/boot-probe/installed-android-boot.img \
+  firmware/extracted/kernelcache.iphone5.macho \
+  --screen-profile out/display-research/aboot-command-profile.json \
+  --xnu-console --xnu-exception-report --exception-registers \
+  --generic-timer-probe -o out/boot-probe/aries-xnu-timer-cnt1.img
+```
+
+| 产物 | SHA-256 |
+|---|---|
+| cnt1 镜像 | `987ea91060a344670d691056ff421f34402d1730081955bb3c56a67a2d3d6feb` |
+| 同轮独立 stock 正对照 | `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` |
+
+读取例程位于 loader 的 `0x340` 零洞；两次 CNTPCT 读取前各有 ISB，每次读取及完成 UDF 前分别保存真实 CPSR 到 PRE 槽。间隔是固定 **65,536 次**减计数循环，不等待 timer 值。计时器侧只有三条只读 CP15 指令，没有 MCR/MCRR 或 timer MMIO；显示报告仍使用已验证的显示 MMIO。
+
+上机前固定地址如下。右栏只适用于 A32 Undefined；若是 Prefetch/Data Abort，要保留真实 IFSR/IFAR 或 DFSR/DFAR，分别按 LR−4/LR−8 解读 PC，不能要求 FSR/FAR 为 N/A。
+
+| 位置 | PC | A32 Undefined 的 EXC LR |
+|---|---|---|
+| CNTFRQ 读取 | `84000364` | `84000368` |
+| 首次 CNTPCT 读取 | `8400037C` | `84000380` |
+| 第二次 CNTPCT 读取 | `840003A4` | `840003A8` |
+| 主动完成 UDF | `840003C0` | `840003C4` |
+
+完整九行完成判据：
+
+```text
+UDF PRE: XXXXXXXX
+PC: 840003C0
+EXC LR: 840003C4
+CPSR: XXXXXXXX
+FSR: N/A
+FAR: N/A
+R0: <原始 CNTFRQ，八位十六进制>
+R1: <(第二样本−第一样本) mod 2^64 的低 32 位>
+R2: <同一差值的高 32 位>
+```
+
+两处 `XXXXXXXX` 必须逐位相同，不预设 F 位可写。不以 R0 或差值必须非零作为“完成采样”的条件；零值也原样记录。模差非零只说明两样本不同，倒退、重置或回绕也可能产生非零大数；不据此证明单调性或真实 Hz。
+
+若读取先触发 Undefined，精确 PC/LR 必须与表中对应项一致，PRE 与 CPSR 必须相同，FSR/FAR 应为 N/A；此时 R1/R2 仍为零，不能解读为已完成采样的零差值。CNTFRQ 读取失败前 R0 为哨兵 `434E5431`；若后续 CNTPCT 失败，R0 是已经读到的原始 CNTFRQ。不能把这类受控定位结论写成“Krait 没有架构计数器”；Hyp/安全世界截获或纯 HANG 可能不进现有报告器，仍无独立 watchdog。
+
+上机顺序固定：核验 `aries`、两种 serial `433a63de`、原内核和 boot ID → product=`MSM8960` → 独立 stock RAM boot → 核验新 boot ID、`sys.boot_completed=1`、原 cmdline/内核 → 再核对 cnt1 SHA/marker 并 product guard RAM boot 一次 → 保留画面抄录九行 → 记录结论 → 用户长按电源手动恢复 → 核验身份、新 boot ID 与启动完成。未取得读数不得重发镜像；手动恢复 ID 不能作为候选自行返回的证据。
+
+离线证据：77 项测试通过、无跳过，含真实 65,536 次循环、64 位借位/回绕/倒退的合成算术、三个读阶段的合成异常与实际九行报告器、完整 callback 到完成 UDF。独立复建 cnt1 逐字节一致，und3/exc3 SHA 与历史候选一致；独立 review 还确认八种旧模式逐字节不变。原 stock kernel、ramdisk 与 padding 保留，header/ID/cmdline 已 inspect；ARM 汇编语法、无 relocation、反汇编以及 kernelcache/启动输入审计通过。日志与摘要位于 `out/boot-probe/cnt1-*`；上述仿真不验证真实 Krait CP15 或异常投递。
