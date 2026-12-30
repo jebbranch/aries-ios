@@ -309,3 +309,9 @@ ERROR、ADDR、ACT、EXP 均为零，DONE 为完成值。屏幕没有单独显�
 真机 SP 来自窗口开始时的采样，MPIDR 按冻结掩码判定，两项均通过。未更改判据。
 本轮没有执行旧 controller、printf、INIT 或日志回调，`813F8100` 仍属于观察器。
 本次读数无法证明计数和锁长期稳定，也不支持放宽原 F guard。
+
+### 恢复核验
+
+拍屏后按手动重启恢复记录核验。Android boot ID 为 `3e5cb9a1-5ee4-4209-898e-25280ac39156`，
+与初始和正对照均不同。身份、原内核、完整 cmdline 和 `sys.boot_completed=1` 均符合预期。
+该 boot ID 仅用于确认 Android 恢复，不能计作 rf1 自行返回或额外一次 RAM boot。

@@ -647,3 +647,13 @@ Sending 和 Booting 分别为 0.855 秒和 0.058 秒，均返回 OKAY。累计�
 [完整 32 行转录和判读](aries-xnu-printf-readiness.md#真机照片与判读)均符合冻结判据。
 观察器正常结束，`ERROR=0`、`DONE=31524459`，本轮采样前提全部通过。
 仍停在 `800D8710`，未调用 printf 或 INIT，未验证硬件 FIQ。
+
+## rf1 手动恢复后 Android 核验通过
+
+[真机照片](aries-xnu-printf-readiness.md#真机照片与判读)归档于 `90c3e9e`。
+拍屏后采集的 `out/boot-probe/rf1-round-recovery-android.json` 记录了新 boot ID
+`3e5cb9a1-5ee4-4209-898e-25280ac39156`。初始、stock 和恢复三份 Android 报告的 boot ID 互异。
+`aries / msm8960 / MI 2S`、transport、ro.serialno、boot serial 和 cmdline 硬件序列号
+均匹配目标 `433a63de`。内核 `3.4.113-perf-gd0a163f` 和完整 cmdline 与初始及 stock 逐字一致，
+无候选 marker，`sys.boot_completed=1`。按手动重启恢复记账，不能计为候选自行返回。
+续接会话复核已有照片及日志，未重发镜像，累计仍约 63 次 RAM boot。

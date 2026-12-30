@@ -176,6 +176,7 @@
 
 **[rf1 真机前提采样](docs/aries-xnu-printf-readiness.md)通过。** 同轮 stock 正对照通过后，候选仅 RAM boot 一次。
 照片 32 行符合冻结判据，`PRE=E CPSR=60000193`、`ERROR=0`、`DONE=31524459`。
+手动重启后已核验 Android 新 boot ID、设备身份、原内核、完整启动参数和 `sys.boot_completed=1`。
 这次验证到的内核位置仍是早期 VM 的 `800D8710`，正常 printf 和启动滚屏尚未验证。
 
 **阶段：P2 早期入口。** 已达成：
