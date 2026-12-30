@@ -606,3 +606,15 @@ aries/msm8960/MI 2S、transport/ro.serialno/bootserial与cmdline硬件serial433a
 证据 `fw1-round-recovery-android.json` 仅在out；记为用户手动恢复，不记候选自行返回。
 [fw1专题](aries-xnu-fiq-window-device.md)已同步本次23行通过与恢复边界，
 累计仍约61次RAM boot，无提权/分区写/重发，全部提交保留本地。
+
+## rf1 独立前提采样通过上机前验证
+
+从基线 `9fe4603` 重建固定 fw1 后，生成 `aries.xnu_read=rf1`。
+候选 SHA-256 为 `d377b1331ef4f81524763448db6b88342d660fb64d9879edb84239f48203c899`。
+旧 controller 页与 F guard 保持，独立读取原 printf 的部分调用前提，停止在 vm1 边界。
+本轮没有调用日志后端。[32 行判据和拒绝分支](aries-xnu-printf-readiness.md)已冻结。
+
+251 项单测、19 项产物检查、14 组主机重放及 281 个窗口内边界的合成捕获检查均通过。
+首次全量测试的两处测试代码问题修正后再跑全量通过。Python 和 shell 语法、
+Krait 编译/反汇编、固定 kernelcache 审计、镜像 inspect 及源码摘要核验通过。
+本条仍累计约 61 次 RAM boot，尚未操作设备。预算为同轮 stock 和候选各一次。

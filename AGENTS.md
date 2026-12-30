@@ -164,6 +164,8 @@ fastboot -s 433a63de boot <out.img>
 - **F前提与SCTLR采样边界**：原preempt helper的I=1快返回不测试F，但shim共享写与原FIQ链仍无完整异步契约，不能放宽guard。最终像最后SCTLR写是保留bit27的读改写，prl3真机26行自洽，既有84000520的post-MMU raw=30C5787D、cookie334C5443，本次所见NMFI bit27=0；入口仍60000193/stage2、printf未调用，手动恢复已核验。仅该较早读取，无新增CP访问，不由NMFI位推断SCR/F0原因/FIQ安全性或倒填历史现场。见[prl3专题](docs/aries-xnu-printf-sctlr.md)。
 - **FIQ离线模型边界**：host1仅在独立主机fixture验证banked raw捕获、无栈及有限写集，未接builder/高向量，模拟地址不是设备分配。普通latch不能保证首次事件或SMP独占，完成cookie也不能代替全部字段与写集检查；合成重入拒绝不证明硬件FIQ投递/嵌套安全，不放宽printf F guard。见[host1专题](docs/aries-xnu-fiq-capture-model.md)。
 
+- **rf1 前提采样边界**：独立 F0 只读 controller 不调用 printf/INIT，旧 guard 保留；`RF1 RETURN` 与前提全通过分开判。此模式 `813F8100` 已属于 terminal observer，callback 两字只核既有 patch，不证明后端可调用。屏幕 SP 是 arm 前采样；完整上下文恢复依赖固定路径与联合重放，不当作返回后 live SP 的独立测量。见 [rf1专题](docs/aries-xnu-printf-readiness.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）

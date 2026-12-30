@@ -5,6 +5,9 @@
 #ifndef XNU_FIQ_WINDOW
 #error "Explicit XNU_FIQ_WINDOW opt-in is required"
 #endif
+#ifndef XNU_WINDOW_LINES
+#define XNU_WINDOW_LINES 23
+#endif
         .syntax unified
         .arm
         .equ code, 0x813f8000
@@ -144,6 +147,9 @@ arm_window_end:
 
         .org    0x400
 finish_window:
+#ifdef XNU_PRINTF_READINESS
+#include "aries_xnu_readiness_finish.inc"
+#else
         load32  r11, gate
         mov     r12, #0
 finish_disarm:
@@ -201,6 +207,7 @@ finish_disarm:
 finish_commit:
         str     r0, [r11, #8]
         b       report
+#endif
 finish_window_end:
 
         .org    0x600
@@ -249,7 +256,7 @@ failure_stripe_end:
 report:
         load32  sp, stack_top
         load32  r6, templates + 0x500
-        mov     r7, #23
+        mov     r7, #XNU_WINDOW_LINES
         load32  r8, record
         load32  r9, 0x90008730
         load32  r10, buffer
@@ -257,7 +264,7 @@ report:
         ldmia   r6!, {r0-r2}           @ source, absolute value address, column.
         mov     r11, r1
         mov     r12, r2
-        cmp     r7, #23
+        cmp     r7, #XNU_WINDOW_LINES
         bne     .Lcopy_start
         ldr     r1, [r8, #4]
         cmp     r1, #2
@@ -335,7 +342,11 @@ refresh_end:
 unarmed_halt:
         b       unarmed_halt
         .org    0xec0
+#ifdef XNU_PRINTF_READINESS
+        .asciz  "aries.xnu_read=rf1"
+#else
         .asciz  "aries.xnu_fiq=fw1"
+#endif
         .org    0xf00
         .word 0x31574946, code, 0x853f8000, templates, gate, record, buffer
         .word stack_bottom, stack_top, armed, captured, returned, canary_a, canary_b
@@ -345,7 +356,7 @@ unarmed_halt:
         .word report_end-report, refresh_end-refresh
         .word capture_disarm-capture, capture_commit-capture
         .word arm_store-capture, finish_disarm-capture, finish_commit-capture
-        .word .Lmdp_delay-capture, .Ldsi_delay-capture, 23
+        .word .Lmdp_delay-capture, .Ldsi_delay-capture, XNU_WINDOW_LINES
         .org    0x1000
 
         /* The existing assembler helper accepts a 4 KiB AX section. This page
