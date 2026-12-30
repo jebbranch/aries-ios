@@ -70,6 +70,12 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 
 本节只记录离线验收，未据此宣称真机 VM 初始化通过；准备阶段累计仍约 41 次 RAM boot。
 
+## 本轮 stock dispatch
+
+实现与判据已本地提交 `c0f16b8`。先以普通只读 ADB 核验原 Android 身份、启动完成与 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`；绑定 serial 进入 fastboot，经 wrapper product=`MSM8960` RAM boot 固定 SHA stock 一次，Sending/Booting 均 OKAY，累计约 42 次 RAM boot。
+
+stock 后 USB 以历史占位 serial `0123456789ABCDEF` 枚举为 `mk_aries/MI_2S/aries`。未向占位 serial 发送 shell 或 reboot；本轮新 boot ID/启动完成 gate 尚未通过，vm1 未启动。已请用户确认 Android 并拔插 USB；不重发 stock。日志 `out/boot-probe/vm1-round-stock-fastboot.log`、`vm1-round-stock-dispatch.json`、`vm1-round-stock-usb-pending.json`。
+
 ## 结论边界
 
 本候选终点早于 `8746..8766` 对 clockread 的后续覆盖与 `8782` 的架构 timer enable 调用；后续必须先适配 clock/decrementer 接口。主机模型对 CP14/CP15、地址翻译与 Unicorn IT 状态的替换须在审计输出中明确列出，不能把主机到点当作真实 Krait MMU/cache 已通过。即使本轮真机通过，也不证明完整 `arm_init`、Aries ADT、GIC/中断、驱动、rootfs 或用户态可用。

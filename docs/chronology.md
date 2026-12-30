@@ -70,3 +70,4 @@
 - 上机前全量 103 项测试无 skip 通过；语法、交叉编译、无 relocation/反汇编与固定固件审计通过。15 项产物保留/ID/padding/确定性检查全过，旧 dgt1 模式复建逐字节不变。
 - 最终 SHA 原路径主机重放 372,433 条指令，到报告入口 `813F5A00`，`VM1=0/STATE=8`、两页 PTE=`853F4612/853F5612`、AVAIL=`85445000`，其余字段全符；原 `7FC0` 将高向量 PTE 保护为 `84004612`。双页无运行时写入，精确五次 DGT 写与两次既有显示刷新，未触达禁止 timer/平台入口。主机 CP14/15、PAR、IT workaround 和 MMU/cache 限制均记于专题与审计输出，不当作硬件通过。
 - **本条为准备记录，尚无 vm1 设备操作或真机结论，累计仍约 41 次 RAM boot。** 最后已核验 Android boot ID 仍属于上一 dgt1 轮，不借作本轮 stock gate。
+- **vm1 同轮 stock 已 dispatch，身份 gate 待拔插 USB**：实现与判据本地提交 `c0f16b8` 后，核原 Android 身份/启动完成/boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`，经 serial/product guard 仅 RAM boot 一次固定 SHA stock，Sending/Booting OKAY，累计约 42 次。随后 USB 以历史占位 serial `0123456789ABCDEF` 枚举 `mk_aries/MI_2S/aries`，未向其发 shell/reboot；本轮新 boot ID/启动完成尚未核验，vm1 候选未启动。已请用户确认 Android 并拔插 USB，不重发 stock。证据 `out/boot-probe/vm1-round-stock-{dispatch.json,fastboot.log,usb-pending.json}`。
