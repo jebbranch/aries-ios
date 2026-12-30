@@ -125,3 +125,10 @@ SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；
 Sending/Booting OKAY（0.214/0.016秒），新boot ID `74e1b784-47ef-440c-a714-0ef3f1b8ccc8`。
 aries/msm8960/MI 2S、三种serial433a63de、原kernel/完整cmdline与boot_completed=1全通过。
 累计约48次；irq3候选未dispatch，详见[irq3专题](aries-xnu-board-clock-irq3.md)。无提权/分区写，未push。
+
+## irq3真机写前/写后诊断与手动恢复
+
+- stock记录提交 `5e0b0ed` 后，仅RAM boot一次最终irq3 SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`；固定433a63de并经MSM8960 product guard，Sending/Booting OKAY（0.855/0.058秒）。累计约49次RAM boot。本次交接读取现有dispatch记录，没有重复启动。
+- 照片21行 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段为 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，与冻结判据自洽。新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`；完整转录与采样时间边界见[irq3专题](aries-xnu-board-clock-irq3.md)。本轮SGI12/13可见值由A0变F0，14/15两次均00；仍不证明RAZ/WI、安全归属或可放行，不改变guard。真实deadline/IRQ未进入验收。
+- 照片SHA `6efa7bd031ba784725586fde64e19c678ee7b8e83f0ba0b95a9bd1ba53265f0c`，照片与observation仅放out。用户手动重启后，交接会话普通只读ADB核验新boot ID `a46619c3-7297-4dc6-b432-dabc08fb6a0d`，aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline与boot_completed=1全部匹配；`irq3-round-recovery-android.json`为手动恢复证据，不是候选自行返回。
+- 无自动重发/重启、无提权或分区写、未push。累计仍约49次。下一步离线核查SGI14/15访问契约，并独立推进原XNU自然日志可达性；三条ARIES状态仍不算自然启动日志。

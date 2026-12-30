@@ -148,6 +148,8 @@ fastboot -s 433a63de boot <out.img>
 - **irq1 真机边界**：`IRQ1=4/STATE=0` 为 GIC setup 读回 guard 失败，实际 deadline/IRQ 尚未验证；零 `PRIOR/CONFIG` 仍有 enable-bank 隔离、SGI priority 和 IRQ17 priority 整字读零三类分支。不要从 `GROUP=0` 或 control=1 猜安全视图，不要把尚未采样的 callback 零字段当作指针安装失败；先补失败地址/实际读回证据。见 [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md)。
 - **irq2 精确失败现场**：五字段自洽，停止于 `813F7138` 的第四个 SGI priority word guard：`0200040C` 读回 `0000F0F0`，预期 `F0F0F0F0`。本轮已通过 enable-bank 隔离及前三个 SGI word；未进入 IRQ17 priority/config/PMR 或真实 deadline/IRQ。小端字节对应 SGI12/13=`F0`、14/15=`00`，但不证明安全分类、永久不可写或中断实际优先级；不能倒填为 irq1 的精确失败现场，不据此放宽 guard。见 [irq2专题](docs/aries-xnu-board-clock-irq2.md)。
 
+- **irq3 写前/写后边界**：第四SGI priority word写前 `0000A0A0`、写后 `0000F0F0`，在原guard移动后的 `813F7140` 失败；SGI12/13可见字节A0→F0，14/15两次均00。初始ENAB=`00023FFF`、PEND=`80040000`，此前各bank ACTIVE采样0，时间均不同。仍不能证明RAZ/WI、安全分类、永久不可写或可放行；真实deadline/IRQ未测试，原guard保持。见 [irq3专题](docs/aries-xnu-board-clock-irq3.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）

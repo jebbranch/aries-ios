@@ -96,3 +96,59 @@ Sending/Booting OKAY（0.214/0.016秒）。
 身份、原kernel/完整cmdline及boot_completed=1全通过。
 证据 `irq3-round-{initial-android,stock-dispatch,stock-android}.json` 与绑定product/fastboot日志仅在out。
 累计约48次RAM boot；本条候选尚未dispatch，无提权/分区写，不push。
+
+### 单次候选、真机诊断与手动恢复
+
+stock记录提交 `5e0b0ed` 后，root重新核验同一stock boot ID及最终SHA，
+显式绑定目标ADB进入fastboot，经MSM8960 product guard后只RAM boot一次上述irq3。
+Sending/Booting OKAY（0.855/0.058秒），累计约49次RAM boot。
+该dispatch先前已完成，本次交接没有重发镜像或重启设备。
+
+用户照片21行完整转录：
+
+```text
+IRQ1:    00000004
+STATE:   00000000
+IRQS:    00000000
+EOIS:    00000000
+FAIL AT: 813F7140
+MMIO:    0200040C
+GOT:     0000F0F0
+EXPECT:  F0F0F0F0
+MASK:    FFFFFFFF
+PRE SGI: 0000A0A0
+ENAB:    00023FFF
+PEND:    80040000
+ACTIVE:  00000000
+DGT1:    00000000
+MASKED:  00000000
+GROUP:   00000000
+CPU CTL: 00000001
+DISTCTL: 00000001
+CONFIG:  00000000
+PRIOR:   00000000
+EXPIRED: 00000000
+```
+
+五字段匹配冻结的第四SGI priority word guard，失败PC因新增两条采样指令
+较irq2移动8字节，符合预期。小端SGI12/13在本轮写前为A0/A0、写后F0/F0；
+SGI14/15两次可见值均00/00。结合FAIL AT可确认写前采样已执行；
+仍不能证明RAZ/WI、安全归属、永久不可写或真实内部优先级，不据此放宽guard。
+
+ENAB为隔离前bit0..13及bit17置位，bit14/15为0；PEND为隔离前ID18/31置位，
+不属于SGI14/15，二者均不代表priority写后状态。ACTIVE=0结合到达该guard的路径，
+表示此前各implemented bank的active采样均为0，不是与PRE/GOT同时刻的快照。
+CONFIG/PRIOR尚未采样，不能解释为IRQ17配置失败；真实deadline/IRQ尚未进入。
+
+照片SHA-256 `6efa7bd031ba784725586fde64e19c678ee7b8e83f0ba0b95a9bd1ba53265f0c`，
+原图及逐字段核对仅存 `out/boot-probe/irq3-round-{screen.jpg,observation.json}`。
+本轮dispatch日志绑定最终镜像SHA及stock boot ID，不借用irq2现场。
+
+用户告知正在重启后，交接会话仅普通只读ADB核验：新boot ID
+`a46619c3-7297-4dc6-b432-dabc08fb6a0d`、aries/msm8960/MI 2S、
+transport/ro.serialno/boot serial均433a63de、原kernel及完整cmdline、boot_completed=1全通过。
+这是用户手动恢复，不是候选自行返回；证据 `irq3-round-recovery-android.json`。
+累计仍约49次，无自动重发/重启、无提权/分区写，未push。
+
+后续先离线核查该GIC版本和访问视图中SGI14/15的enable/priority可见性契约；
+并独立推进原XNU自然启动日志的可达性，不以三条ARIES状态信息替代。
