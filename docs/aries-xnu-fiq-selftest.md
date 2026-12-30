@@ -189,3 +189,27 @@ SP原样记录803E6FB0，它只在injector中读取作数据，不是被打断�
 结论只覆盖本次post-MMU窗口下主动CPS切mode、真实向量接入、raw记录/读回和有限显示。
 不证明硬件FIQ投递、原始异常入口/返回、首次事件、嵌套或后续VM窗口存活；
 也不解释A/F状态的原因，不放宽printf F guard。后续接入printf窗口须单独审查，不能直接复用此固定fixture。
+
+
+## 后续只读收口：不能直接拼入 prl3
+
+真机结论提交 `c1ef2d2` 后，只读核对当前代码，未新增设备命令/候选：
+
+- 地址硬冲突：本模块固定页813F4000..5000在prl3由DGT占用；
+  `shim/aries_xnu_vm_bootstrap.S:217`还要求clockread=813F4700。
+  入口、表、字串、veneer及VM保留/保护范围需整体另审，不能直接叠加两个选项。
+- 本轮PRE相等、固定LR与r0-r2是injector协议；真实FIQ的SPSR/LR及raw寄存器应原样记录，
+  不能套用“entry只换mode”的本轮公式，也不能将fixture PASS改名当真实投递证据。
+- 当前capture先保存raw，后validate（`shim/aries_xnu_fiq_selftest.S:29`起）；
+  report会重置同一FIQ栈。已通过的串行recapture不覆盖preclaim/BUSY/draw内的同bank重入。
+  真实异步接入需另定义未arm、部分初始化、嵌套失败、窗口结束及有效commit的语义。
+- C60..D00已审静态写集未见必然冲突：printf INIT保留framebuffer末页
+  （`shim/aries_xnu_early_log.S:62`起），现有模板也在record之前结束。
+  这只支持几何选择，不能代替arm后继续执行期间的所有权/异常接管证明。
+- prl3真机F0路径目前到controller首guard拒绝便返回；
+  `shim/aries_xnu_printf_log.S:46`起的guard保持，不能用本轮捕获工具的存在放行printf。
+
+下一步限定为离线审查“VM endpoint验收完成→controller原F0 guard拒绝并返回”的最小窗口，
+先列机器码/写集/PTE与私有区归属，再考虑逐窗口指令和逐捕获/绘图指令边界的raw-only重入模型。
+不重复fiq1固定自测、不进入printf；是否扩展到真实异步捕获需由该证据决定。
+有界审查明细仅在 `out/boot-probe/fiq1-next-window-review.md`，本节保存可重查结论。

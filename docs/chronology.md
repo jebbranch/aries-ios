@@ -508,3 +508,15 @@ aries/msm8960/MI 2S、原kernel、完整cmdline与boot_completed=1全符。
 不是候选自返；照片/恢复采集无新boot命令，累计仍约59次。无flash/erase/提权/重发，保留本地不push。
 只证明合成FIQ向量/raw/有限显示，不证明硬件投递、首次事件/嵌套/异步安全或原FIQ链/返回，
 printf F guard保持，完整arm_init/真实IRQ/调度与用户态边界不变。
+
+
+## fiq1 后续只读审查：直接接入 prl3 存在页冲突与协议缺口
+
+真机结论 `c1ef2d2` 后核源码：fiq1固定813F4000页与prl3 DGT同页，
+VM显式验clockread813F4700；固定PRE/LR/GPR的合成协议不适用于真实FIQ。
+C60..D00静态写集未见必然冲突，但异步arm后生命周期、部分初始化和同bank重入仍缺证；
+串行recapture不等于preclaim/BUSY/绘图内重入。
+后续仅离线收敛VMendpoint到controller原F0 guard拒绝返回窗口，保持guard，不进入printf。
+详见[fiq1后续审查](aries-xnu-fiq-selftest.md#后续只读收口不能直接拼入-prl3)。
+无代码/镜像变更、无新boot命令，累计仍约59次，最近已核恢复Android boot ID
+c8d4ec0d-4a6b-4759-970e-0a968d567b85；不push。
