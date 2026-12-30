@@ -28,7 +28,7 @@ board_irq_setup:
         load32  r4, DATA
         add     r1, r4, #0x400
         mov     r2, #0
-        mov     r3, #37              @ Also clear the five setup failure diagnostics.
+        mov     r3, #38              @ Also clear setup diagnostics and the pre-write sample.
 1:      str     r2, [r1], #4
         subs    r3, r3, #1
         bne     1b
@@ -89,6 +89,8 @@ board_irq_setup:
         cmp     r8, r7
         blo     2b
         @ Suppress unavoidable enabled SGIs by priority >= the PMR threshold.
+        ldr     r1, [r5, #0x40c]      @ Ordinary priority read; never ACK an interrupt.
+        str     r1, [r4, #0x494]      @ Fourth SGI word before any priority writes.
         load32  r0, 0xf0f0f0f0
         str     r0, [r5, #0x400]
         str     r0, [r5, #0x404]
@@ -147,8 +149,8 @@ board_irq_setup:
         ldr     pc, [pc, #-4]         @ Original BLX would return Thumb at8786.
         .word   0x800d8787
 
-        @ Instrument the existing failure branches only. No extra MMIO reads,
-        @ relaxed predicates, reordered writes or controller ownership changes.
+        @ Preserve the original failure predicates and existing readback values.
+        @ The sole extra MMIO read is the pre-write SGI sample above.
         .org 0x300
 .Lisolation_failure:
         adr     r0, .Lisolation_guard
@@ -435,7 +437,7 @@ board_irq_report:
         str     r1, [r7], #4
         subs    r0, r0, #1
         bne     1b
-        @ Only setup readback failures replace five existing report rows.
+        @ Only setup readback failures replace nine existing report rows.
         @ Change labels before formatting so their eight value bytes remain
         @ owned by the original high-vector hex formatter.
         mov     r9, #0
@@ -449,7 +451,7 @@ board_irq_report:
         mov     r9, #1
         load32  r0, CODE + 0xfb0
         load32  r1, DATA + 0x180
-        mov     r2, #5
+        mov     r2, #9
 .Lreport_failure_labels:
         ldr     r3, [r0], #4
         str     r3, [r1]
@@ -465,13 +467,13 @@ board_irq_report:
 2:      ldr     r0, [r6], #4
         cmp     r9, #0
         beq     .Lreport_field_ready
-        cmp     r8, #17             @ Rows4..8 use five setup diagnostics.
+        cmp     r8, #17             @ Rows4..12 use setup diagnostics and snapshots.
         bhi     .Lreport_field_ready
-        cmp     r8, #13
+        cmp     r8, #9
         blo     .Lreport_field_ready
         rsb     r0, r8, #17
-        lsl     r0, r0, #2
-        add     r0, r0, #0x480
+        load32  r1, CODE + 0xf58
+        ldr     r0, [r1, r0, lsl #2]
 .Lreport_field_ready:
         load32  r1, DATA
         ldr     r1, [r1, r0]
@@ -536,9 +538,12 @@ board_irq_report:
         .org 0xf00
         .word 0x400,0x404,0x408,0x40c,0x410,0x414,0x418,0x41c
         .word 0x444,0x448,0x44c,0x5c,0xc0,4,0x46c,0x428,0x424,0x420,0x440,0x43c,0x47c
+        .org 0xf58
+        .word 0x480,0x484,0x488,0x48c,0x490,0x494,0x434,0x438,0x42c
         .org 0xf80
         .word 0x42524931, CODE, 0x853f7000, DATA
         .word 0,0x400,0x600,0x980,0xa00,0x813fc000
         .org 0xfb0
         .ascii "FAIL AT:MMIO:   GOT:    EXPECT: MASK:   "
+        .ascii "PRE SGI:ENAB:   PEND:   ACTIVE: "
         .org 0x1000

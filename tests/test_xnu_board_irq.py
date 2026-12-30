@@ -50,7 +50,8 @@ class BoardIRQTests(unittest.TestCase):
         return self.word(uc, board.DATA + dict(board.STATE_FIELDS)[name])
 
     def machine(self, cpu_ctl=1, dist_ctl=1, group=0xA55A0000, active=0,
-                stuck_enable=False, priority_writable=True, mpidr=0, read_overrides=None):
+                stuck_enable=False, priority_writable=True, mpidr=0, read_overrides=None,
+                read_sequences=None):
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         for address, size in ((board.VA, 0x1000), (timer.VA, 0x1000),
                               (board.DATA, 0x1000), (board.IRQ_STACK[0], 0x1000), (0x813F8000, 0x2000),
@@ -66,7 +67,9 @@ class BoardIRQTests(unittest.TestCase):
         self.put(uc, THREAD + 0x59C, CPU_DATA)
         for off, value in ((0x80, 0x813F4700), (0x74, timer.GET), (0x78, timer.SET)):
             self.put(uc, CPU_DATA + off, value)
-        state = {"writes": [], "reads": [], "tokens": [], "resyncs": 0,
+        state = {"writes": [], "reads": [], "accesses": [], "tokens": [], "resyncs": 0,
+                 "read_sequences": {address: list(values)
+                                    for address, values in (read_sequences or {}).items()},
                  "raw": 1000, "raw_reads": 0, "match": 0xFFFFFFFF,
                  "enabled": [0xFFFFA5A5, 0x12345678], "pending": 0x20000,
                  "group": group, "active": active, "priority": {},
@@ -91,6 +94,7 @@ class BoardIRQTests(unittest.TestCase):
         def mmio_read(machine, access, address, size, value, data):
             self.assertEqual(size, 4)
             state["reads"].append(address)
+            state["accesses"].append(("read", address))
             if DIST + 0x100 <= address < DIST + 0x108:
                 answer = state["enabled"][(address - DIST - 0x100) // 4]
             elif DIST + 0x300 <= address < DIST + 0x308:
@@ -112,12 +116,16 @@ class BoardIRQTests(unittest.TestCase):
                           DIST + 0xC04: self.word(machine, address),
                           GICC: cpu_ctl, GICC + 4: state["pmr"], MATCH: state["match"]}[address]
             answer = (read_overrides or {}).get(address, answer)
+            if address in state["read_sequences"]:
+                self.assertTrue(state["read_sequences"][address], "unexpected extra MMIO read")
+                answer = state["read_sequences"][address].pop(0)
             self.put(machine, address, answer)
 
         def mmio_write(machine, access, address, size, value, data):
             self.assertEqual(size, 4)
             self.assertTrue(machine.reg_read(UC_ARM_REG_CPSR) & 0x80)
             state["writes"].append((address, value))
+            state["accesses"].append(("write", address, value))
             if DIST + 0x180 <= address < DIST + 0x188:
                 index = (address - DIST - 0x180) // 4
                 if not stuck_enable:
@@ -242,6 +250,35 @@ class BoardIRQTests(unittest.TestCase):
                 uc, _ = self.machine(**options)
                 self.assertEqual(self.setup(uc), board.REPORT)
                 self.assertEqual(self.field(uc, "IRQ1"), error)
+
+    def test_pre_sgi_sample_is_one_read_before_existing_writes_and_never_relaxes_guard(self):
+        for before in (0, 0x0000A0A0, 0xA0A0A0A0, 0xF0F0F0F0):
+            with self.subTest(before=hex(before)):
+                uc, state = self.machine(read_sequences={DIST + 0x40C: (before, 0x0000F0F0)})
+                self.assertEqual(self.setup(uc), board.REPORT)
+                self.assertEqual((self.field(uc, "IRQ1"), self.field(uc, "STATE")), (4, 0))
+                self.assertEqual(self.word(uc, board.DATA + 0x494), before)
+                self.assertEqual(self.word(uc, board.DATA + 0x488), 0x0000F0F0)
+                self.assertEqual(state["reads"].count(DIST + 0x40C), 2)
+                self.assertEqual(state["read_sequences"][DIST + 0x40C], [])
+                first = state["accesses"].index(("read", DIST + 0x40C))
+                self.assertEqual(state["accesses"][first:first + 9], [
+                    ("read", DIST + 0x40C),
+                    *(("write", DIST + offset, 0xF0F0F0F0)
+                      for offset in (0x400, 0x404, 0x408, 0x40C)),
+                    *(("read", DIST + offset) for offset in (0x400, 0x404, 0x408, 0x40C)),
+                ])
+                self.assertEqual(self.word(uc, board.DATA + 0x434), 0xFFFFA5A5)
+                self.assertEqual(self.word(uc, board.DATA + 0x438), 0x20000)
+                self.assertEqual(self.word(uc, board.DATA + 0x42C), 0)
+                self.assertFalse(any(address in state["reads"]
+                                     for address in (GICC + 0xC, DIST + 0x410, DIST + 0xC04)))
+
+        uc, state = self.machine(stuck_enable=True)
+        self.put(uc, board.DATA + 0x494, 0xDEADBEEF)
+        self.assertEqual(self.setup(uc), board.REPORT)
+        self.assertEqual(self.word(uc, board.DATA + 0x494), 0)
+        self.assertNotIn(DIST + 0x40C, state["reads"])
 
     def test_setup_readback_failures_report_exact_guard_register_and_predicate(self):
         cases = [

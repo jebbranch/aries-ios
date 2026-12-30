@@ -96,3 +96,23 @@
 - **irq2精确诊断与手动恢复**：完整21行照片为 `IRQ1=4/STATE=0/IRQS=EOIS=0`；FAIL AT=`813F7138`、MMIO=`0200040C`、GOT=`0000F0F0`、EXPECT=`F0F0F0F0`、MASK=`FFFFFFFF`，冻结谓词自洽，具体为第四个SGI priority word guard。前三word及enable-bank隔离已通过；未进入IRQ17 priority/config/PMR或真实deadline/IRQ，不推断安全分类或永久不可写。照片SHA `8d6c9fc6bb16f567b4ea297826249c5d70bd0e578763849f49d052e6c007341d`，完整字段与边界见 [irq2专题](aries-xnu-board-clock-irq2.md)；照片/observation仅放out。用户手动重启后，新boot ID `b0f244d4-3c88-4fc4-977a-03f89745d1fb`、aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1均通过；`irq2-round-recovery-android.json`为手动恢复，不是候选自行返回。未重发或自动重启，累计仍约47次，无分区写命令，不推送。
 - **SGI14/15契约离线复核**：installed Linux/ABOOT均有覆盖14/15的A0 priority写入，但没有F0精确读回校验；Linux正常IPI分派仅1..7，通用接收仍对所有ID<16作EOI后分派，不能证明14/15不会投递。来源与实际地址见irq2专题。尚无两个00的访问契约或放宽guard依据；本步未改代码/判据、未操作设备，累计仍约47次。
 - **I/1可读性修正**：用户反馈后，单独修改后续board模式I字模顶部18→7E，I/1由1个源像素差增至5个；1的肩部/底座、0的斜线与O保持。八种编译配置均通过：非board四页逐字节不变，board四页只偏移868一字节差，无relocation；真实renderer旧新各四次像素匹配，141项全量单测通过（12.025秒）。对照预览与JSON/log仅放out，详见irq2专题；本轮冻结镜像/报告SHA未变，没有新设备操作或新镜像，累计仍约47次，不推送。
+
+## irq3最小诊断冻结：写前原值与已有状态快照
+
+基线 `f8390c4`，承接irq2的 `0200040C=0000F0F0` 失败；没有放宽F0 guard。
+仅在四个SGI priority写之前新增一次对齐读取保存 `902A2494`，
+`IRQ1=4/STATE=0` 报告保留原五字段，追加PRE SGI及既有ENAB/PEND/ACTIVE快照，
+明确其时间不同。新guard地址随两条指令移动为SGI7140/IRQprio7170/config7190/PMR71C0，
+隔离70FC保持。handler/COMPLETE/fail逐字节保持，字体沿用已提交I顶部横杠。
+
+最终镜像SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`，
+27,887,616 bytes；marker `aries.xnu_clock=irq3` / `aries.xnu_irq=irq3`。
+全量142项测试、17项产物检查、五组真实报告栅格及原consumer整镜重放
+3,174,141条指令通过；初次整镜模型因新增读无输入主动拒绝，补显式合成pre值及采样顺序判据后通过，
+不改变真实镜像或guard。语法/交叉编译、无relocation、固定kernelcache/启动输入/clock审计通过。
+固定irq2/irq3最终镜像十场景独立setup对照也通过，仅到达SGI阶段多一次写前读，原写序/拒绝状态保持。
+详见[irq3专题](aries-xnu-board-clock-irq3.md)。
+
+本条冻结时无新增设备操作，boot ID仍以上轮手动恢复 `b0f244d4-3c88-4fc4-977a-03f89745d1fb` 为最近证据，
+尚未本轮live核验；累计仍约47次RAM boot，未push。日志自然输出另行核查，
+现有三条ARIES状态不算XNU自发启动日志，完整arm_init与真实IRQ尚未验收。

@@ -1,4 +1,4 @@
-"""Execute IRQ2 report selection and the real high-vector hex formatter.
+"""Execute IRQ3 report selection and the real high-vector hex formatter.
 
 Synthetic fields establish the diagnostic packet's screen contract only.
 Execution stops at the first raster-renderer call; the separate pinned-image
@@ -26,7 +26,8 @@ ORIGINAL_LABELS = (
     "CPU CTL", "DISTCTL", "CONFIG", "PRIOR", "EXPIRED",
 )
 FAILURE_FIELDS = (("FAIL AT", 0x480), ("MMIO", 0x484), ("GOT", 0x488),
-                  ("EXPECT", 0x48C), ("MASK", 0x490))
+                  ("EXPECT", 0x48C), ("MASK", 0x490), ("PRE SGI", 0x494),
+                  ("ENAB", 0x434), ("PEND", 0x438), ("ACTIVE", 0x42C))
 
 
 class BoardReportTests(unittest.TestCase):
@@ -39,17 +40,23 @@ class BoardReportTests(unittest.TestCase):
         cls.high_page = assemble(clang, {"XNU_BOARD_CLOCK": 1, "XNU_DGT_PROVIDER": 1},
                                  mmu.EXCEPTION_SOURCE, section=b".text.aries_xnu_exception")
 
-    def test_manifest_pins_failure_packet_and_five_replacement_rows(self):
+    def test_manifest_pins_failure_packet_and_nine_replacement_rows(self):
         manifest = board.manifest(self.page)
         self.assertEqual(tuple(label for label, _ in board.STATE_FIELDS), ORIGINAL_LABELS)
         self.assertEqual(board.SETUP_FAILURE_FIELDS, FAILURE_FIELDS)
         report = manifest["setup_failure_report"]
         self.assertEqual(report["condition"], "STATE=0 and IRQ1=4 only")
-        self.assertEqual(report["replaced_rows_zero_based"], [4, 5, 6, 7, 8])
-        self.assertEqual(manifest["scratch_fields_va"], ["0x902a2400", "0x902a2494"])
+        self.assertEqual(report["replaced_rows_zero_based"], list(range(4, 13)))
+        self.assertEqual(manifest["scratch_fields_va"], ["0x902a2400", "0x902a2498"])
+        self.assertEqual(report["pre_sgi_read"]["address"], "0x0200040c")
+        self.assertEqual(report["pre_sgi_read"]["additional_reads"], 1)
         damaged = bytearray(self.page)
         damaged[0xFB0] ^= 1
         with self.assertRaisesRegex(ValueError, "failure labels"):
+            board.manifest(bytes(damaged))
+        damaged = bytearray(self.page)
+        damaged[0xF58] ^= 1
+        with self.assertRaisesRegex(ValueError, "failure field table"):
             board.manifest(bytes(damaged))
 
     def formatted_report(self, error, state):
@@ -63,7 +70,8 @@ class BoardReportTests(unittest.TestCase):
                   for index, (label, _) in enumerate(board.STATE_FIELDS)}
         values.update({"IRQ1": error, "STATE": state})
         values.update(zip((label for label, _ in FAILURE_FIELDS),
-                          (2, 0x02000408, 0xE0E0E0E0, 0xF0F0F0F0, 0xFFFFFFFF)))
+                          (2, 0x0200040C, 0x0000F0F0, 0xF0F0F0F0, 0xFFFFFFFF,
+                           0x0000A0A0, 0xFFFFC003, 0x0000C000, 0)))
         for label, offset in (*board.STATE_FIELDS, *FAILURE_FIELDS):
             uc.mem_write(board.DATA + offset, struct.pack("<I", values[label]))
         uc.reg_write(UC_ARM_REG_CPSR, 0xD3)
@@ -86,13 +94,13 @@ class BoardReportTests(unittest.TestCase):
         strings = [bytes(uc.mem_read(board.DATA + 0x100 + row * 32, 32)) for row in range(21)]
         return strings, formatted, values
 
-    def test_only_initial_readback_failure_replaces_the_five_rows(self):
+    def test_only_initial_readback_failure_replaces_the_nine_rows(self):
         for error, state in ((0, 3), (4, 0), (4, 1), (3, 0), (0xFFFFFFFF, 0)):
             with self.subTest(error=error, state=state):
                 strings, formatted, values = self.formatted_report(error, state)
                 labels = list(ORIGINAL_LABELS)
                 if (error, state) == (4, 0):
-                    labels[4:9] = [label for label, _ in FAILURE_FIELDS]
+                    labels[4:13] = [label for label, _ in FAILURE_FIELDS]
                 expected = [(f"{label}:".ljust(8) + f"{values[label]:08X}").ljust(31).encode() + b"\0"
                             for label in labels]
                 self.assertEqual(strings, expected)

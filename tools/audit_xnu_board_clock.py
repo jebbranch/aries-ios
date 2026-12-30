@@ -204,7 +204,8 @@ def replay(flat, image, manifest, result, exercise_irqs=False):
     mmio_values = {0x0200A088: 0, 0x02000000: 1, 0x02002000: 1,
                    0x02000080: 0x00020000, 0x02002004: 0xF0,
                    0x02000004: 0, 0x02000100: 0xFFFF, 0x02000200: 0,
-                   0x02000300: 0, 0x02000410: 0xA0A0A0A0, 0x02000C04: 0}
+                   0x02000300: 0, 0x0200040C: 0xA0A0A0A0,
+                   0x02000410: 0xA0A0A0A0, 0x02000C04: 0}
     trace = deque(maxlen=100)
     counts = Counter()
     cp_trace, calls, mmio, page_writes, delays, stops, checkpoints = [], [], [], [], [], [], []
@@ -530,11 +531,23 @@ def replay(flat, image, manifest, result, exercise_irqs=False):
     if exercise_irqs:
         expected_gic_writes += [(a, v) for _ in range(2) for a, v in (
             (0x02000100, 0x20000), (0x02002010, 17), (0x02000180, 0x20000))]
+    sgi_reads = [(i, int(x["value"], 16)) for i, x in enumerate(mmio)
+                 if x["kind"] == "read" and int(x["address"], 16) == 0x0200040C]
+    sgi_writes = [i for i, x in enumerate(mmio)
+                  if x["kind"] == "write" and
+                  0x02000400 <= int(x["address"], 16) <= 0x0200040C]
+    pre_sgi_sample_exact = (
+        len(sgi_reads) == 2 and len(sgi_writes) == 4
+        and sgi_reads[0][0] < min(sgi_writes) <= max(sgi_writes) < sgi_reads[1][0]
+        and [v for _, v in sgi_reads] == [0xA0A0A0A0, 0xF0F0F0F0]
+        and u32(irq.DATA + 0x494) == 0xA0A0A0A0
+    )
     mmio_contract = {
         "initial_dgt_writes_exact": timer_writes[:5] == list(EXPECTED_DGT_WRITES),
         "later_dgt_writes_match_only": all(a == 0x0200A024 for a, _ in timer_writes[5:]),
         "later_match_write_count": len(timer_writes[5:]),
         "gic_writes_exact": gic_writes == expected_gic_writes,
+        "pre_sgi_sample_exact": pre_sgi_sample_exact,
         "unexpected_accesses": unexpected_mmio,
         "gic_input_scope": "single implemented bank, CTLR1/1, GROUP00020000, no inherited active IDs; these are synthetic inputs",
     }
@@ -583,6 +596,7 @@ def replay(flat, image, manifest, result, exercise_irqs=False):
         and mmio_contract["initial_dgt_writes_exact"]
         and mmio_contract["later_dgt_writes_match_only"]
         and mmio_contract["gic_writes_exact"]
+        and mmio_contract["pre_sgi_sample_exact"]
         and len(timer_writes[5:]) == (3 if exercise_irqs else 0)
         and all(not queue for queue in queues.values())
         and u32(elog.DATA) == 0x31474F4C

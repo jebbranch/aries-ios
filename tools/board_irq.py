@@ -11,7 +11,7 @@ import struct
 
 SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_board_irq.S"
 SECTION = b".text.aries_xnu_board_irq"
-MARKER = "aries.xnu_irq=irq2"
+MARKER = "aries.xnu_irq=irq3"
 VA, PA, DATA = 0x813F7000, 0x853F7000, 0x902A2000
 SETUP, IRQ_ENTRY, COMPLETE = VA, VA + 0x400, VA + 0x600
 FAIL, TIMER_FAILURE, REPORT = VA + 0x980, VA + 0x9C0, VA + 0xA00
@@ -42,6 +42,7 @@ STATE_FIELDS = (
 SETUP_FAILURE_FIELDS = (
     ("FAIL AT", 0x480), ("MMIO", 0x484), ("GOT", 0x488),
     ("EXPECT", 0x48C), ("MASK", 0x490),
+    ("PRE SGI", 0x494), ("ENAB", 0x434), ("PEND", 0x438), ("ACTIVE", 0x42C),
 )
 ERRORS = {
     0: "success only with STATE=3 and all frozen cross-checks",
@@ -96,6 +97,10 @@ def manifest(page: bytes) -> dict:
                               for label, _ in SETUP_FAILURE_FIELDS)
     if page[0xFB0:0xFB0 + len(failure_labels)] != failure_labels:
         raise ValueError("board IRQ setup failure labels changed")
+    if struct.unpack_from("<9I", page, 0xF58) != tuple(
+        offset for _, offset in SETUP_FAILURE_FIELDS
+    ):
+        raise ValueError("board IRQ setup failure field table changed")
     return {
         "marker": MARKER, "code_va": hex(VA), "code_pa": hex(PA),
         "page_sha256": hashlib.sha256(page).hexdigest(),
@@ -103,7 +108,7 @@ def manifest(page: bytes) -> dict:
         "complete_va": hex(COMPLETE), "report_va": hex(REPORT),
         "timer_failure_va": hex(TIMER_FAILURE),
         "irq_stack_va": [hex(v) for v in IRQ_STACK],
-        "scratch_fields_va": [hex(DATA + 0x400), hex(DATA + 0x494)],
+        "scratch_fields_va": [hex(DATA + 0x400), hex(DATA + 0x498)],
         "endpoint": "0x800d8786 before the EntropyData consumer",
         "original_arm_init_scope": (
             "fixed empty-input VM path and original CPUData clock callback stores; "
@@ -142,11 +147,22 @@ def manifest(page: bytes) -> dict:
         "screen_fields": [{"label": label, "offset": hex(offset)} for label, offset in STATE_FIELDS],
         "setup_failure_report": {
             "condition": "STATE=0 and IRQ1=4 only",
-            "replaced_rows_zero_based": [4, 5, 6, 7, 8],
+            "replaced_rows_zero_based": list(range(4, 13)),
             "fields": [{"label": label, "offset": hex(offset)}
                        for label, offset in SETUP_FAILURE_FIELDS],
             "label_table_va": hex(VA + 0xFB0),
-            "scope": "diagnostic instrument only; guards and MMIO ordering unchanged",
+            "field_table_va": hex(VA + 0xF58),
+            "pre_sgi_read": {
+                "address": "0x0200040c", "width_bytes": 4, "additional_reads": 1,
+                "ordering": "after source isolation, before all four existing SGI priority writes",
+                "validity": "sampled only after all isolation guards pass; zero after an isolation failure is unsampled",
+            },
+            "snapshot_scope": {
+                "ENAB": "initial ISENABLER0 read before isolation; not the later enable state",
+                "PEND": "initial ISPENDR0 read before isolation; not sampled with PRE SGI",
+                "ACTIVE": "first nonzero inherited active word, or zero for all banks visited so far; no new read",
+            },
+            "scope": "one extra aligned pre-write priority read; original guards and MMIO writes unchanged",
         },
         "errors": ERRORS,
         "not_validated": ["scheduler/rtclock_intr delivery", "complete arm_init/kernel_bootstrap",
