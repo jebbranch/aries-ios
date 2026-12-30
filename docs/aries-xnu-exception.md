@@ -1,8 +1,41 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；无注入 exc2 已捕获真实 PANIC；手动恢复后的身份及启动完成已核验，caller 已定位为 timebase constant 校验失败分支**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 34 次 RAM boot，异常候选已发起 3 次。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，尚未上机**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。本轮没有操作设备，累计仍约 34 次 RAM boot，异常候选已发起 3 次；最近手动恢复的身份及启动完成已在 exc2 轮核验，本轮未刷新设备状态。
 
-## und2/exc2 当前候选与冻结判据
+## und3/exc3 下一轮候选与九行冻结判据
+
+新增开关 `--exception-registers` 从入口已保存的 frame `+8/+12/+16` 复制原始 R0/R1/R2 到 record `+48/+52/+56`，分别格式化并显示，不解引用这些值。真实 exc3 的 timebase 输入和失败 guard 保持与 exc2 相同；这一步先核验实际输入，不填入未经板级验证的频率。
+
+| 本地产物 | 完整输入 marker | SHA-256 |
+|---|---|---|
+| `out/boot-probe/aries-xnu-exception-und3.img` | `aries.xnu_exception=und3` | `60e48bd61e98738a07b70d87367224c2c10038d446150480df130948beeb836e` |
+| `out/boot-probe/aries-xnu-exception-exc3.img` | `aries.xnu_exception=exc3` | `f555fbad411a785c6a0e5430defb16d927735637e440f45adf1b54a38a4ff23f` |
+
+**以下判据在上机前冻结，und3 必须完整通过九行：**
+
+```text
+UDF PRE: XXXXXXXX
+PC: 8400058C
+EXC LR: 84000590
+CPSR: XXXXXXXX
+FSR: N/A
+FAR: N/A
+R0: 01234567
+R1: 89ABCDEF
+R2: 13579BDF
+```
+
+两处 `XXXXXXXX` 必须是完整八位十六进制且逐位相同，不预设 F 位。R0/R1/R2 是 UDF 前用不改 flags 的 MOVW/MOVT 写入的三组不同值；PRE 快照与异常 SPSR 仍走独立保存路径。所有九行必须被实际覆盖绘制且可读；任一缺失、旧画面或数值不同均不通过，不能因 PC 相对 und2 移动而使用旧判据。
+
+本轮完整离线 preflight 为 55 项测试通过、无 skip，包含所有异常入口的原始寄存器保存、三个不同数值组合、完整九行 framebuffer、只读向量页、MMIO 顺序和最大 104-byte 栈检查；另实际执行 guarded callback，确认清 lock/PRE、写三组值、MRS/STR 与 UDF 地址。Python/shell 语法、Krait 交叉编译、reporter ELF 无 relocation/反汇编、固定 kernelcache 审计均通过。独立复建两镜像逐字节相同：每份 image 27,854,848 字节，kernel 26,099,712 字节；page 2048、kernel `0x80208000`、ramdisk `0x82200000`、tags `0x80200100`、ID 正确，原 cmdline 参数和 stock zImage、padding、ramdisk/trailer 保留。核验摘要 `out/boot-probe/exception-v3-image-validation.json`。
+
+und3/exc3 的 patched XNU payload 完全相同。exc3 的 4 KiB loader prefix 与已上机 exc2 逐字节相同，无故意 UDF；两者 kernel 内的 900 个差异字节全部位于 vector/reporter page（kernel offset `[0x4f4000,0x4f5000)`），其余不变。未加新开关时，und2/exc2 reporter 字节及历史模式保持不变。
+
+下一轮仍按：恢复路径/设备身份核验 → 独立 stock RAM 正对照并取得新 boot ID/启动完成 → und3 九行自测 → 用户手动恢复 Android 并核验身份/新 boot ID → 无注入 exc3。在九行自测通过前不运行 exc3。每次仅绑定 `433a63de`，fastboot 先经 wrapper 核对 `MSM8960`，无提权或分区写入。
+
+exc3 需完整记录 type、PC、LR/EXC LR、CPSR、FSR、FAR、R0、R1、R2 及该镜像 SHA。若仍是同一 PANIC/PC `80026D80`/LR `800DE88B`，R0 可与静态 fmt 地址 `80399293` 交叉核对，R1/R2 才按同版调用点解释为 numerator/denominator。**`R1=0/R2=1` 是离线模型预测，不是真机通过门槛，也不是现有实测结论**；不同结果原样保留并重新审计。其他 caller/异常不能照搬该实参解释。纯 HANG 无新报告仍记为未取得现场，完整记录后由用户手动恢复，不自动重启或重复启动。
+
+## und2/exc2 已上机候选与冻结判据
 
 | 本地产物 | 输入 marker | SHA-256 |
 |---|---|---|
@@ -68,11 +101,11 @@ python3 tools/build_kernel_mmu_probe.py \
   out/boot-probe/installed-android-boot.img firmware/extracted/kernelcache.iphone5.macho \
   --screen-profile out/display-research/aboot-command-profile.json \
   --xnu-console --arm-init-progress --arm-init-cpu-state \
-  --xnu-exception-report --exception-self-test \
-  -o out/boot-probe/aries-xnu-exception-und2.img
+  --xnu-exception-report --exception-registers --exception-self-test \
+  -o out/boot-probe/aries-xnu-exception-und3.img
 ```
 
-当前真实路径去掉 `--exception-self-test`，输出 `aries-xnu-exception-exc2.img`；历史 und1/exc1 由 `5db06a6` 的构建器复现，保留原镜像和 SHA。原 MMU v3 与 console v4 不加新开关时保持历史镜像字节不变。
+当前真实路径去掉 `--exception-self-test`，输出 `aries-xnu-exception-exc3.img`；去掉 `--exception-registers` 则复现已上机的 und2/exc2。历史 und1/exc1 由旧 SHA-1 `5db06a6` 的构建器复现，保留原镜像和 SHA；迁移后的对应 ID 查 [Git 迁移说明](git-sha256-migration.md)。原 MMU v3 与 console v4 不加新开关时保持历史镜像字节不变。
 
 `shim/aries_xnu_exception_report.S` 是独立 4 KiB 页映像。builder 对原向量页 `0x80004000` 的三个原字节及 `Octopus ` / 空白区作保护，只修改 `+0x04/+0x0c/+0x10` 的分支及 `+0x180..+0xfff` 的已确认空白区；reset/SVC/reserved/IRQ/FIQ 槽和原桩保留。代码在 MMU 开启前复制到 RAM，原 loader 在进入 XNU 前执行 I-cache/branch predictor invalidate。
 
@@ -82,13 +115,13 @@ python3 tools/build_kernel_mmu_probe.py \
 | Undef / Prefetch / Data entry | VA `0xffff0200 / 0xffff0230 / 0xffff0260` |
 | `_panic` / `_panic_with_options` entry | VA `0xffff0290 / 0xffff02c0` |
 | 两个 Thumb veneer | VM `0x80004180 / 0x80004190`，LDR.W PC 到各自高地址 A32 入口 |
-| 字体 / 只读字符串模板 | 高页 `+0x800/+0x840` 与 `+0xa00..+0xbff` |
+| 字体 / 只读字符串模板 | 高页 `+0x800/+0x840` 与 `+0xa00..+0xbff`，寄存器模式扩展到 `+0xc5f` |
 | framebuffer 映射 | VA `0x90000000..0x902fffff` → PA `0x89100000..0x893fffff` |
 | 可写 scratch 页 | VA `[0x902a2000,0x902a3000)` → PA `[0x893a2000,0x893a3000)` |
-| record | VA `0x902a2980`，word: lock/type/PC/LR/CPSR/FSR/FAR/type-ptr/FSR-ptr/FAR-ptr/LR-ptr/PRE-CPSR |
+| record | VA `0x902a2980`，word: lock/type/PC/LR/CPSR/FSR/FAR/type-ptr/FSR-ptr/FAR-ptr/LR-ptr/PRE-CPSR；寄存器模式另有原始 R0/R1/R2 |
 | UND / ABT / panic 栈顶 | `0x902a2e00 / 0x902a2f00 / 0x902a3000`，各 256 字节向下增长 |
 
-scratch 在已验证 RGB888 scanout 的**最后 4096 字节**：`720*1280*3=0x2a3000`。不借用所有权未知的内核后方 RAM。首次进入报告器后复制只读模板到 scratch；记录和栈可能使屏幕底部约两行出现杂点，不覆盖顶部六行报告。每行 31 字符，加 NUL；实际字宽 18 px，总宽 558 px，从 x16 起绘制。顶部六行从 y16 到 y111，RGB888 / stride 2160，明确 MDP `0x0510000c=1` → DSB/有界等待 → DSI `0x04700090=1` → 有界等待 → 停机。
+scratch 在已验证 RGB888 scanout 的**最后 4096 字节**：`720*1280*3=0x2a3000`。不借用所有权未知的内核后方 RAM。首次进入报告器后复制只读模板到 scratch；记录和栈可能使屏幕底部约两行出现杂点，不覆盖顶部报告。每行 31 字符，加 NUL；实际字宽 18 px，总宽 558 px，从 x16 起绘制。原六行从 y16 到 y111，寄存器模式九行到 y159；RGB888 / stride 2160，明确 MDP `0x0510000c=1` → DSB/有界等待 → DSI `0x04700090=1` → 有界等待 → 停机。寄存器模式复制 608 字节模板到 scratch `[+0xa00,+0xc60)`，与 record 和从 `+0xd00` 开始的栈区不重叠。
 
 每个入口自行建立 64 字节 frame，不依赖原 banked SP、CPUData 或 XNU helper。frame 保存 CPSR/SPSR 和 r0-r12、raw LR；绘字再用 40 字节，最大栈深 104 字节。一次性 lock 阻止嵌套异常替换首份 record；如果报告器在首份字段尚未写全时自身故障，只能停机，不能认作完整报告。
 

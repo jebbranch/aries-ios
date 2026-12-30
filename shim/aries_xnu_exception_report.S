@@ -123,12 +123,25 @@ exception_capture:
         str     r4, [r9, #16]
         str     r7, [r9, #20]
         str     r8, [r9, #24]
+#if XNU_EXCEPTION_REGISTERS
+        @ Read the untouched entry frame, never the register-value addresses.
+        ldr     r0, [sp, #8]
+        ldr     r2, [sp, #12]
+        ldr     r3, [sp, #16]
+        str     r0, [r9, #48]
+        str     r2, [r9, #52]
+        str     r3, [r9, #56]
+#endif
 
         @ The vector page becomes read-only later in arm_init. Copy writable
         @ formatting templates into the last active framebuffer page instead.
         load32  r0, 0xffff0a00
         load32  r2, 0x902a2a00
+#if XNU_EXCEPTION_REGISTERS
+        mov     r3, #152                 @ Includes three raw-register strings.
+#else
         mov     r3, #128
+#endif
 .Lcopy_templates:
         ldr     r4, [r0], #4
         str     r4, [r2], #4
@@ -204,6 +217,17 @@ exception_capture:
         localcall format_hex8
 
 .Ldraw_report:
+#if XNU_EXCEPTION_REGISTERS
+        ldr     r1, [r9, #48]
+        load32  r0, 0x902a2c04
+        localcall format_hex8
+        ldr     r1, [r9, #52]
+        load32  r0, 0x902a2c24
+        localcall format_hex8
+        ldr     r1, [r9, #56]
+        load32  r0, 0x902a2c44
+        localcall format_hex8
+#endif
         ldr     r0, [r9, #28]
         load32  r1, 0x90008730
         localcall draw_line
@@ -222,6 +246,17 @@ exception_capture:
         ldr     r0, [r9, #36]
         load32  r1, 0x90032a30
         localcall draw_line
+#if XNU_EXCEPTION_REGISTERS
+        load32  r0, 0x902a2c00
+        load32  r1, 0x9003b130
+        localcall draw_line
+        load32  r0, 0x902a2c20
+        load32  r1, 0x90043830
+        localcall draw_line
+        load32  r0, 0x902a2c40
+        load32  r1, 0x9004bf30
+        localcall draw_line
+#endif
         dsb     sy
         load32  r12, 0x0510000c
         mov     r2, #1
@@ -406,6 +441,17 @@ exception_record:
         .org    0xbe0
         .ascii  "LR: 00000000                   "
         .byte   0
+#if XNU_EXCEPTION_REGISTERS
+        .org    0xc00
+        .ascii  "R0: 00000000                   "
+        .byte   0
+        .org    0xc20
+        .ascii  "R1: 00000000                   "
+        .byte   0
+        .org    0xc40
+        .ascii  "R2: 00000000                   "
+        .byte   0
+#endif
         @ Scratch-page offsets 0xd00..0xdff UND, 0xe00..0xeff ABT,
         @ 0xf00..0xfff panic. These reserved bytes in the code page stay zero.
         .org    4096

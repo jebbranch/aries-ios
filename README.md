@@ -105,7 +105,7 @@
 
 1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
 2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. und2 六行真机自测通过，exc2 已捕获 timebase constant 校验失败的真实 panic。下一轮先扩展同一 reporter 读取已保存的原始 r1/r2，核验实际输入，再处理 clock/ADT 初始化；不逐调用添加屏幕停点。最新 Android 手动恢复 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb` 已核验启动完成。完整现场和冻结边界见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)。
+3. und2 六行真机自测通过，exc2 已捕获 timebase constant 校验失败的真实 panic。新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，下一轮按 stock → und3 九行冻结自测 → 手动恢复核验 → exc3 取得实际输入，再处理 clock/ADT 初始化；不逐调用添加屏幕停点。最近已核验的 Android 手动恢复 boot ID 为 `a21d112b-a9aa-4830-9864-7e2f7da824bb`，本轮未操作设备。候选 SHA 与冻结判据见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)。
 4. ARMv7 链式探针和正对照均已离线审计，并以 `fastboot -s 433a63de boot` 临时启动通过；探针运行后观察到 `/proc/cmdline` 标记、Linux `3.4.113-perf-gd0a163f` 和 Android `sys.boot_completed=1`。离线正对照、镜像摘要和真机结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。无串口/ADB 枚举本身不算入口成功证据。
 
 ## 从 marble-ios 复用的通用工具
@@ -124,6 +124,10 @@
 
 本轮先通过 stock 对照，再通过 und2 的六行冻结自测：PRE/CPSR 均 `80000193`、PC `84000574`、EXC LR `84000578`、FSR/FAR N/A。随后用户手动恢复 Android 并核验身份/新 boot ID，再启动无注入 exc2。取得 panic 后，用户手动恢复到 Android；最新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`aries` / `433a63de` 及 `sys.boot_completed=1` 均已核验。累计约 34 次 RAM boot；本轮没有写分区或提权。六行现场与恢复证据见 [exception 记录](docs/aries-xnu-exception.md)。
 
-下一步先在原 panic reporter 展示已保存的 r1/r2，取得失败分子/分母；调用点静态准备分母 1、从 `0x80456aa4` 读取分子，但尚无实参读数。源镜像字段及当前 DeviceTree 指针初始为零，clock/ADT 初始化是待验证方向。先离线测试新增观测，再按同轮 stock/UDF gate 验证；不以直接绕过参数检查代替板级适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。
+新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并确定下一轮九行判据，尚未上机**。55 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。下一轮先 stock 正对照、und3 自测与手动恢复核验，再由 exc3 读取失败分子/分母。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
+
+调用点静态准备分母 1、从 `0x80456aa4` 读取分子，但真机尚无实参读数。零 DeviceTree 输入在同版离线模型中留下零频率并以 `0/1` 触发同一 panic；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。本轮未新增 RAM boot，累计仍约 34 次。
+
+本地仓库已按授权迁为 SHA-256，原有成果已 fast-forward push；旧 `.git`、完整 74 提交归档及 ID 映射已保留，见 [迁移记录](docs/git-sha256-migration.md)。
 
 此前 staging/MMU/入口结果见 [内存与入口审计](docs/aries-kernel-entry.md)、[staging 探针](docs/aries-staging-probe.md) 和 [MMU 探针](docs/aries-xnu-mmu-probe.md)；一次性用户授权的 `/proc/iomem` 只读采集属于历史操作，不构成本轮提权授权。UART 仍有本机实装、触点与电平门槛，见 [UART 记录](docs/aries-uart-notes.md)。

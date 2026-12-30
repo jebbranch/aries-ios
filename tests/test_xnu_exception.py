@@ -1,11 +1,16 @@
 """Offline guards for the early exception channel; no firmware or device needed."""
 
+import hashlib
+import io
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, CS_MODE_THUMB, Cs
 
@@ -140,6 +145,25 @@ class XnuExceptionTests(unittest.TestCase):
         self.assertEqual(self.page[0xD00:0x1000], bytes(0x300))
         self.assertEqual(self.page[0x980:0xA00], bytes(0x80))
 
+    def test_optional_register_rows_preserve_historical_page_and_memory_layout(self):
+        # Pin the already-tested und2/exc2 reporter while adding an opt-in mode.
+        self.assertEqual(hashlib.sha256(self.page).hexdigest(),
+                         "da46d50666d06a458fcaf3322bc66b9f63ea0124f90918b6a3ebd4478c0756e5")
+        disabled = probe.assemble(self.clang, {"XNU_EXCEPTION_REGISTERS": 0},
+                                   probe.EXCEPTION_SOURCE,
+                                   section=b".text.aries_xnu_exception")
+        self.assertEqual(disabled, self.page)
+        extended = probe.assemble(self.clang, {"XNU_EXCEPTION_REGISTERS": 1},
+                                   probe.EXCEPTION_SOURCE,
+                                   section=b".text.aries_xnu_exception")
+        self.assertEqual(len(extended), 4096)
+        self.assertEqual(extended[0x800:0x980], self.page[0x800:0x980])
+        self.assertEqual(extended[0x980:0xA00], bytes(0x80))
+        self.assertEqual(extended[0xC60:0x1000], bytes(0x3A0))
+        for offset, label in ((0xC00, "R0"), (0xC20, "R1"), (0xC40, "R2")):
+            self.assertEqual(extended[offset:offset + 32],
+                             f"{label}: 00000000".ljust(31).encode() + b"\0")
+
     def test_diagnostic_mappings_survive_the_pinned_identity_removal(self):
         from build_kernel_entry_probe import make_table_model
         original = make_table_model(probe.VIRT_BASE, probe.PHYS_BASE, probe.MEM_SIZE,
@@ -189,6 +213,63 @@ class XnuExceptionTests(unittest.TestCase):
         self.assertEqual([(i.mnemonic, i.op_str) for i in decoded], [("udf", "#0x5a")])
         self.assertEqual(probe.console_input_marker(False, False, True, False), "aries.xnu_exception=exc2")
         self.assertEqual(probe.console_input_marker(False, False, True, True), "aries.xnu_exception=und2")
+
+    def test_register_option_selects_new_markers_without_changing_legacy_modes(self):
+        for progress, cpu_state in ((False, False), (True, False), (True, True)):
+            for self_test, old_marker, new_marker in (
+                    (False, "aries.xnu_exception=exc2", "aries.xnu_exception=exc3"),
+                    (True, "aries.xnu_exception=und2", "aries.xnu_exception=und3")):
+                with self.subTest(progress=progress, cpu_state=cpu_state, self_test=self_test):
+                    self.assertEqual(probe.console_input_marker(
+                        progress, cpu_state, True, self_test), old_marker)
+                    self.assertEqual(probe.console_input_marker(
+                        progress, cpu_state, True, self_test, True), new_marker)
+
+    def test_register_rows_require_reporter_and_its_console_mappings(self):
+        # Invalid option combinations fail before firmware/image parsing.
+        for console in (False, True):
+            for self_test in (False, True):
+                with self.subTest(console=console, self_test=self_test):
+                    with self.assertRaisesRegex(ValueError, "--xnu-exception-report"):
+                        probe.build(b"", b"", self.clang, console=console,
+                                    exception_self_test=self_test, exception_registers=True)
+        with self.assertRaisesRegex(ValueError, "--xnu-console"):
+            probe.build(b"", b"", self.clang, exception_report=True, exception_registers=True)
+
+    def test_cli_passes_register_and_self_test_options_to_the_builder(self):
+        # A synthetic build result isolates argument parsing and output paths;
+        # no Apple firmware, device, or scanout profile is required.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stock, macho, output = root / "stock.img", root / "kernel.macho", root / "new.img"
+            stock.write_bytes(b"stock fixture")
+            macho.write_bytes(b"macho fixture")
+            for self_test in (False, True):
+                argv = ["build_kernel_mmu_probe.py", str(stock), str(macho), "-o", str(output),
+                        "--xnu-console", "--xnu-exception-report", "--exception-registers"]
+                if self_test:
+                    argv.append("--exception-self-test")
+                with self.subTest(self_test=self_test):
+                    with patch.object(sys, "argv", argv), patch.object(
+                            probe, "build", return_value=(b"new image", {"fixture": True})) as build:
+                        with redirect_stdout(io.StringIO()):
+                            probe.main()
+                    self.assertEqual(build.call_args.args[:2], (b"stock fixture", b"macho fixture"))
+                    self.assertEqual(build.call_args.kwargs["exception_registers"], True)
+                    self.assertEqual(build.call_args.kwargs["exception_report"], True)
+                    self.assertEqual(build.call_args.kwargs["exception_self_test"], self_test)
+                    self.assertEqual(output.read_bytes(), b"new image")
+
+            output.unlink()
+            argv = ["build_kernel_mmu_probe.py", str(stock), str(macho), "-o", str(output),
+                    "--xnu-console", "--exception-registers"]
+            error = io.StringIO()
+            with patch.object(sys, "argv", argv), redirect_stderr(error):
+                with self.assertRaises(SystemExit) as result:
+                    probe.main()
+            self.assertEqual(result.exception.code, 1)
+            self.assertIn("require --xnu-exception-report", error.getvalue())
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

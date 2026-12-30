@@ -66,6 +66,9 @@ PANIC_HOOKS = (
 EXCEPTION_SELF_TEST_UDF = struct.pack("<I", 0xE7F005FA)
 EXCEPTION_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und2"
 EXCEPTION_ARMED_INPUT_MARKER = "aries.xnu_exception=exc2"
+EXCEPTION_REGISTERS_SELF_TEST_INPUT_MARKER = "aries.xnu_exception=und3"
+EXCEPTION_REGISTERS_ARMED_INPUT_MARKER = "aries.xnu_exception=exc3"
+EXCEPTION_SELF_TEST_REGISTERS = (0x01234567, 0x89ABCDEF, 0x13579BDF)
 EXCEPTION_FRAMEBUFFER_VA = 0x90000000
 EXCEPTION_DATA_PAGE_VA = 0x902A2000
 EXCEPTION_PRE_CPSR_VA = EXCEPTION_DATA_PAGE_VA + 0x980 + 44
@@ -125,8 +128,12 @@ def thumb_branch_w(source: int, target: int) -> bytes:
 def console_input_marker(
     arm_init_progress: bool, arm_init_cpu_state: bool,
     exception_report: bool = False, exception_self_test: bool = False,
+    exception_registers: bool = False,
 ) -> str:
     if exception_report:
+        if exception_registers:
+            return (EXCEPTION_REGISTERS_SELF_TEST_INPUT_MARKER if exception_self_test
+                    else EXCEPTION_REGISTERS_ARMED_INPUT_MARKER)
         return EXCEPTION_SELF_TEST_INPUT_MARKER if exception_self_test else EXCEPTION_ARMED_INPUT_MARKER
     if arm_init_cpu_state:
         return CONSOLE_CPU_STATE_INPUT_MARKER
@@ -347,11 +354,14 @@ def build(
     console: bool = False, arm_init_progress: bool = False,
     arm_init_cpu_state: bool = False, exception_report: bool = False,
     exception_self_test: bool = False,
+    exception_registers: bool = False,
 ) -> tuple[bytes, dict]:
     if exception_report and not console:
         raise ValueError("XNU exception reporting requires --xnu-console")
     if exception_self_test and not exception_report:
         raise ValueError("exception self-test requires --xnu-exception-report")
+    if exception_registers and not exception_report:
+        raise ValueError("exception register rows require --xnu-exception-report")
     if arm_init_cpu_state and not arm_init_progress:
         raise ValueError("arm_init CPU-state progress requires --arm-init-progress")
     if arm_init_progress and not console:
@@ -376,7 +386,8 @@ def build(
     exception_page = None
     if exception_report:
         exception_page = assemble(
-            clang, {}, EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
+            clang, {"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {},
+            EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
         flat, console=console, arm_init_progress=arm_init_progress,
@@ -444,6 +455,8 @@ def build(
                 })
             if exception_self_test:
                 definitions["XNU_EXCEPTION_SELF_TEST"] = 1
+            if exception_registers:
+                definitions["XNU_EXCEPTION_REGISTERS"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -480,6 +493,10 @@ def build(
                 "the post-MMU callback rendered through the added XNU mappings; "
                 "the fourth line is drawn from the guarded Thumb arm_init entry hook"
             )
+        if exception_registers:
+            screen_lines.extend([f"R{i}: {value:08X}" if exception_self_test else f"R{i}: <raw saved register>"
+                                 for i, value in enumerate(EXCEPTION_SELF_TEST_REGISTERS)])
+            screen_meaning += "; three extra rows show the original saved R0/R1/R2 without dereferencing them"
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -489,6 +506,7 @@ def build(
                     "meaning": screen_meaning,
                     "exception_report": exception_report,
                     "exception_self_test": exception_self_test,
+                    "exception_registers": exception_registers,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -523,6 +541,10 @@ def build(
                 "cpsr_comparison": "exact equality between UDF PRE snapshot and captured SPSR",
                 "fsr": "N/A", "far": "N/A",
             }
+            if exception_registers:
+                self_test_expected["registers"] = {
+                    f"r{i}": f"0x{value:08x}" for i, value in enumerate(EXCEPTION_SELF_TEST_REGISTERS)
+                }
     kernel = prefix + stock_zimage + bytes(source_offset - PAGE - ksize) + payload
     header = bytearray(stock[:kstart])
     if console:
@@ -531,6 +553,7 @@ def build(
         original_cmdline = header[64:576].split(b"\0", 1)[0]
         input_marker = console_input_marker(
             arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
+            exception_registers,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -542,6 +565,7 @@ def build(
     inspected = boot.inspect(image)
     input_marker = console_input_marker(
         arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
+        exception_registers,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -583,6 +607,7 @@ def build(
             "arm_init_cpu_state_hook_pa": hex(PHYS_BASE + ARM_INIT_CPU_STATE_HOOK_OFFSET) if arm_init_cpu_state else None,
             "exception_report": exception_report,
             "exception_self_test": exception_self_test,
+            "exception_registers": exception_registers,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -623,6 +648,10 @@ def main() -> None:
         "--exception-self-test", action="store_true",
         help="after the guarded post-MMU display path, deliberately execute UDF and halt on its register report",
     )
+    parser.add_argument(
+        "--exception-registers", action="store_true",
+        help="add raw saved R0/R1/R2 rows; with self-test, seed three distinct values before UDF",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -635,6 +664,7 @@ def main() -> None:
             arm_init_cpu_state=args.arm_init_cpu_state,
             exception_report=args.xnu_exception_report,
             exception_self_test=args.exception_self_test,
+            exception_registers=args.exception_registers,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

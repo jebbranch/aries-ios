@@ -313,6 +313,13 @@ mmu_checkpoint:
         mov     r3, #0
         msr     cpsr_fs, r3
         cmp     r3, #1
+#if XNU_EXCEPTION_REGISTERS
+        @ Independent known values exercise the actual hardware capture path.
+        @ MOVW/MOVT do not alter the PRE/CPSR flags compared below.
+        load32  r0, 0x01234567
+        load32  r1, 0x89abcdef
+        load32  r2, 0x13579bdf
+#endif
         mrs     r3, cpsr
         load32  r4, 0x902a2980
         str     r3, [r4, #44]           @ These instructions preserve all flags.
