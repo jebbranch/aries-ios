@@ -154,6 +154,6 @@
 
 **本轮现场**：dgt1 在同轮 stock 对照后仅 RAM boot 一次，用户照片全部 21 行通过：`DGT1=0/STATE=6`，raw 差 973、逻辑 tick 差 3892（×4），原 helper 返回 `800D6424`，微秒输出 151、回调三次。用户手动恢复后的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份、原 kernel/cmdline 和启动完成已核验。累计约 41 次 RAM boot。
 
-**进行中**：[vm1](docs/aries-xnu-vm-bootstrap.md) 沿用已验证 provider，透明续行原参数解析与内联 VM 初始化，将且仅将两追加页保留为 ROX，到 `800D8710` 检查真实页表、内存边界和 callback 后集中报告。实现与判据已落地，尚无 vm1 真机结果。完整中断接口及 `arm_init` 后段仍需适配。
+**进行中**：[vm1](docs/aries-xnu-vm-bootstrap.md) 沿用已验证 provider，透明续行原参数解析与内联 VM 初始化，将且仅将两追加页保留为 ROX，到 `800D8710` 集中报告。103 项测试、最终整镜重放及产物验收已过；本轮 stock 新 boot ID `5a6610bf-71f4-4af6-9b0f-2f2ecf49e331` 已核验，vm1 已经 serial/product guard 仅 RAM boot 一次，累计约 43 次，等待用户屏幕证据。OKAY 尚不证明 VM 通过，完整中断接口及 `arm_init` 后段仍待适配。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 41 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 43 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

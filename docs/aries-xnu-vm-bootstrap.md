@@ -80,6 +80,12 @@ stock 后 USB 以历史占位 serial `0123456789ABCDEF` 枚举为 `mk_aries/MI_2
 
 最终 vm1 的报告路径亦从相同 SHA 镜像提取代码执行通过：原 formatter/renderer 各 21 次，完整 integration 字段与独立 pattern 两组的 21 行字符串/逐行栅格逐字节正确，像素写入仅文本区域，其他 framebuffer 保留；只产生两次预期显示刷新写，无代码页写入。证据 `out/boot-probe/vm1-report-render-verification.json`；只缩短固定显示延时，未替换 formatter/renderer，不证明真实面板刷新。
 
+## vm1 已 dispatch，等待屏幕证据
+
+在本轮 stock gate 后，重新核验目标身份、同一 stock boot ID 与启动完成，最终镜像 SHA/完整重放/产物验收配对无误，经 wrapper product=`MSM8960` 仅 RAM boot 一次 vm1。Sending/Booting 均 OKAY，累计约 43 次 RAM boot。证据 `out/boot-probe/vm1-round-candidate-fastboot.log`、`vm1-round-candidate-dispatch.json`。
+
+**目前仅确认 ABOOT 接受，尚无 vm1 实际报告，不能判定早期 VM 功能通过。** 已请用户保留画面并拍照，不自动重发或重启；自然异常/旧标签/黑屏原样记录。恢复仍为用户长按电源，必要时音量下＋电源进入 fastboot；恢复 Android 另核新 boot ID，不当作候选自行返回。
+
 ## 结论边界
 
 本候选终点早于 `8746..8766` 对 clockread 的后续覆盖与 `8782` 的架构 timer enable 调用；后续必须先适配 clock/decrementer 接口。主机模型对 CP14/CP15、地址翻译与 Unicorn IT 状态的替换须在审计输出中明确列出，不能把主机到点当作真实 Krait MMU/cache 已通过。即使本轮真机通过，也不证明完整 `arm_init`、Aries ADT、GIC/中断、驱动、rootfs 或用户态可用。
