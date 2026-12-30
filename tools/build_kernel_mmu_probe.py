@@ -8,6 +8,8 @@ from pathlib import Path
 import struct
 import subprocess
 
+import dgt_clock_provider as dgt
+
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
 import aries_bootimg as boot
@@ -134,7 +136,10 @@ def console_input_marker(
     exception_report: bool = False, exception_self_test: bool = False,
     exception_registers: bool = False,
     generic_timer_probe: bool = False,
+    dgt_clock_provider: bool = False,
 ) -> str:
+    if dgt_clock_provider:
+        return dgt.MARKER
     if generic_timer_probe:
         return GENERIC_TIMER_INPUT_MARKER
     if exception_report:
@@ -404,7 +409,13 @@ def build(
     exception_self_test: bool = False,
     exception_registers: bool = False,
     generic_timer_probe: bool = False,
+    dgt_clock_provider: bool = False,
 ) -> tuple[bytes, dict]:
+    if dgt_clock_provider:
+        if not (console and exception_report and exception_registers):
+            raise ValueError("DGT provider requires --xnu-console, --xnu-exception-report and --exception-registers")
+        if generic_timer_probe or exception_self_test or arm_init_progress or arm_init_cpu_state:
+            raise ValueError("DGT provider cannot combine with another diagnostic/progress mode")
     if generic_timer_probe:
         if not (console and exception_report and exception_registers):
             raise ValueError("generic timer probe requires --xnu-console, --xnu-exception-report and --exception-registers")
@@ -440,7 +451,8 @@ def build(
     exception_page = None
     if exception_report:
         exception_page = assemble(
-            clang, {"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {},
+            clang, {**({"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {}),
+                    **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {})},
             EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
@@ -448,6 +460,11 @@ def build(
         arm_init_cpu_state=arm_init_cpu_state, exception_report=exception_report,
         exception_self_test=exception_self_test, exception_page=exception_page,
     )
+    dgt_page = None
+    if dgt_clock_provider:
+        dgt_page = assemble(clang, {}, dgt.SOURCE, section=dgt.SECTION)
+        payload, extra_patches = dgt.patch_payload(payload, dgt_page, thumb_branch_w)
+        patches = (*patches, *extra_patches)
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -513,6 +530,8 @@ def build(
                 definitions["XNU_EXCEPTION_REGISTERS"] = 1
             if generic_timer_probe:
                 definitions["XNU_GENERIC_TIMER_PROBE"] = 1
+            if dgt_clock_provider:
+                definitions["XNU_DGT_PROVIDER"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -566,6 +585,13 @@ def build(
                 "or the exact failing read; never continue into arm_init; no timer control/MMIO writes; "
                 "nonzero difference only establishes different samples, not calibrated or monotonic time"
             )
+        if dgt_clock_provider:
+            screen_lines = [f"{label}: <raw hex32>" for label, _ in dgt.STATE_FIELDS]
+            screen_meaning = (
+                "bounded DGT configuration, CPUData clockread installation after runtime initialization, "
+                "two original mach_absolute_time calls, original timebase helper return and microtime consumer; "
+                "one 21-line success/failure report before parser or timer interrupts"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -577,6 +603,7 @@ def build(
                     "exception_self_test": exception_self_test,
                     "exception_registers": exception_registers,
                     "generic_timer_probe": generic_timer_probe,
+                    "dgt_clock_provider": dgt_clock_provider,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -626,6 +653,7 @@ def build(
             arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
             exception_registers,
             generic_timer_probe,
+            dgt_clock_provider,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -639,6 +667,7 @@ def build(
         arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
         exception_registers,
         generic_timer_probe,
+        dgt_clock_provider,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -683,6 +712,7 @@ def build(
             "exception_registers": exception_registers,
             "generic_timer_probe": generic_timer_probe,
             "generic_timer_probe_expected": timer_expected,
+            "dgt_clock_provider": dgt.manifest(dgt_page) if dgt_page is not None else None,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -692,7 +722,10 @@ def build(
             "exception_scope": ("early high-vector A32 LE Undef, PABT, DABT; two named Thumb panic entries; "
                                 "requires the retained mappings and working display bus; no general hang watchdog") if exception_report else None,
             "framebuffer_va": hex(EXCEPTION_FRAMEBUFFER_VA if exception_report else 0x85100000),
-            "table_entries": {hex(index): hex(value) for index, value in console_table_entries(exception_report).items()},
+            "table_entries": {hex(index): hex(value) for index, value in {
+                **console_table_entries(exception_report),
+                **(dgt.TABLE_ENTRIES if dgt_clock_provider else {}),
+            }.items()},
             "exception_vector_patch": exception_report,
         } if console else None),
         **screen_report,
@@ -731,6 +764,10 @@ def main() -> None:
         "--generic-timer-probe", action="store_true",
         help="only read CNTFRQ/two CNTPCT samples after post-MMU console, then UDF-report and halt; requires register rows",
     )
+    parser.add_argument(
+        "--dgt-clock-provider", action="store_true",
+        help="bounded CPU0 DGT provider, original timebase helper and consumer report; requires register rows",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -745,6 +782,7 @@ def main() -> None:
             exception_self_test=args.exception_self_test,
             exception_registers=args.exception_registers,
             generic_timer_probe=args.generic_timer_probe,
+            dgt_clock_provider=args.dgt_clock_provider,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

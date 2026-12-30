@@ -31,6 +31,13 @@
         ldr.w   pc, [pc, #0]
         .word   0xffff02c0
         .arm
+#ifdef XNU_DGT_PROVIDER
+        @ Opt-in ABI for the bounded provider's concentrated report.
+        .org    0x1a0
+        b       format_hex8
+        .org    0x1b0
+        b       draw_line
+#endif
 
         .macro save_exception kind, stack_top
         cpsid   aif                      @ Never changes the interrupted SPSR.
@@ -347,8 +354,16 @@ draw_line:
 exception_font_map:
         .byte   0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,31
         .byte   14,15,20,21,22,16,17,23,18,24,30,0,0,0,0,0
+#ifdef XNU_DGT_PROVIDER
+        .byte   0,1,25,2,3,4,26,33,27,5,0,34,28,6,7,32
+#else
         .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,32
+#endif
+#ifdef XNU_DGT_PROVIDER
+        .byte   29,0,8,9,10,11,12,35,13,0,0,0,0,0,0,19
+#else
         .byte   29,0,8,9,10,11,12,0,13,0,0,0,0,0,0,19
+#endif
         .org    0x840
 exception_font_data:
         .byte 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00 @ space
@@ -384,6 +399,11 @@ exception_font_data:
         .byte 0x00,0x18,0x18,0x00,0x18,0x18,0x00,0x00 @ colon
         .byte 0x02,0x04,0x08,0x10,0x20,0x40,0x00,0x00 @ slash
         .byte 0x3c,0x42,0x42,0x42,0x42,0x42,0x3c,0x00 @ O
+#ifdef XNU_DGT_PROVIDER
+        .byte 0x3c,0x42,0x40,0x4e,0x42,0x42,0x3c,0x00 @ G
+        .byte 0x42,0x44,0x48,0x70,0x48,0x44,0x42,0x00 @ K
+        .byte 0x42,0x42,0x42,0x5a,0x5a,0x66,0x42,0x00 @ W
+#endif
         .org    0x980
 exception_record:
         .space  0x80, 0

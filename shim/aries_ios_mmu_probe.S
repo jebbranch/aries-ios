@@ -258,6 +258,17 @@ generic_timer_probe:
         b       .                     @ No XNU continuation if an emulator skips UDF.
 #endif
 
+#ifdef XNU_DGT_PROVIDER
+        .org    0x340
+dgt_console_map:
+        ldr     r4, [r3, #0x80]
+        cmp     r4, #0
+        bne     .Lconsole_map_no
+        load32  r4, 0x0201041e
+        str     r4, [r3, #0x80]
+        b       .Ldgt_console_map_return
+#endif
+
         .org MMU_CALLBACK_OFFSET
 mmu_checkpoint:
         @ This callback is entered only after M=1,C=1 and the ISB at 0x74b0.
@@ -310,6 +321,18 @@ mmu_checkpoint:
         load32  r7, CONSOLE_TABLE_FB2
         cmp     r6, r7
         bne     fail_map
+#ifdef XNU_DGT_PROVIDER
+        load32  r4, TABLE_VA
+        ldr     r6, [r4, #0x80]
+        load32  r7, 0x0201041e
+        cmp     r6, r7
+        bne     fail_map
+        add     r4, r4, #0x2000
+        ldr     r6, [r4, #0x4c]        @ L1[0x813], executable original linear RAM map.
+        load32  r7, 0x85310402
+        cmp     r6, r7
+        bne     fail_map
+#endif
 #ifdef XNU_EXCEPTION_REPORT
         @ Standalone handlers set their own SP on entry. Require high vectors,
         @ A32 exceptions, LE data and the pinned TEX-remap interpretation.
@@ -546,6 +569,10 @@ console_map:
         ldr     r4, [r6, #CONSOLE_FB_SLOT2]
         cmp     r4, #0
         bne     .Lconsole_map_no
+#ifdef XNU_DGT_PROVIDER
+        b       dgt_console_map        @ L1[0x020]: local/global banks, guarded empty.
+.Ldgt_console_map_return:
+#endif
         load32  r4, CONSOLE_TABLE_DSI
         str     r4, [r3, #0x11c]
         load32  r4, CONSOLE_TABLE_MDP
@@ -736,6 +763,16 @@ console_font_data:
         .org    0xE10
 console_line4:
         .asciz  "ARM_INIT ENTERED"
+#ifdef XNU_DGT_PROVIDER
+        .thumb
+        .org    0xE40
+        ldr.w   pc, [pc, #0]
+        .word   0x813f4000
+        .org    0xE50
+        ldr.w   pc, [pc, #0]
+        .word   0x813f4400
+        .arm
+#endif
 #ifdef ARM_INIT_PROGRESS
         .balign 4
         .org    0xE24

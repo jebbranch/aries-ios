@@ -43,3 +43,12 @@
 - **cnt1 九行完成判据通过，未观测计数变化**：用户完整九行 `UDF PRE=60000193 / PC=840003C0 / EXC LR=840003C4 / CPSR=60000193 / FSR,FAR=N/A / R0=FF75AD8F / R1=00000000 / R2=00000000`，全部符合预先冻结的主动完成判据。三条读取指令到达报告点，CNTFRQ 原始值为 `FF75AD8F`，两次 CNTPCT 模差为零；未证明可用时钟、Hz 或计数永久停机。已保存 `out/boot-probe/cnt1-round-observation.json`，未重发候选。用户正在长按电源手动恢复 Android，身份/新 boot ID/启动完成待核验；累计仍约 **39 次 RAM boot**。详见 [aries-xnu-timebase.md](aries-xnu-timebase.md)。
 
 - **cnt1 手动恢复核验与推进方式调整**：用户长按电源恢复后，目标 `aries/MI 2S`、两种 serial `433a63de`、新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、`sys.boot_completed=1` 及原 kernel/cmdline 均核验通过，记录 `out/boot-probe/cnt1-round-recovery-android.json`。不是候选自行返回，未增加 RAM boot，累计约 **39 次**。独立实际镜像/报告器复核未发现 R0 污染或差值清零。用户指出轮次过碎；77 项自动测试实际约 3.5 秒，后续减少低信息量打点轮，下一目标提升为离线收敛最小 MSM clock provider 后进行有界功能验证，必要原始状态与终止报告集中输出；保留现有设备红线及开机前验证要求。
+
+
+## 2026-12-30 · dgt1 最小 DGT clock provider
+
+- **完整功能候选已实现，尚未上机**：唯一 marker `aries.xnu_timer=dgt1`，镜像 SHA-256 `8d3df2806ab07a1513928881c6c0e7c2c2facc5beeafcda31fe0d991f9b621e3`，27,858,944 bytes。固定 stock SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` 与源 kernelcache SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`。一次候选合并 DGT local 配置/global COUNT、raw32→u64→逻辑 tick×4、CPUData clockread、原 `mach_absolute_time`、原 timebase helper 返回及微秒消费者逆算，集中报告 21 行，在 parser 与中断依赖前终止。冻结实现和成功/错误判据见 [aries-xnu-dgt-provider.md](aries-xnu-dgt-provider.md)。
+- **产物与静态验证**：独立复建逐字节一致；inspect 的 v0/page/地址/ID/padding 正确，stock kernel、section padding、ramdisk 与原 cmdline 保留；Python/shell 语法、ARMv7/Krait 交叉编译、provider 汇编/反汇编与无 relocation、三项固定固件审计通过，独立审阅无代码阻塞项。证据 `out/boot-probe/dgt1-final-artifact-verification.json` 及 `dgt1-*-audit.json`。最终指令测试与真实固件调用链验收另记于下，不将此前旧镜像重放借作最终结果。
+- **设备边界**：本条尚未访问设备，累计仍约 39 次 RAM boot，没有本轮新 boot ID。用户已确认现在方便观察，后续在本地验收与判据提交后执行独立 stock 对照和一次 dgt1；恢复仍长按电源，必要时 Vol Down + Power。cnt1 的最近恢复 ID 不充当本轮 stock 或候选结果。
+
+- **最终离线验收通过**：96 项测试（DGT 19 项）/5.540 秒全过、无 skip；最终镜像真实固件调用链重放普通/回绕两例到达 `DGT1=0/STATE=6/READS=3`，逆算余数分别 26/4 ticks，无 CNTPCT fallback。JSON 精确绑定本条最终镜像 SHA，原 helper/dispatch/microtime 代码区域与固定源逐字节一致，未沿用旧镜像重放。日志 `out/boot-probe/dgt1-final-tests.log`、`dgt1-provider-firmware-integration.json`。判据和实现提交后才进入本轮设备操作。

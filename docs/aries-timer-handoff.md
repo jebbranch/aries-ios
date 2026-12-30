@@ -9,13 +9,14 @@ exc3 已在真机报告 timebase panic 的原始实参 `R1=00000000`、`R2=00000
 1. 同机 Linux 包含 Qualcomm GPT/DGT 的读取和初始化代码，能从实际二进制核对寄存器映射及额定频率；DGT 的初始化频率为 `6,750,000`，GPT 的初始频率字段为 `32,768`。
 2. **同机 ABOOT 在跳入 kernel entry 前明确关闭并清理 DGT。** 不能假设 LK 的计数器仍在运行，也不能只把 XNU timebase 分子填成 `6750000` 就判定已修复。
 3. 保存的 Linux 配置未启用 `CONFIG_ARM_ARCH_TIMER`。这说明这个内核没有通过该驱动使用 ARM architected timer，**不证明 Krait 没有实现、没有暴露或不能访问相应 CP15 寄存器**。
-4. 现有证据没有验证 XNU 交接时 GPT/DGT 的当前计数、使能、时钟或中断状态，也没有验证 CP15 architected counter 的可访问性与递增行为。
+4. 后续 `aries.xnu_timer=cnt1` 已到达三条 CP15 读取之后的主动 UDF：原始 CNTFRQ=`FF75AD8F`，两次 CNTPCT 的 u64 模差为零。它证明本次读取流程到达完成报告，未提供可用计数源、递增或频率校准的证据。
+5. installed Linux 的 APQ8064 路径明确使用 DGT STATUS mask `BIT(2)`、local bank 控制和 CPU0/global bank 读取，并为不稳定 COUNT 实现最多 17 次读取。下一功能步以这一固定二进制为依据，构建有界的最小 DGT clock provider；当前仍未验证新 provider、helper 返回或 timer 中断。
 
-截至本轮，用户手动恢复后已核验 Android boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`。这是手动恢复结果，不是 candidate self-report。本项离线调查没有新增 RAM boot，累计仍约 **37 次**；没有提权、timer MMIO 写入或分区写入。
+最初 timer 静态调查对应手动恢复 boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`，当时累计约 37 次 RAM boot。cnt1 之后用户再次手动恢复，最新已核验 Android boot ID 为 `3fa96138-2659-4242-b944-de40ca4a9904`，累计约 **39 次**；这些均是手动恢复结果，不是 candidate self-report。本页后续 DGT 指令审计没有新增设备访问、RAM boot、提权或 MMIO 写入。逐轮记录见 [chronology.md](chronology.md)。
 
 ## 固定输入与地址模型
 
-所有二进制均为此前已获准保存在本地的副本，本轮没有新增设备采集。它们位于被忽略的 `out/`，不提交、分发或上传。
+所有二进制均为此前已获准保存在本地的副本，本轮没有新增设备采集。它们位于被忽略的 `out/` 或 `firmware/`，不提交、分发或上传。
 
 | 本地输入 | SHA-256 / 地址模型 |
 |---|---|
@@ -23,6 +24,7 @@ exc3 已在真机报告 timebase panic 的原始实参 `R1=00000000`、`R2=00000
 | `out/display-research/installed-linux.config` | `baa51f513c002ecd05b69f6807381ab3f75f2f5246c15728d40d4ed8fe4dc7bf`；由同一 stock boot 的 IKCONFIG 提取 |
 | `out/display-research/installed-linux.kallsyms` | 由该 Image 恢复的本地符号表，符号边界用于定位，再用实际指令和数据字核验 |
 | `out/display-research/installed-aboot.bin` | `fe8d8bb01f7716b39706219df72603c46a0edc0da727865911ddc0448327c3b6`；4,194,304 字节 |
+| `firmware/extracted/kernelcache.iphone5.macho` | `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`；下文 XNU 回调和 hook 地址均以此原版为准 |
 | ABOOT 地址换算 | `file_offset = 40 + VA - 0x88f00000`；**必须跳过 40-byte MBN header** |
 
 Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff.md](aries-display-handoff.md)。ABOOT header 与地址换算已有 [audit_aries_aboot_display.py](../tools/audit_aries_aboot_display.py) 的 whole-file SHA、header tuple 和指令保护；本轮 timer 地址也按同一模型直接读取原始副本核验，不能把 raw partition 的 byte 0 当作 `0x88f00000` 指令。
@@ -79,10 +81,14 @@ Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff
 | `+0xb8` 初始 clocksource rating | `200` | `100` |
 | `+0x104` 寄存器基址 | `0xfa000004` | `0xfa000024` |
 | `+0x108` 初始频率字段 | `32768` | `0`，由初始化器填写 |
+| `+0x110` flags | APQ8064 初始化分支置 `BIT(0)` | APQ8064 初始化分支置 `BIT(0)`；启用不稳定 COUNT 处理 |
+| `+0x128` status_mask | 初始化分支写 `0x400` (`BIT(10)`) | 初始化分支写 `0x4` (`BIT(2)`) |
 
-单独的 `gpt_hz` 数据字 `0xc10575f4` 也为 `32768`。这些是初始镜像字段，不是当前寄存器状态。
+单独的 `gpt_hz` 数据字 `0xc10575f4` 也为 `32768`。这些字段及初始化写入均不代表当前寄存器状态。
 
-### 初始化和读取路径
+两 bank 在 Linux VA 中相差 `0x1000`，在物理地址中相差 **`0x80000`**。`global_timer_offset=0x1000` 是 Linux 的映射布局，不能直接加到物理基址上。
+
+### 初始化、STATUS 掩码与控制 bank
 
 | Image VA | 实际指令/数据与行为 | 结论边界 |
 |---|---|---|
@@ -90,13 +96,31 @@ Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff
 | `0xc0f09818` | 将 `0x1000` 写入 `global_timer_offset` | 该 SoC 初始化分支建立 timer0 偏移；不是 ABOOT handoff 状态 |
 | `0xc0f09824` | 将 `6750000` 写入 DGT 对象 `+0x108` | DGT frequency 字段初始化 |
 | `0xc0f09828` | 向 Linux VA `0xfa000034` 写 `3` | DGT divider 初始化，对应 PA `0x0200a034` |
-| `0xc011d760..0xc011d77c` | 读取 `global_timer_offset`；计算 `regbase + global_timer_offset * global + 4` 并加载计数 | `global=1` 时走 timer0 映射 |
-| `0xc011d784..0xc011d7d4` | 依 timer 标志连续两次/三次读取，判断读数差或顺序并有限次重试 | 存在读取稳定性处理，不应无条件删成一次 `LDR` |
+| `0xc0f0982c..0xc0f09830` | `MOV r3,#0x400`；存 GPT 对象 `+0x128` | GPT STATUS mask 为 `BIT(10)` |
+| `0xc0f09834..0xc0f09838` | `MOV r3,#4`；存 DGT 对象 `+0x128` | DGT STATUS mask 为 `BIT(2)` |
+| `0xc0f0990c` / `0xc0f09914` / `0xc0f0991c` | 每个对象依次写 `ENABLE=0`、`CLEAR=0`、`MATCH=0xffffffff` | 对 DGT 而言均写 local bank；不是每写一步各等一次 STATUS |
+| `0xc0f09c84..0xc0f09c9c` | 取对象 `status_mask`，读 local `0xfa000088`，`TST` 后 `BNE` 等待清零 | 位于三次写入及其他注册/屏蔽之后；原 Linux 等待无上限 |
+| `0xc0f09b0c` | SMP 初始化尾部向 local DGT `ENABLE` 写 `1` | 与参考源码 `is_smp()` 分支一致 |
+| `0xc011dde4`、`0xc011df60` | `msm_timer_set_mode` 路径向 `ENABLE` 写 `1`，退出前 `DSB SY` | 支持使能和屏障的来源；不证明当前交接状态 |
+
+在本次 APQ8064 初始化分支只找到 local `DGT_CLK_CTL` 写 `3` 的证据，不能补写为“local/global 两个 CLK_CTL 均被配置”。local DGT 控制寄存器为 MATCH `0x0200a024`、COUNT `0x0200a028`、ENABLE `0x0200a02c`、CLEAR `0x0200a030`、CLK_CTL `0x0200a034`，local STATUS 为 `0x0200a088`。
+
+### CPU0/global COUNT 与有界稳定读取
+
+| Image VA | 实际指令/数据与行为 | 结论边界 |
+|---|---|---|
+| `0xc011d760..0xc011d77c` | 读取 `global_timer_offset`；计算 `regbase + global_timer_offset * global + 4` | `global=1` 时走 timer0 映射 |
+| `0xc011d778` | 检查 flags `BIT(0)` | 未置位时单次 `LDR`；APQ8064 分支置位，走稳定化路径 |
+| `0xc011d784..0xc011d798` | 先读 `t1,t2`，比较 unsigned `(t2-t1)<=1` | 成立则返回 `t2` |
+| `0xc011d79c..0xc011d7d4` | 最多 5 组三次读取与差值/顺序判断 | 总读取上限为 `2+5×3=17` |
+| `0xc011d7d8..0xc011d7fc` | 耗尽后打印错误，返回最后 `t3` | Linux 容错行为；新 provider 应显式失败，不将耗尽视为正常值 |
 | `0xc011d858..0xc011d85c` | 选择 DGT 对象、`global=1`，调用通用读取器 | `msm_dgt_read` 的未停机分支 |
 | `0xc011d8bc..0xc011d8c8` | 选择 GPT 对象、`global=1`，调用通用读取器 | `msm_gpt_read` 的未停机分支 |
 | `0xc011daa8..0xc011dab8` | 选择 DGT 对象、`global=1`，尾调用通用读取器 | 低层 current-timer 使用 DGT，不等于默认 clocksource 选择 DGT |
 
 结合实际对象和该初始化分支，Linux 的 global GPT COUNT 对应 PA `0x0208a008`，global DGT COUNT 对应 PA `0x0208a028`。本地 board 源码 `out/display-research/linux/msm_iomap-8064.h:35–39` 独立声明 TMR PA `0x0200a000`、TMR0 PA `0x0208a000`、各 4 KiB，与 installed Image 映射一致。**这仍不提供当前 XNU 页表映射或可安全读写的运行时证明。**
+
+稳定读取器 `msm_read_timer_count=0xc011d754` 的三读分支依次判断：unsigned `(t3-t2)<=1` 则返回 `t3`；否则 unsigned `(t2-t1)<=1` 则返回 `t2`；否则 `t3>=t2 && t2>=t1` 则返回 `t2`；否则重试下一组。减法按 32-bit unsigned 进行，不能以有符号比较替换。该顺序与本地参考 `arch/arm/mach-msm/timer.c` 的 `msm_read_timer_count()` 一致，掩码、bank 和次数以上述固定 Image 的实际指令为依据。
 
 ## 同机 ABOOT：DGT 初始化及交接前停机
 
@@ -144,18 +168,37 @@ Linux 提取过程、banner 与 live release 的对应见 [aries-display-handoff
 
 另在 `0x88f0ed4c..0x88f0eda8` 与 `0x88f0edac..0x88f0ee28` 看到 ABOOT 的 GPT 延时流程，包含清零、使能、轮询 COUNT、再关闭/清零。它们说明 ABOOT 会主动管理 GPT，也不能支持“GPT 一定会在交接后持续运行”的假设。
 
-## 下一步：先测 CP15 counter 能力，不写 timer MMIO
+**掩码差异必须保留**：ABOOT 停机实际等待 STATUS **bit0**，installed Linux APQ8064 的 DGT 对象实际使用 **bit2**，GPT 使用 bit10。这是两个固定二进制的不同事实，尚无证据可把它们解释为同一位或互相覆盖；不能将 ABOOT 的 bit0 直接当成新 provider 完整初始化的等待判据。
 
-本轮调查已识别 DGT 停机事实；在没有验证计数源前，直接修改 clock 参数会把停机位置向后移动，却无法说明时间服务正确。另一方面，Linux 未启用 architected-timer 驱动并不排除硬件能力，值得用能报告异常的既有路径直接验证。
+## cnt1 结果与下一功能步
 
-下一轮候选计划复用已验证的 guarded post-MMU 路径和异常报告器，只读 `CNTFRQ` / `CNTPCT`，采集频率寄存器与两份计数样本，再用受控 UDF 交付观测结果；不写 GPT/DGT 及其他 timer MMIO。其具体 marker、镜像 SHA、寄存器到报告字段的映射、指令 PC 和完整冻结判据必须在构建与离线验证后另行写入，不能从本页计划推断已经完成或已经上机。
+只读 `aries.xnu_timer=cnt1` 已在真实路径完成三条 CP15 读和主动 UDF，九行符合冻结判据：PC/LR=`840003C0/840003C4`、PRE=CPSR=`60000193`、R0=`FF75AD8F`、R1/R2=`00000000/00000000`。R0 是原始 CNTFRQ，R2:R1 是两次 CNTPCT 的 u64 模差；两份原样本没有保存。镜像 SHA、完整判据和恢复记录见 [aries-xnu-timebase.md](aries-xnu-timebase.md) 与 [chronology.md](chronology.md)。
 
-需要区分以下结果：
+这一结果未观察到采样间隔内计数变化，不能据此证明计数器永久停机或硬件缺失。模差非零也只能证明样本不同，不能排除倒退、重置或回绕，更不能独立校准频率。Hyp/安全世界截获或纯 HANG 可能不到达现有 Undefined/Abort 报告器；没有新报告不能作为访问成功或硬件缺失的证据，当前没有独立 watchdog。下一步不默认追加 generic timer 元数据/原样本诊断轮，直接收敛一个有界 DGT clock 功能候选。
 
-- 若寄存器访问产生 Undef/Abort，保留异常 PC 与状态；这能否定该执行环境下此次访问的可用性，不能单凭一次异常宣称整个硬件没有计数器。
-- 若读取成功但两样本相同，只能记录该有限采样间隔内未观察到变化；不能独立证明计数器永久停机，需结合取样间距、权限、停钟和探针保存状态解释。
-- 若读取成功且两样本的 u64 模差非零，只证明本次访问条件下两样本不同。模差也可能包含倒退、重置或回绕，不能据此证明持续前进或单调性。`CNTFRQ` 的读数还可能为零、由固件配置或与真实计数速率不符，**不直接采纳为真实 Hz，不据此宣称频率已校准或 XNU timebase 已工作**。
-- 若访问被 Hyp 或安全世界截获，或出现纯 HANG，控制可能不到达现有 Undefined/Abort 报告器。没有新报告不能区分这些情况，也不能作为读取成功或硬件缺失的证据；当前没有独立 watchdog。
-- 后续若考虑 GPT/DGT，应另行冻结其映射、初始化、只读验证与失败退出判据；不能照搬 ABOOT 的无限状态等待循环。DGT 在 6.75 MHz 下的 32-bit 回绕约为 636 秒，GPT 在 32,768 Hz 下约为 36.4 小时；64-bit 扩展、SMP、休眠和 timer interrupt 都仍需适配。
+### 最小 DGT provider 的受限设计
 
-当前没有验证任何新计数器或时钟适配。完整 `arm_init`、平台中断/定时器初始化和 iOS 用户态的状态不因本次静态调查而改变。
+以下设计已实现为 [dgt1 有界功能候选](aries-xnu-dgt-provider.md)，尚待真机验收；**不是已执行的硬件 MMIO 序列或真机结论**：
+
+1. 只实现 DGT 一种源。在已审计的空 L1 slot 加入 timer MMIO 映射，guard 原描述符与访问属性；不复用 Linux VA。
+2. 依据 installed Linux，向 local CLK_CTL 写 `3`，依次写 `ENABLE=0`、`CLEAR=0`、`MATCH=0xffffffff`，以 local STATUS mask `0x4` 检查等待，再 `ENABLE=1`。原 Linux 的一次无限等待必须改为固定上限并在耗尽时报告失败。读回 divider/enable、每步额外等待或屏障属于候选保护措施，应单列其设计依据，不能声称原 Linux 每写一步都等待。
+3. 从 CPU0/global COUNT PA `0x0208a028` 读取，保留上文两读加五组三读的稳定化顺序；稳定化耗尽、STATUS 超时、配置读回不符、原始计数在有界窗口内不变化均交付失败。local 控制与 global 读取是否在本次交接状态对应同一计数源，仍由候选验证。
+4. 仅在 boot CPU0、实际确认 CPSR A/I 屏蔽位、无休眠的受限窗口（FIQ 路由仍未验证），将 raw32 的 modulo 差累加为 u64，再乘 `4` 返回 27 MHz 单位；读取间隔和总验证窗口须远小于 DGT 约 `636` 秒的 32-bit 回绕周期。GPT 的 32-bit 回绕约 `36.4` 小时仅作对照，本轮不实现 GPT。
+5. 在 CPUData 初始化清零 `+0x74..+0x80` 之后安装 `+0x80` clockread 回调，返回完整 `r1:r0` u64 epoch；回调必须保存 AAPCS 要求的寄存器。实际 `0x80008008 BXNE r2` 会直接返回 caller，绕过默认 CPUData `+0x50/+0x54` offset，因此不能期待原版自动再加 offset。
+6. 原 helper 输入与回调单位配套设置 `27000000/1`。`6750000/1` 和 `27000000/4` 均得到原版 `usec_divisor=6`，不能精确表达每微秒 6.75 tick；raw64×4 与 `27000000/1` 对应 `sec_divisor=27000000`、`usec_divisor=27`、ns 比例 `1000/27`。完整契约见 [aries-xnu-timebase.md](aries-xnu-timebase.md)。
+
+该受限 provider 只覆盖读取时钟。get/set-decrementer 的 CPUData `+0x74/+0x78` 与默认 `CNTV_TVAL`、enable 路径的 `CNTV_CTL/CNTKCTL` 仍需另行替换；不能在尚未实现这些路径时继续进入正常中断初始化。完整 GIC、timer IRQ/FIQ、SMP、休眠与持续时钟服务均不在本轮验收内。
+
+### provider 追加页的早期寿命
+
+固定 Mach-O 的最后一段 `__PRELINK_INFO=[0x81342000,0x813f4000)`，因此候选代码页可追加在 `[VA 0x813f4000,0x813f5000)` / `[PA 0x853f4000,0x853f5000)`，页末距离 table PA `0x85400000` 仍有 `0xb000`。原 A32 `0x80007204..0x80007228` 按候选 48 MiB 内存窗口建立线性 section，`L1[0x813]=0x85310402`，XN=0；该 VA 使用已有线性代码属性，不需要另建指向同一 PA 的非缓存代码别名。builder 仍须保护原 flat end、追加页大小/物理不重叠及该 L1 描述符。
+
+原 A32 `0x800071a0..0x800071c0` 清零的是从 `topOfKernelData=0x85400000` 起 `0x2800` words，即 `[0x85400000,0x8540a000)`；原 BSS/common 的最高 end 为 `0x80456b24`，均不覆盖追加页。另用同版原始 `arm_init 0x800d6151`、候选零树 boot_args、入口 SP `0x803e6fb0` 完整执行到 `0x800d6416` 前，未跳过 callees：host Unicorn trace 为 958 条指令、515 次内存写，写入包络 `[0x803d5c98,0x80454bf4)`，追加页 4 KiB canary 逐字节不变；其中 `0x800d6362` 的 bzero 仅写 `0x80408dd0` 起 4 bytes。主体 `0x800d63ba/0x800d63be/0x800d63c2` 仅读取 TTBR0/TTBR1/TTBCR。这支持当前早期截断窗口的代码存活性，**不模拟 Krait MMU/cache，也不证明后续 `arm_vm_init` 或 allocator 会保留未登记追加页**。
+
+### 原 helper 返回后的最早停止边界
+
+固定 XNU 在 `0x800d6416` 从 clock-info `+0x24` 取频率，`0x800d6418` 存 `[sp,#0x34]`，`0x800d641a..0x800d641e` 构造 denominator=`1` 与参数指针，`0x800d6420 BL 0x800de7d0` 调用原版 helper。**最早返回 hook 为 `0x800d6424`**，原始连续 8 bytes 是 `MOVW r0,#0xcb0a` / `MOVT r0,#0x2b`；改写必须核对这些原字节，精确保留调用前后寄存器/flags 约定。
+
+`0x800d643e` 已开始调用 boot-argument parser `0x8036e4f4`，该后续路径尚未验证。候选应在 `0x800d6424` 截断：setup 先经原 `_mach_absolute_time=0x800dea20`（经 veneer 到 `0x80007ff8`）完成两次样本与单位检查；原 helper 真实返回后，再由自有 hook 调用原微秒消费者 `0x800dea24` 完成第三次回调与逆算检查，验证 clockread 回调、27 MHz 单位和换算一致，最终交付一次完整报告并停止，不进入 parser 或默认 generic timer enable。函数是否返回和消费者是否正确，必须用候选自身可失败的报告字段分别验证，不能由无 panic 推断。
+
+上述静态证据足以支持实现受限功能候选，仍不等于频率已在真机独立校准、正常 XNU timebase/中断已工作或完整 `arm_init` 成功。

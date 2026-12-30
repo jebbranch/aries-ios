@@ -69,6 +69,7 @@
 - [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md) — 异常自报、冻结判据与 exc2/exc3 真实 panic
 - [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md) — 固定启动输入重放与六处直接 panic 条件
 - [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md) — timebase 频率契约与 Aries 计时源边界
+- [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
 - [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
 
 **支撑审计与参考**
@@ -125,7 +126,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`。离线 clock/ADT 契约已重放；同机 ABOOT 交接前关闭 DGT，6.75 MHz 直接输入还会令原版微秒换算失配。只读计时器能力探针 `aries.xnu_timer=cnt1` 已构建并通过 77 项测试、产物核验与独立复核，本轮 stock 对照后已完成九行真机报告：三条读取指令均到达主动 UDF，原始 CNTFRQ=`FF75AD8F`、CNTPCT 模差为零；未证明计数源可用。后续以最小 MSM clock provider 为功能步，先离线收敛计数单位/初始化与安装时序，再有界验证计数变化、换算和 helper 返回；不默认追加 generic-timer 元数据打点轮。不修改频率或启动 timer。完整冻结判据见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)，交接证据见 [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md)。
+2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`；cnt1 完成读取但 CNTPCT 模差为零。现已实现最小 DGT clock provider `aries.xnu_timer=dgt1`，把已审计的 DGT 配置、raw32/u64 读取、27 MHz 逻辑单位、CPUData 回调、原版 timebase helper 返回和微秒消费者合为一次有界功能验收，终点集中显示 21 行。它只配置 timer local bank，不进入 parser、GIC/decrementer 或中断路径。候选已通过 96 项测试及最终镜像原固件调用链重放，待同轮 stock 正对照后上机；不默认追加 generic-timer 元数据打点轮。冻结判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)，交接证据见 [timer handoff](docs/aries-timer-handoff.md)。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -150,6 +151,6 @@
 
 **本轮现场**：stock 正对照通过后，cnt1 九行符合冻结完成判据（PC/LR `840003C0/840003C4`，PRE=CPSR=`60000193`）；原始 CNTFRQ=`FF75AD8F`，CNTPCT 两样本模差为零。没有计数变化证据，不采纳该原始值为 Hz；用户手动恢复后新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、身份与启动完成已核验。
 
-**下一步**：只读计时器能力探针 `aries.xnu_timer=cnt1` 已完成 77 项离线测试、可复建核验与冻结判据，真机已到达主动完成 UDF，但两次 CNTPCT 模差为零。下一步按最小 MSM clock provider 收敛离线实现和有界功能验收，集中报告必要状态；本次完成报告不证明 timebase 校准、单调性或 timer 中断可用（见上「当前可继续的工作」第 2 条）。
+**下一步**：`aries.xnu_timer=dgt1` 最小 DGT clock provider 已实现，96 项离线测试、最终镜像原固件调用链重放和可复建核验均通过，尚未上机。一次候选验证配置读回、计数变化、64 位单位一致、原版 helper 返回及微秒换算，集中显示 21 行并停在 parser / 中断依赖之前。判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)；既有真机边界不变。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 39 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

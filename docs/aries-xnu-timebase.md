@@ -191,3 +191,10 @@ R2: 00000000
 用户手动重启后，仅以 `adb -s 433a63de` 核验 `aries/MI 2S`、两种 serial `433a63de`、新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、`sys.boot_completed=1`、原 kernel 和完整 cmdline。记录 `out/boot-probe/cnt1-round-recovery-android.json`；这是手动恢复，不是 cnt1 自行返回；累计仍约 39 次 RAM boot。独立复核实际镜像和真实报告器未发现 R0 污染或非零差值被人为清零：MRC 后 R0 未被修改、样本寄存器未被 PRE/loop 覆盖，SUBS/SBC 与原始 frame 捕获一致。
 
 本轮局限是仅报告差值、未保留 raw 样本和实现特征，但若下一实现不依赖 generic timer，不应默认再拆一轮只为补齐这些元数据。后续改为以“最小 clock provider 的功能闭环”为一轮语义轴：优先离线收敛已审计的 MSM timer 映射/初始化、匹配的计数与频率单位、CPUData 安装时序及失败退出；候选应在有界范围内证明计数变化、换算及 timebase helper 真实返回，仍未具备完整中断服务时在依赖它之前终止。必要原始状态和异常放在同一份报告，不再逐函数增设屏幕停点。若存在会改变实现路线且无法离线消除的硬件未知，才单独设计区分性实验；不以任意频率绕过 guard。
+
+
+### dgt1：最小 DGT provider 的功能候选
+
+已实现 `aries.xnu_timer=dgt1`：使用同机 installed Linux 的 local 控制 / global COUNT、DGT STATUS bit2 和有界稳定读取算法；raw32 扩展为 private u64 epoch，再实际乘四提供 27 MHz 逻辑单位。在 CPUData 运行时清零后安装回调，通过原版 `mach_absolute_time` 两次取样，再保留原 timebase helper 调用并在 `0x800d6424` 返回处验收其输出与原版微秒消费者。集中报告 21 行，错误路径保留阶段及原始状态；不会进入 parser 或架构 timer enable 路径。
+
+完整实现、读写范围、上机前冻结判据和本轮镜像验收集中在 [aries-xnu-dgt-provider.md](aries-xnu-dgt-provider.md)。当前尚未上机，不能把离线重放写成真实硬件返回；cnt1 不采纳为有效时钟的结论保持不变。
