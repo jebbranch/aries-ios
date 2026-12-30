@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；无注入 exc2 已发起 RAM boot，等待读数**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 34 次 RAM boot，异常候选已发起 3 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；无注入 exc2 已捕获真实 PANIC；用户正在手动恢复，caller 正在离线核对**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 34 次 RAM boot，异常候选已发起 3 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -177,8 +177,24 @@ FAR: N/A
 随后仅用 `adb -s 433a63de` 核验手动恢复：设备 `aries`，两种 serial 均 `433a63de`，boot ID `33188156-bdb6-49f8-8af5-3f7072edd472`，`sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`，cmdline 含设备 serial。证据 `out/boot-probe/exception-v2-resume-und2-recovery.json`；这是用户手动恢复，**不是 und2 自行返回 Android**。至此满足本轮从 und2 转入无注入 exc2 的设备门槛，仍保留上文真实故障验收与 HANG 覆盖边界。
 
 
-## exc2 续接轮：真实路径已发起，等待现场
+## exc2 续接轮：真实 PANIC 已捕获
 
 本轮 stock 阳性对照、und2 六行自测及用户手动恢复身份核验均已完成，且均由同一设备会话控制。再次核对 exc2 SHA-256 `4ecff4a0b62e4753e4ab9723250f4b5ba98dfe3de07db5c2a1ae0b48646128cb`、恢复后的 Android 身份与 boot ID 后，执行 `adb -s 433a63de reboot bootloader`；`bash tools/fastboot-aries-getvar.sh product` 返回 `MSM8960`，随后 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-exc2.img` Sending/Booting 均 OKAY。日志 `out/boot-probe/exception-v2-resume-exc2-fastboot.log`；累计约 34 次 RAM boot。
 
-**当前仅证明 exc2 被 ABOOT 接受，等待用户读取屏幕，尚无真实异常/panic 现场结论。** 此镜像无故意 UDF，继续原受限 v4 路径；并未恢复被绕过的全部 cache/c15 路径。若仍为 ARM STATE，无新增报告不能定位故障函数；报告器没有独立 HANG watchdog。不自动重启、不重发镜像，先完整保留类型/PC/LR/CPSR/FSR/FAR，再由用户手动恢复。
+启动时仅有 ABOOT 接受证据，随后取得下列真实 PANIC 六行。 此镜像无故意 UDF，继续原受限 v4 路径；并未恢复被绕过的全部 cache/c15 路径。若仍为 ARM STATE，无新增报告不能定位故障函数；报告器没有独立 HANG watchdog。不自动重启、不重发镜像，先完整保留类型/PC/LR/CPSR/FSR/FAR，再由用户手动恢复。
+
+
+用户实际报告：
+
+```text
+PANIC
+PC: 80026D80
+LR: 800DE88B
+CPSR: 800000B3
+FSR: N/A
+FAR: N/A
+```
+
+FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` 入口，不是故障内存访问地址；LR 是原 caller 的 Thumb 返回地址。**无故意 UDF 的 exc2 已取得真实软件 panic 现场**，与仅停留旧 ARM STATE 的 v4 证据不同。原始抄录 `out/boot-probe/exception-v2-resume-exc2-observation.json`。用户正在手动重启；恢复身份/新 boot ID 尚待核验，不计为候选自行返回。
+
+同版 kernelcache 直接反汇编初步确认 `0x800de886` 的 `48 f7 7b fa` 是到 `_panic=0x80026d80` 的 Thumb BL，其返回地址为 `0x800de88a | 1 = 0x800de88b`。该调用位于 `0x800de7d0` helper 的失败分支，r0 指向原字符串 `0x80399293`：`rtclock timebase_callback: invalid constant %ld / %ld`。具体输入来源和失败条件继续离线审计；屏幕没有打印 panic 实参，不能把静态推断写成实际分子/分母读数，也不跳过 panic 检查。

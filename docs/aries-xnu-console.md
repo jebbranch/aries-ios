@@ -82,4 +82,4 @@ The observed v4 `ARM STATE` line proves the guarded `0x800d63e2` renderer ran af
 
 ## 后续停机自报候选
 
-v4 的两次 ARM STATE 仍是最后真机边界。新实现不追加逐调用屏幕停点；故意 UDF 与真实路径两个候选已完成 44 项离线测试，尚未上机。完整 SHA、六行精确值判据、异常/panic 语义和不覆盖纯 HANG 的边界见 [aries-xnu-exception.md](aries-xnu-exception.md)。
+v4 两次 ARM STATE 是当时的真机边界。后续未追加逐调用屏幕停点；und2 已通过六行冻结真机自测，无注入 exc2 取得 PANIC / PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3` / FSR、FAR N/A。同版 BL `0x800de886` 证明进入 `0x800de7d0` timebase helper 的 invalid constant panic 分支，因此 exc2 已越过 v4 续行并执行该调用，但 helper 返回和后续初始化仍未验证。45 项离线测试、本轮镜像及手动恢复证据见下文引用。完整 SHA、六行精确值判据、异常/panic 语义和不覆盖纯 HANG 的边界见 [aries-xnu-exception.md](aries-xnu-exception.md)。
