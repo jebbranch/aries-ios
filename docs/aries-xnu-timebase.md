@@ -113,7 +113,7 @@ Aries 公开板级参考中的 DGT/GPT `6,750,000 / 32,768 Hz`、timer `0x0200a0
 
 ## cnt1：只读计时器能力探针的冻结判据
 
-**状态：同轮 stock 对照和 `433a63de` 身份/新 boot ID/启动完成均已核验后，cnt1 已经 product guard RAM boot，Sending/Booting OKAY；实际九行读数待确认，尚无新的计数器能力结论，详见编年记录。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
+**状态：cnt1 的九行完成判据全部通过；原始 CNTFRQ=`FF75AD8F`，两份 CNTPCT 的模差为零，没有取得计数变化证据。用户正在手动恢复 Android，恢复身份/新 boot ID/启动完成待核验。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
 
 构建命令（仅主机离线打包）：
 
@@ -163,3 +163,24 @@ R2: <同一差值的高 32 位>
 上机顺序固定：核验 `aries`、两种 serial `433a63de`、原内核和 boot ID → product=`MSM8960` → 独立 stock RAM boot → 核验新 boot ID、`sys.boot_completed=1`、原 cmdline/内核 → 再核对 cnt1 SHA/marker 并 product guard RAM boot 一次 → 保留画面抄录九行 → 记录结论 → 用户长按电源手动恢复 → 核验身份、新 boot ID 与启动完成。未取得读数不得重发镜像；手动恢复 ID 不能作为候选自行返回的证据。
 
 离线证据：77 项测试通过、无跳过，含真实 65,536 次循环、64 位借位/回绕/倒退的合成算术、三个读阶段的合成异常与实际九行报告器、完整 callback 到完成 UDF。独立复建 cnt1 逐字节一致，und3/exc3 SHA 与历史候选一致；独立 review 还确认八种旧模式逐字节不变。原 stock kernel、ramdisk 与 padding 保留，header/ID/cmdline 已 inspect；ARM 汇编语法、无 relocation、反汇编以及 kernelcache/启动输入审计通过。日志与摘要位于 `out/boot-probe/cnt1-*`；上述仿真不验证真实 Krait CP15 或异常投递。
+
+
+### cnt1 真机结果：完成读取指令，有限窗口内未观测变化
+
+在本轮 stock 正对照（boot ID `c8212ba2-2c94-413e-8730-7805cfb48007`）通过、同一 serial/product guard 后，仅运行上述固定 SHA 的 cnt1 一次。用户按九行原样抄录：
+
+```text
+UDF PRE: 60000193
+PC: 840003C0
+EXC LR: 840003C4
+CPSR: 60000193
+FSR: N/A
+FAR: N/A
+R0: FF75AD8F
+R1: 00000000
+R2: 00000000
+```
+
+**九行全部符合上机前冻结的完成判据。** PC/LR 是主动 UDF 位置，不是三个读取指令的先行 Undefined；PRE 与捕获 SPSR 逐位相同。它证明本次路径从三条读取指令走到了主动报告点，捕获的 CNTFRQ 原始值为 `0xFF75AD8F`（u32 `4285902223`），两次 CNTPCT 的模 2^64 差为 `0`。不能把该原始值当作真实 Hz，也不能从一次有限窗口零差宣称计数器永久停机、硬件不存在或默认 timebase 已可用。本模式未保存两份原始 64 位样本，下一步需要先区分样本值、实现特征与访问/交接状态，再讨论时钟适配。
+
+原始抄录和判定保存在 `out/boot-probe/cnt1-round-observation.json`；stock、候选 SHA 和 dispatch 分别与本轮日志配对。没有修改 timebase 输入、启动 timer、执行 `arm_init` 或添加新的 timer MMIO。用户已被请长按电源恢复 Android，答复“正在重启，稍等”；恢复证据另行核验，不能把手动恢复当作候选自行返回。累计约 **39 次 RAM boot**。
