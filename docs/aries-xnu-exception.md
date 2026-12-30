@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：两个 RAM-only 候选已完成离线验证，**尚未真机自测**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 29 次 RAM boot，异常候选为 0 次。
+状态：两个 RAM-only 候选已完成离线验证，**尚未真机自测**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 30 次 RAM boot，异常候选为 0 次。
 
 ## 候选与冻结判据
 
@@ -90,3 +90,12 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 最终离线检查：44 项测试全过（含 Unicorn 2.1.4 执行实际 A32/Thumb reporter；六条捕获样例覆盖 ARM/Thumb Undef、两种 abort 和两个 panic，检查 record、完整十六进制/补零、六行所有 framebuffer 字节、MMIO 顺序、递归 lock、只读高向量页和栈深；另执行实际 post-MMU guards/banner 到注入点）。寄存器与地址转换由测试合成，等待循环被缩短；这些**不验证 Krait 硬件异常投递、真实 MMU/cache 或显示硬件**。
 
 `py_compile`、两个 shell 脚本 `bash -n`、Krait clang smoke、reporter ELF 无 relocation/反汇编、pinned kernelcache 审计、两镜像 inspect 均通过。Unicorn 已加入 `requirements-ci.txt`；本机隔离安装到 gitignored `out/exception-emulator`，使用 `PYTHONPATH=out/exception-emulator python3 -m unittest discover -s tests -v`。stock zImage、padding、ramdisk 与 trailer 逐字节保留；载荷变化均在声明的补丁范围内。没有候选真机结果，不能标记目标完成。
+
+
+## 本轮设备证据（UDF 尚未启动）
+
+本地验证完成并提交 `5db06a6` 后核验 Android：`aries`、两种 serial 均 `433a63de`、原 boot ID `204acb7e-402a-4c63-865f-cdc5acd1d4f4`、`sys.boot_completed=1`。只读 getvar wrapper 的 inventory 调用补上显式 `-s`，提交 `f27996c`。
+
+执行 `adb -s 433a63de reboot bootloader`，经 `bash tools/fastboot-aries-getvar.sh product` 确认 `MSM8960`，再执行 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。stock SHA 与上表输入一致；Sending / Booting 均 OKAY。随后同一目标 serial 在新 boot ID `3764371a-43c6-4704-bf6a-47d048995500` 达到 `sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`，cmdline 含设备端 `androidboot.serialno=433a63de`。本轮 stock 对照通过，累计约 30 次 RAM boot。原始证据位于 gitignored `out/boot-probe/exception-stock-control-fastboot.log` 与 `exception-stock-control-android.json`。
+
+**当前手机在 Android，等待用户准备观察 und1。没有启动异常候选，也没有把 stock 成功算作异常自报成功。**

@@ -10,7 +10,7 @@
 
 机身显示已取得首次真机阳性结果：本机 ABOOT 的 `0x89100000` / 720×1280 RGB888 / stride 2160 路径，配合明确的 MDP/DSI 刷新，在独立 stock 对照中显示黑白图案并由用户确认；该 stock-only checker 随后完整启动 Android。**这只验证 pre-Linux 绘制/刷新；XNU console v1–v4 先后到达 post-MMU、Thumb `arm_init`、平台调用返回、CPU-data/TTBR 保存阶段。v4 阶段画面在其跳板续行前生成。** 见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md) 和 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
 
-停机自报已生成两个待上机候选：`aries.xnu_exception=und1` 故意 A32 UDF 自测，`aries.xnu_exception=exc1` 无注入真实路径。独立报告器接管 Undef / Prefetch / Data Abort 及两个具名 panic 入口，覆盖绘制 PC、异常/调用者 LR、CPSR、FSR/FAR（无效时 N/A）。44 项离线测试通过，包含实际报告器指令及 framebuffer 字节验证；**尚未取得真机故意异常阳性，也没有真实故障记录**。新 framebuffer VA 和可写 scratch 避开已审计的页表清理与高向量写保护；纯死锁/硬件挂起仍不保证进入异常。下一轮先同轮 stock 对照，再由用户观察 UDF 六行精确值，阳性后才跑真实路径。详见 [停机自报判据](docs/aries-xnu-exception.md)。
+停机自报已生成两个待上机候选：`aries.xnu_exception=und1` 故意 A32 UDF 自测，`aries.xnu_exception=exc1` 无注入真实路径。独立报告器接管 Undef / Prefetch / Data Abort 及两个具名 panic 入口，覆盖绘制 PC、异常/调用者 LR、CPSR、FSR/FAR（无效时 N/A）。44 项离线测试通过，包含实际报告器指令及 framebuffer 字节验证；**尚未取得真机故意异常阳性，也没有真实故障记录**。新 framebuffer VA 和可写 scratch 避开已审计的页表清理与高向量写保护；纯死锁/硬件挂起仍不保证进入异常。本轮 stock 对照已在新 boot ID `3764371a-43c6-4704-bf6a-47d048995500` 达到 Android 启动完成，RAM boot 累计约 30 次；手机现处 Android，等待用户观察 UDF 六行精确值，阳性后才跑真实路径。详见 [停机自报判据](docs/aries-xnu-exception.md)。
 
 **工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
 
