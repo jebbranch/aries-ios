@@ -225,6 +225,37 @@ console_map_failed_pre:
         b       enter_identity_exit    @ Restore pre-XNU Linux state before chaining.
 #endif
 
+#ifdef XNU_GENERIC_TIMER_PROBE
+        @ This diagnostic occupies an otherwise zero gap in the loader, not
+        @ boot_args or the XNU payload. It never continues into arm_init.
+        .org    0x340
+        .macro timer_probe_snapshot
+        mrs     r3, cpsr
+        load32  r8, 0x902a2980
+        str     r3, [r8, #44]          @ Snapshot immediately before each read/UDF.
+        .endm
+generic_timer_probe:
+        cpsid   aif
+        load32  r0, 0x434e5431         @ CNT1 sentinel if CNTFRQ itself is undefined.
+        mov     r1, #0
+        mov     r2, #0
+        timer_probe_snapshot
+        mrc     p15, 0, r0, c14, c0, 0 @ CNTFRQ: firmware metadata, not calibration.
+        timer_probe_snapshot
+        mrrc    p15, 0, r4, r5, c14    @ First CNTPCT sample, low/high.
+        load32  r3, 0x10000
+.Ltimer_probe_delay:
+        subs    r3, r3, #1
+        bne     .Ltimer_probe_delay     @ Fixed 65,536 iterations; never poll timer.
+        timer_probe_snapshot
+        mrrc    p15, 0, r6, r7, c14    @ Second CNTPCT sample, low/high.
+        subs    r1, r6, r4
+        sbc     r2, r7, r5             @ Unsigned modulo-2^64 elapsed count.
+        timer_probe_snapshot
+        udf     #0x5a                 @ Completion report: R0=freq, R2:R1=delta.
+        b       .                     @ No XNU continuation if an emulator skips UDF.
+#endif
+
         .org MMU_CALLBACK_OFFSET
 mmu_checkpoint:
         @ This callback is entered only after M=1,C=1 and the ISB at 0x74b0.
@@ -307,6 +338,9 @@ mmu_checkpoint:
         b       console_boot
 .Lconsole_boot_return:
         pop     {r3, lr}
+#ifdef XNU_GENERIC_TIMER_PROBE
+        b       generic_timer_probe
+#endif
 #ifdef XNU_EXCEPTION_SELF_TEST
         @ Snapshot the actual CPSR: the non-secure F mask may be write-limited.
         cpsid   aif

@@ -1,0 +1,112 @@
+# Timebase 频率契约与 Aries 计时源边界
+
+exc3 已在真实路径显示 `PANIC / PC=80026D80 / LR=800DE88B / CPSR=800000B3`，FSR/FAR 为 N/A，原始 `R0=80399293 / R1=00000000 / R2=00000001`。这与同版 timebase 校验失败分支、错误字符串指针及离线 null-tree 模型一致：**本次真机失败实参确为 `0/1`**。完整真机记录与后续判据见 [异常报告文档](aries-xnu-exception.md)；null-tree 输入链与六处后续直接 panic 见 [启动输入审计](aries-xnu-boot-inputs.md)。
+
+本页的指令证据均来自 iPhone 5,1 / iOS 10.3.4（14G61）Mach-O，SHA-256：
+
+```text
+bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46
+```
+
+## 输入是 ticks/sec，输出才是 ns/tick
+
+`0x800d6416` 从 `_gPEClockFrequencyInfo=0x80456a80` 的 `+0x24` 字段读取频率，放入栈上二字结构的第一字；第二字由 `0x800d641a..0x800d641c` 写为 `1`。`0x800d6420` 调用 `0x800de7d0` helper。因此这里的输入分子/分母表示返回计数的每秒 tick 数，并非对外 `mach_timebase_info` 的纳秒换算系数。
+
+| 同版指令位置 | 行为 | 语义 |
+|---|---|---|
+| `0x800de7da..0x800de7ea` | 读取两个 u32；要求分母 `1..4`，分子不小于分母 | 仅检查频率比的基本范围 |
+| `0x800de7ec..0x800de7f4` | 装入 `0x3b9aca00`，即十亿，再乘输入分母 | 构造每 tick 纳秒换算分子 |
+| `0x800de7f8..0x800de840` | 求最大公约数并约分 | 输出比例为 `1,000,000,000 × input_den / input_num` |
+| `0x800de844..0x800de84e` | 从指针槽 `0x803d20b4` 读取 `0x803ea2b8` | 本版 RTClockData 的间接地址 |
+| `0x800de850 / 0x800de852` | 两次 u32 STR 到 RTClockData `+8 / +0x0c` | 纳秒换算 numer / denom |
+| `0x800de854..0x800de86c` | unsigned 输入分子除以分母，u32 STR 到 `+0` | 每秒 tick 数的整数部分 `sec_divisor` |
+| `0x800de860..0x800de872` | 高位乘法与移位实现 unsigned `/1,000,000`，u32 STR 到 `+4` | `usec_divisor = floor(sec_divisor / 1,000,000)` |
+
+`0x800deafc..0x800deb10` 的导出函数 `_clock_timebase_info` 把 RTClockData `+8/+0x0c` 两个 u32 复制给 caller，进一步确认输出字段的方向与单位。较新的公开 ARM XNU 中 `osfmk/arm/rtclock.c:105–141` 有相同公式，可辅助命名；上述地址、宽度和行为来自固定二进制，未照搬后版布局。
+
+单独执行原版 helper，读取 `0x803ea2b8..0x803ea2c7` 四个 u32，得到：
+
+| 合成输入 num / den | sec_divisor | usec_divisor | 输出 ns numer / denom |
+|---|---:|---:|---:|
+| `32768 / 1` | 32768 | 0 | `1953125 / 64` |
+| `100000 / 1` | 100000 | 0 | `10000 / 1` |
+| `6750000 / 1` | 6750000 | 6 | `4000 / 27` |
+| `24000000 / 1` | 24000000 | 24 | `125 / 3` |
+| `27000000 / 1` | 27000000 | 27 | `1000 / 27` |
+| `27000000 / 4` | 6750000 | 6 | `4000 / 27` |
+
+本轮独立复核摘要在本地 `out/boot-probe/timebase-contract-review.json`。这些输入用于验证算术契约，不是对 Aries 真实频率的测量或配置。
+
+### 合成 DeviceTree 如何影响输入频率
+
+`tools/audit_xnu_clock_contract.py` 在固定原版 kernelcache 上分别执行 `PE_init_platform` 与 timebase helper，得到以下结果。树中的 `arm-io` 使用明确的合成类型 `aries-synthetic-io` 与合成 ranges；没有生成可用于启动的 Aries ADT，也没有访问硬件：
+
+| 合成树输入 | bus Hz | CPU Hz | dec Hz | timebase Hz | helper 结果 |
+|---|---:|---:|---:|---:|---|
+| null / 仅 root | 0 | 0 | 0 | 0 | `0/1` panic，原始 `R0/R1/R2=80399293/0/1`、LR `800DE88B` |
+| 有 arm-io，无 CPU | 100000000 | 400000000 | 0 | 24000000 | 返回 |
+| 有 arm-io 与 CPU，无三项频率属性 | 0 | 0 | 24000000 | 24000000 | 返回 |
+| 有 arm-io 与 CPU，三项频率属性齐全 | 100000000 | 400000000 | 6750000 | 6750000 | 返回，微秒除数为 `6`，不精确 |
+
+这里的 `24,000,000 Hz` 是原版代码在这些不完整合成树上的 fallback，其他非零值也只是合成输入或原版默认分支的结果。它们均不是 Aries 计数源的测量值；helper 返回也不证明 fallback 频率匹配实际计数器。完整三频场景仍暴露下述微秒换算限制，不能以 ADT 字段齐全代替时钟适配。
+
+### 低频与 6.75 MHz 的微秒换算陷阱
+
+同版 `0x800dea24` 开始的微秒时间转换先以 `sec_divisor` 求整秒，再用 `0x800dea50` 的 MLS 计算剩余 tick，最后在 `0x800dea54` 用 u32 UDIV 将余数除以 `usec_divisor`。所以 helper 接受参数后仍可能留下错误消费者状态：
+
+- 32,768 Hz GPT 和 100,000 Hz 合成默认值都会留下零微秒除数。具体零除行为取决于执行环境，不能提前断言一定 panic；但它们不满足此消费者的正常换算契约。
+- 6,750,000 Hz DGT 得到的整数除数是 `6`，而实际为每微秒 `6.75` 个 raw tick。直接使用此频率会使该微秒路径失配。把输入写成 `27000000/4` 得到相同结果，不能解决问题。
+- 可以设计严格匹配的规范化计数，例如经可靠 64 位扩展的 DGT raw tick 乘 `4`，并统一向 XNU 提供 27,000,000 tick/sec；对应微秒除数为 `27`。这只是接口设计方案，必须同时转换 decrementer 单位，并解决 raw 计数回绕、并发、暂停及配置验证，不能单独改一个频率字段。
+
+## 本版默认读取路径是 CP15 generic timer
+
+导出 `_mach_absolute_time=0x800dea20` 跳到 Thumb veneer `0x8037c884`；veneer 的原版字面量解析后转到 A32 `0x80007ff8`。同版路径为：
+
+| 地址 | 原版行为 | 所需状态 |
+|---|---|---|
+| `0x80007ff8` | `MRC p15,0,ip,c13,c0,4` | 有效的 TPIDRPRW / 当前 thread |
+| `0x80007ffc` | 读取 `[ip+0x59c]` 得到 CPUData | 有效的当前 CPUData 指针 |
+| `0x80008000..0x80008008` | 读取 CPUData `+0x80`；非零时 `BX` 到该读取回调 | 回调必须返回同一 timebase 单位的 u64 `r1:r0` |
+| `0x8000800c..0x80008020` | ISB；三次 `MRRC p15,0,...,c14`，检查两次高字一致 | 无回调时读取架构物理计数器 CNTPCT |
+| `0x80008024..0x80008034` | 把 CPUData `+0x50/+0x54` 的低/高 offset 加入计数 | 64 位基准偏移必须与 tick 单位一致 |
+| `0x80008038` | `BX lr` | 返回 u64 时间 |
+
+因此，**当前 timebase 读取默认分支不是 Apple MMIO 计数读取**。后续默认 decrementer 与 enable 也使用架构 timer 寄存器：
+
+- `0x8000803c..0x80008054` 先看 CPUData `+0x74` 的 get-decrementer 回调，缺省执行 `MRC p15,0,r0,c14,c3,0`（CNTV_TVAL）。
+- `0x80008058..0x80008074` 先看 CPUData `+0x78` 的 set-decrementer 回调，缺省保存值到 CPUData `+0x70`，再执行 `MCR p15,0,r0,c14,c3,0`。
+- `0x80007fdc..0x80007fe4` 向 `c14,c3,1` 写 `1`（CNTV_CTL），并向 `c14,c1,0` 写 `1`（CNTKCTL）。只安装读取回调并不覆盖这条 enable 路径。
+
+这些指令说明 Apple 固件所选择的接口，不证明 Krait 对应寄存器可用、读值有效，或 virtual-timer 中断能经 Aries GIC 到达 XNU。ARMv7、硬件整数除法或 NEON 能力都不能替代此项验证。
+
+### CPUData 回调的初始化顺序
+
+`0x800d61a0` 之前调用的 `0x800d5862` CPU-data 初始化函数会清零读取/定时回调：`0x800d58c4` 准备全零 NEON 向量，`0x800d58d6` 构造 CPUData `+0x74` 地址，`0x800d58e2` 的 VST1.32 写入 16 个零字节，覆盖 `+0x74/+0x78/+0x7c/+0x80`。`+0x84/+0x88` 也在相邻指令被清零。
+
+所以，直接在原版 CPUData 的镜像初值里填回调会被运行时初始化抹掉。后续实现必须在此初始化之后安装，并审计后续 CPU 初始化、注册、唤醒是否再次修改它们。这里确认的是固定二进制的字段访问；公开后版 XNU 的 `tbd_ops` 只有三个声明字段，不可据此复制整个 ABI。
+
+## 下一次只读 capability 实验的判读
+
+当前可继续实现的最小实验是：在已有可自证的异常报告框架里读取 CNTFRQ 与两个 CNTPCT 样本，把频率寄存器读数和 u64 差值放入 `R0/R1/R2`，最后执行已冻结位置的故意 UDF。它保持 DeviceTree、timebase 输入、校验失败分支和 timer MMIO 不变；不调用 helper，不启用 timer 中断，不写 CNTV_CTL/CNTKCTL。
+
+有报告时至少应区分以下三种结果：
+
+1. 到达主动 UDF，且两样本的 u64 模差非零：只证明本次访问条件下读取完成且两样本不同。模减会把倒退、重置或回绕也编码为非零差值，不能据此证明计数持续前进或单调性。CNTFRQ 是固件报告的频率元数据，**不是独立校准结果**；此结果也不验证 decrementer、IRQ/FIQ、跨核同步或休眠保持。
+2. 到达主动 UDF，但 CNTFRQ 或差值为零：原样记录，不填入默认频率，不声称计时源通过。有限采样间隔内的零差值只表示未观察到变化，不能独立证明计数器永久停机。
+3. 在 MRC/MRRC 处先发生 UDF 或 abort：由精确 PC 与 EXC LR 区分读取失败与主动 UDF。原因可涉及实现、访问权限或交接状态，不能直接概括为“Krait 完全没有计时器”。
+
+上述三类有报告的结果不是穷尽分类。访问还可能被 Hyp 或安全世界截获，或出现纯 HANG，控制不一定到达现有 Undefined/Abort 报告器；当前没有独立 watchdog。没有新报告不能区分这些情况，也不能作为读取成功或硬件缺失的证据。
+
+读取前后需保留现有 PRE/CPSR 自检语义；两次采样之间使用固定、有界的指令间隔，不等待计数变化而无限循环。ID_PFR1 的 generic-timer 能力字段可以作为附加元数据，不能代替实际读取与后续频率验证。镜像、原始寄存器、主动 UDF 与可能先行异常的精确地址均须在开机前冻结。
+
+## 可重放修复的最小正确边界
+
+下一步应以实际计数来源为中心配套实现，不能以“helper 不再 panic”为唯一验收：
+
+- **若继续架构 generic timer**：先证明 CNTFRQ/CNTPCT 的访问与计数行为，再核对频率、权限和计数连续性；enable、CNTV_TVAL、virtual-timer 中断路由、ack 和 GIC 适配另有门槛。
+- **若改用 MSM DGT/GPT**：先复核同机配置、计数寄存器、divider 与启动状态，提供明确映射；同时实现匹配单位的时间读取与频率字段。DGT 是 32 位源，6.75 MHz 下约 636 秒回绕；只在读取时补高字还需要最大读取间隔、并发及睡眠恢复约束。完整时钟还需要 get/set-decrementer、enable 和中断 delivery/ack，不能沿用原版 CP15 写入或 Apple FIQ 约定。
+- **若只做早期有限轮询验证**：必须明确终止在不依赖缺失中断服务的边界，冻结计数单调性、换算误差、回绕与原始读数判据；它不能升级为完整 XNU clock 初始化成功。
+
+Aries 公开板级参考中的 DGT/GPT `6,750,000 / 32,768 Hz`、timer `0x0200a000` / TMR0 `0x0208a000`、PPI `17/18` 仅是实现参考，来源见 [硬件文档](aries-hardware.md) 与 [入口审计](aries-kernel-entry.md)。它们不建立 ABOOT 交接时的实际计数源。保存的同机 Linux Image 确有 `msm_dgt_read`、`msm_gpt_read` 和 `msm_timer_init`，但 Linux 后续配置也不能冒充 ABOOT 已完成的配置。
+
+本轮除引用 exc3 已取得的屏幕读数外，新增工作均为主机上的静态审计和合成重放，未访问设备、未写分区，也未把合成频率写入真机候选。
