@@ -18,7 +18,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 证明其沿用的 hook 已续行并进入 timebase helper 的 panic 分支（exc3 确认实参 `0/1`）；dgt1 已在真机验证受限 DGT clock provider、原 helper 返回和微秒消费者，boot-argument parser 与完整 `arm_init` 仍未验证。
+  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 捕获 timebase helper panic（实参 `0/1`）；dgt1 已真机验证受限时钟闭环，vm1 已续行固定空输入 parser/早期 VM 初始化到 `0x800d8710`，并通过实际页表/内存/callback 验收。完整 `arm_init` 和中断/板级初始化仍未验证。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -46,7 +46,7 @@
 |---|---|---|
 | P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
 | P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
-| P2 | iOS kernelcache early entry | dgt1 已完成受限 DGT clock provider、原版 timebase helper 返回及微秒消费者的真机闭环；完整 arm_init、后续板级/中断初始化尚未验证 |
+| P2 | iOS kernelcache early entry | dgt1 时钟闭环与 vm1 固定空输入早期 VM 边界已真机通过，到达 `800D8710`；完整 arm_init、后续板级/中断初始化尚未验证 |
 | P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
 | P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
 
@@ -127,7 +127,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：dgt1 已完成受限时钟功能闭环。其后的原参数解析、VM 保护与追加页保留已合成独立 [vm1 候选](docs/aries-xnu-vm-bootstrap.md)，到 `800D8710` 一次集中验收；当前先做最终离线验收，再按已授权的 RAM-only 流程启动。原 decrementer 和 timer enable 尚未适配，终点早于其调用；不追加逐函数打点轮。dgt1 既有结论见 [专题](docs/aries-xnu-dgt-provider.md)。
+2. **下一步主线**：[vm1](docs/aries-xnu-vm-bootstrap.md) 已真机通过原空输入 parser、早期 VM 初始化、追加页 ROX 与实际映射/内存/callback 验收。接下来处理 `800D8710` 之后的 clock 函数重装与 CPU0 timer/decrementer/IRQ 契约，再到下一稳定功能边界集中验收。原 CNTV enable 不能直接放行，空 ADT 的平台调用返回也不证明 Aries 板级初始化完成；不追加逐函数打点轮。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -149,11 +149,12 @@
 - 异常自报：und2 六行 / und3 九行冻结自测通过；无注入 exc2/exc3 在真实路径捕获同一 timebase constant 校验失败 panic（PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3`，FSR/FAR N/A），exc3 实测原始 `R0/R1/R2=80399293/0/1`（[docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)）。
 
 - 时钟：dgt1 真机 21 行全部满足冻结判据，确认 DGT 配置/计数变化、CPUData 读取回调、64 位单位、原版 timebase helper 返回及微秒消费者闭环（[dgt1 专题](docs/aries-xnu-dgt-provider.md)）。
+- 早期 VM：vm1 真机 21 行全部满足冻结判据，固定空输入 parser/内联 VM 路径到达 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData callback 均通过运行时检查（[vm1 专题](docs/aries-xnu-vm-bootstrap.md)）。
 
 **边界**：独立频率精度、长期时钟服务、FIQ/中断/decrementer、完整 `arm_init`、Aries ADT、驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：dgt1 在同轮 stock 对照后仅 RAM boot 一次，用户照片全部 21 行通过：`DGT1=0/STATE=6`，raw 差 973、逻辑 tick 差 3892（×4），原 helper 返回 `800D6424`，微秒输出 151、回调三次。用户手动恢复后的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份、原 kernel/cmdline 和启动完成已核验。累计约 41 次 RAM boot。
+**本轮现场**：vm1 在同轮 stock 对照后仅 RAM boot 一次，照片 21 行全部通过：`VM1=0/STATE=8/PC=800D8710`，双页 PTE=`853F4612/853F5612`，`AVAIL=85445000`、`CLOCK=813F4700`；完整转录见专题。用户手动恢复后的新 boot ID `0515e53d-6cdb-4faf-b915-5563dfb20fc2`、身份、原 kernel/cmdline 和启动完成已核验。累计约 43 次 RAM boot。
 
-**进行中**：[vm1](docs/aries-xnu-vm-bootstrap.md) 沿用已验证 provider，透明续行原参数解析与内联 VM 初始化，将且仅将两追加页保留为 ROX，到 `800D8710` 集中报告。103 项测试、最终整镜重放及产物验收已过；本轮 stock 新 boot ID `5a6610bf-71f4-4af6-9b0f-2f2ecf49e331` 已核验，vm1 已经 serial/product guard 仅 RAM boot 一次，累计约 43 次，等待用户屏幕证据。OKAY 尚不证明 VM 通过，完整中断接口及 `arm_init` 后段仍待适配。
+**进行中**：后续 clock/CPU0 IRQ 适配。`8746..8766` 将重装 CPUData clock 函数，`8782` 原路径直接调用架构 timer enable；需配套实现并保证 DGT epoch 更新可被中断安全使用，才能进一步推进到 startup 边界。完整 `arm_init`、驱动与用户态仍待完成。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 43 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

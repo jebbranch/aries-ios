@@ -1,6 +1,6 @@
 # vm1：原版参数解析与早期 VM 初始化
 
-本候选沿用已真机通过的 DGT provider，在原 timebase helper 和微秒消费者验收后恢复现场，继续执行原 `arm_init` 的空命令行解析与内联 VM 初始化，统一停在 `0x800d8710`。本页先冻结实现与屏幕判据；**尚未取得 vm1 真机结果**。不进入该点之后的 clock callback 重装、架构 timer enable 或后续板级初始化。
+本候选沿用已真机通过的 DGT provider，在原 timebase helper 和微秒消费者验收后恢复现场，继续执行原 `arm_init` 的空命令行解析与内联 VM 初始化，统一停在 `0x800d8710`。**vm1 真机照片的 21 行全部满足本页上机前冻结判据，用户手动恢复 Android 亦已核验。** 不进入该点之后的 clock callback 重装、架构 timer enable 或后续板级初始化。
 
 ## 固定输入与实现
 
@@ -56,7 +56,7 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 
 启动前完成全量单测、语法与交叉编译、三个固定固件审计、最终镜像原路径重放、无 relocation 与反汇编检查、inspect/stock 段及 padding 逐字节保留、确定性复建；旧 dgt1 模式须保持原镜像逐字节一致。最终 SHA 与验收摘要另记于本页，判据不因观察结果改变。
 
-设备顺序：普通只读 ADB 核验 `aries`、两种 serial=`433a63de` 与启动完成 → 绑定 serial 进入 fastboot，经 wrapper 核 product=`MSM8960` → 同轮独立 stock RAM boot，核新 boot ID、原 kernel/cmdline 与启动完成 → 同样 guard 启动 vm1 一次 → 用户照片留证 → 用户长按电源恢复 Android，核新 boot ID 与启动完成。所有 ADB/fastboot 显式 `-s 433a63de`；占位 serial 不发送操作命令。卡死先长按电源，必要时音量下＋电源进入 fastboot 或扣电池。全程不提权、不写分区、不自动重发候选。
+本轮实际设备顺序：普通只读 ADB 核验 `aries`、两种 serial=`433a63de` 与启动完成 → 绑定 serial 进入 fastboot，经 wrapper 核 product=`MSM8960` → 同轮独立 stock RAM boot，核新 boot ID、原 kernel/cmdline 与启动完成 → 同样 guard 启动 vm1 一次 → 用户照片留证 → 用户长按电源恢复 Android，核新 boot ID 与启动完成。本轮 ADB/fastboot 均显式 `-s 433a63de`；当时未向占位 serial 发送操作命令。其后用户明确授权的占位 serial 身份例外已写入 [AGENTS.md §1](../AGENTS.md#1-设备红线不可协商)，后续按该规则执行。卡死先长按电源，必要时音量下＋电源进入 fastboot 或扣电池。全程不提权、不写分区、不自动重发候选。
 
 用户已授权连续 RAM-only 推进和直接启动，涉及 userland 写入前再确认；此前已选择提交留在本地，不推送。
 
@@ -85,6 +85,44 @@ stock 后 USB 以历史占位 serial `0123456789ABCDEF` 枚举为 `mk_aries/MI_2
 在本轮 stock gate 后，重新核验目标身份、同一 stock boot ID 与启动完成，最终镜像 SHA/完整重放/产物验收配对无误，经 wrapper product=`MSM8960` 仅 RAM boot 一次 vm1。Sending/Booting 均 OKAY，累计约 43 次 RAM boot。证据 `out/boot-probe/vm1-round-candidate-fastboot.log`、`vm1-round-candidate-dispatch.json`。
 
 **目前仅确认 ABOOT 接受，尚无 vm1 实际报告，不能判定早期 VM 功能通过。** 已请用户保留画面并拍照，不自动重发或重启；自然异常/旧标签/黑屏原样记录。恢复仍为用户长按电源，必要时音量下＋电源进入 fastboot；恢复 Android 另核新 boot ID，不当作候选自行返回。
+
+## 真机结果：固定空输入下的早期 VM 功能通过
+
+用户在本轮候选启动后提供完整照片，21 行逐项读取如下，与最终候选 SHA 和本轮 stock boot ID 配对；没有用主机预测补字段：
+
+```text
+VM1:    00000000
+STATE:  00000008
+PC:     800D8710
+TTE:    8540406A
+PTE A:  853F4612
+PTE B:  853F5612
+TIMER:  0201041E
+DSI:    0471041E
+MDP:    0511041E
+FB A:   89110416
+FB B:   89210416
+FB C:   89310416
+HIGH:   85409001
+G V:    80000000
+G P:    84000000
+MEM:    03000000
+AVAIL:  85445000
+TOP:    85400000
+CLOCK:  813F4700
+DGT1:   00000000
+HELPER: 00000006
+```
+
+全部符合冻结判据。`TTE & FFFFC000=85404000`；`AVAIL=85445000` 按页对齐、在保留区之后且低于内存末端。`VM1=0/STATE=8` 只能在内部 TTBR1/TTBCR、高向量 PTE、`end_kern` 等未显示 guard 通过后生成；这些未显示字段没有照片原始值，不事后重建为观测值。
+
+本轮证明：原 timebase/helper 验收后已透明续行，固定空命令行/空 ADT 下的原参数解析与早期 VM 代码到达 `800D8710`；双追加页保留 ROX，allocator 边界、时钟回调及计时/显示/高向量映射通过运行时检查，报告在真实面板可见。只覆盖这条实际路径，不能泛化为所有 cache-maintenance/CP15 路径安全，也不证明完整 `arm_init` 或后续中断/平台初始化。
+
+原照片 `out/boot-probe/vm1-round-screen.jpg` SHA-256 `47d55e67ffa38a39550c2d060bc20d55d4401a464202cbd6ab6f6a7d6f19a28c`，转正副本 `vm1-round-screen-upright.png`，转录与逐字段校验 `vm1-round-observation.json`，照片不入库。
+
+用户随后主动重启。仅用普通只读 ADB 核验恢复 Android：`aries/MI 2S`、两种 serial=`433a63de`、新 boot ID `0515e53d-6cdb-4faf-b915-5563dfb20fc2`、`sys.boot_completed=1`、原 `3.4.113-perf-gd0a163f` 与完整原 cmdline。证据 `vm1-round-recovery-android.json`；这是手动恢复，不是候选自行返回。未重发镜像，累计仍约 43 次 RAM boot。
+
+下一功能步处理 `8710` 后 clock 函数重装与 CPU0 timer/decrementer/IRQ 契约，再推进至后续稳定边界；不能原样放行 Apple CNTV enable，不能以空树平台函数返回当作 Aries 板级初始化完成。提交继续保留本地。
 
 ## 结论边界
 

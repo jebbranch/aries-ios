@@ -24,7 +24,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限 DGT clock provider、原版 timebase helper 返回及微秒消费者。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
+当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -141,7 +141,8 @@ fastboot -s 433a63de boot <out.img>
 - **离线审计结论**：零 DeviceTree 模型复现「`PE_init_platform` 返回但 timebase 分子为零 → `0/1` panic」；`arm_init` bounded CFG 列出六处直接 panic 条件（不进入 callees、不排除完整启动失败）。合成频率通过校验不证明真实计时源，不能据此写 MMIO。见 [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md)。
 - **架构计数器只读能力**：`aries.xnu_timer=cnt1` 九行真机完成判据通过（主动 UDF PC/LR `840003C0/840003C4`，PRE=CPSR=`60000193`）；CNTFRQ 原始值 `FF75AD8F`，两次 CNTPCT 模差为零。只证明本次读取指令到达主动报告点，未证明计数变化、真实频率、架构时钟或中断可用；两份原始样本未保存。不得直接把该原始值或软件 fallback 写成 Hz。见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)。
 - **受限 DGT clock provider**：`aries.xnu_timer=dgt1` 真机通过上机前冻结的完整功能判据，证明 local 配置/读回、global COUNT 变化、private u64 / raw×4 单位、CPUData clockread、原 timebase helper 返回与微秒消费者闭环。只覆盖 CPU0 的早期窗口，未校准独立频率，未验证长期单调性、FIQ、中断/decrementer、SMP 或休眠；后续不能直接放行原 CNTV enable 路径。见 [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md)。
-- **未验证（不要当已完成）**：Krait 上 cache-maintenance 安全性、boot-argument parser、Aries ADT、APQ8064 GIC/decrementer/时钟中断、驱动、rootfs 与用户态；`mm1` 仅证绕过 cache/c15 后通过五项检查并返回；`virtBase=0x80000000`/`physBase=0x80200000` 覆盖物理 PC 恒等项已否定；纯 HANG 无独立 watchdog。见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。
+- **固定空输入早期 VM**：`aries.xnu_vm=vm1` 真机 21 行通过，证明原 parser/内联 VM 路径到 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData clockread 均通过运行时检查。仍停在后续 clock 函数重装/CNTV enable 之前，不证明完整 `arm_init`。见 [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md)。
+- **未验证（不要当已完成）**：Krait 上未走路径的 cache-maintenance 安全性、非空 boot-argument parser、Aries ADT、APQ8064 GIC/decrementer/时钟中断、驱动、rootfs 与用户态；`mm1` 仅证绕过 cache/c15 后通过五项检查并返回；`virtBase=0x80000000`/`physBase=0x80200000` 覆盖物理 PC 恒等项已否定；纯 HANG 无独立 watchdog。见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。
 
 ## 6. 环境与工具
 
