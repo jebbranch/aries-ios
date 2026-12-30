@@ -2,7 +2,8 @@
 
 承接[plg1](aries-xnu-panic-log.md)真机固定panic文本显示。当前尚未选定
 可直接验收的正常原始启动日志调用点；不能把适配层主动输出算作正常启动滚屏。
-本页先记录已完成的离线观测，功能已通过边界仍是vm1的 `800D8710`。
+主机已完成受限调用者的原console+OS-log联合literal返回，见本页后续章节；
+真机功能已通过边界仍是vm1的 `800D8710`。
 
 ## 固定输入与直接入口观测
 
@@ -134,7 +135,8 @@ python3 tools/audit_xnu_printf.py \
 
 沿上述两个停点分别建立独立主机实例，固定源、vm1镜像、IRQ屏蔽状态与原gate=0不变。
 以下**不是一次联合完整wrapper重放**，不能把两份局部结果拼成完整返回证据。
-尚未执行的下一边界为OS-log中的 `8030F78C→802980D8`。
+本阶段当时的下一边界为OS-log中的 `8030F78C→802980D8`；
+后续单实例联合验证已继续展开该边界，见下一节。
 
 ### 原console分支
 
@@ -183,6 +185,83 @@ buffer零写入、未返回，证明仪器不通过补齐对象来制造结果�
 `audit_printf_oslog_expanded.py`、`printf-oslog-expanded-replay.json`。
 它们均是离线研究，没有生成新probe、改gate/ready、放宽irq3 guard或新增设备启动。
 
-下一步若坚持原gate的非空完整wrapper，需先审计 `802980D8` 和其后剩余分支，
-再联合验证原console+原OS-log的返回与现场恢复。屏幕接入则需独立验证实际callback的
-sink适配；原console静默返回和内存msgbuf写入均不能代替真机滚屏或自然日志可达性。
+上述两个局部实例本身不构成完整返回；后续单实例证据如下。屏幕接入仍需独立验证
+实际callback的sink适配，静默返回和msgbuf写入不能代替真机滚屏或自然日志可达性。
+
+
+## 联合原console与OS-log：受限literal完整返回
+
+正式工具 `tools/audit_xnu_printf_literal.py` 复用vm1快照入口，但不拼接前述局部实例。
+正例从原 `_printf` 开始，一次执行原formatter、真实callback、静默串口分支、
+原OS-log formatter/callback与余下返回路径。原gate=0，不安装collector，不补日志对象，
+不以NOP或假返回跨越callee。固定kernelcache和vm1 SHA均逐项校验。
+
+新增直接路径依次为：
+
+- `8030F78C→802980D8`（logwakeup），其 `8029810C→80008078` 读取原CPSR，
+  因I=1返回0，经 `80298146/148` 退出，不进入唤醒锁/对象路径。
+- `8030F7B6→8030D91C` 根据原区间 `80001000..803D2000` 将version指针解析到
+  原Mach-O header；`8030F80A→800097B0` 只读比较原 `__TEXT`。
+- `8030F8AE→8030D91C` 查询本次synthetic调用者LR=`82FFF001`。
+  该地址在映像外，且 `[80454094]=0`，故返回0；原 `8030F8B4` 跳至
+  `8030FFE0` 的canary/epilogue，最终返回主机哨兵 `82FFF000`。
+
+正例23,134个code-hook步（每例上限500,000），最大栈下探1,168字节。
+103字节依次到达真实printf callback、原disabled serial callback和原OS-log callback；
+串口仍未输出。原msgbuf的103笔byte写严格逐项匹配PC=`8029877E`、连续地址和原字符，
+write index=103，其余buffer不变。thread计数、console lock和OS-log lock最终均0。
+SP/LR、R4–R8/R10–R11、D0–D31、FPSCR/FPEXC及IRQ/FIQ mask/mode恢复，printf返回0。
+R9由原 `80310744: mov sb,r1` 改写，R0–R3/R12和条件码也不作保持保证；
+主动controller必须保存自己的完整现场，不能据此套用一般callee保存假设。
+已执行CP仅有既有TPIDRPRW读取模型，没有新增CP写、MMIO或未知callee执行。
+
+**返回范围有明确限制**：LR是主机合成的映像外地址，不是原始自然caller。
+独立主机实例将LR改成映像内synthetic地址 `800D6151` 时，原代码确实进入
+`8030F8B8` 后的OS-log编码区；正式工具在该区首指令前停止，不执行或伪造返回。
+该测试只验证分支敏感性，不构成自然caller到达证据，也不证明一般printf格式或内核内
+调用点可用。原始日志入口在固定vm1重放中仍为0，真机状态没有变化。
+
+七个独立用例共18项集中检查全部通过：正例，以及坏msgbuf、强置console ready、
+执行字节变异、扣留条件call许可、扣留尾跳目标和synthetic映像内caller六项负向。
+未知条件call的自检曾捕获Unicorn在IT内延迟处理停止的行为；现以持久stop latch在
+所有后续code hook、包括RETURN处理之前拦截，禁止未知body执行。
+独立复核F78C条件call、F7B6 call与目标区域三种停止边界，未知callee全部数据读写
+（含栈）均为0，SP未被首条push改变，final PC为HALT；不是仅看日志中的stop标签。
+每条允许执行的原指令均按PC与固定源比对，间接call按准确site→target配对，
+不在许可区域的尾跳也在目标首指令前停止。该许可集合仍不是完整调用图证明。
+
+复现：
+
+```bash
+python3 tools/audit_xnu_printf_literal.py \
+  firmware/extracted/kernelcache.iphone5.macho \
+  --image out/boot-probe/aries-xnu-vm-vm1.img \
+  -o out/boot-probe/printf-literal-tracked-replay.json
+```
+
+9项CLI/输入保护验证、153项单测、Python/脚本语法、ARMv7交叉编译与固定kernelcache
+审计通过；交叉编译仍有宿主MacOSX sysroot与iPhone target不匹配的既有warning，
+只证明编译检查，不构成真机执行证据。一次性独立报告及完整JSON仍仅留out，
+包括 `printf-oslog-return-review.md`、`printf-joint-independent-stop-latch.json`、
+`printf-literal-{tracked-replay,cli-protection,kernelcache-audit}.json`。
+新工具只生成主机报告，不生成镜像、不访问设备。
+
+## 后续screen接入设计：独立保留、固定窗口、来源自报
+
+最小接入应在 `8003111C` 以固定8字节guard替换真实printf/vprintf共用callback，
+复用现有Thumb→A32 PUTC的interworking。现有conslog hook不会自动覆盖此入口。
+替换会省略原callback的console/serial副作用，只能作为受限早期sink；
+主动传原version与原始自然caller必须分别记录，不能循环打印来制造启动滚屏。
+
+实现前必须把logger代码页/数据页的保留与board/GIC模式解耦：默认vm1只有
+`813F4000..813F6000` 两页ROX，不能直接跳到logger `813F8000`。
+需独立核定controller布局、ROX/RW-XN PTE、allocator边界和overlap；
+INIT沿用plg1的framebuffer末页保护，避免清掉vm1状态/私有栈。
+若声称保存caller，必须在vm_complete改CPSR/SP之前保存原现场。
+
+待最终实现冻结的核心判据是：固定源/marker/hook和布局可复建；原version正文只调用一次；
+实际callback、transcript与像素输出一致；103字符在72列下为两行，若无额外正文字符，
+预期row=1/column=31、自动换行1、显式flush后刷新2、scrolls=0；
+完整现场、栈canary、末页与代码不变；失败/空callback/错误映射无法给出成功标签。
+这些仅为设计，尚无新probe、镜像SHA、冻结设备PC或dispatch。
+下一步先完成独立screen-only布局和最终路径重放，再决定真机目标；irq3原guard保持。

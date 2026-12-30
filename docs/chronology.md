@@ -237,3 +237,22 @@ conslog `80031161`。已修正early_log注释/manifest的过宽来源描述，�
 与vm1 SHA `28187ca17a2ae21929e1f7c9c201c0417f2fe2a909f6a2618142ece27b07a70b`。
 本步无新镜像或设备操作，累计约51次RAM boot不变；最近Android恢复仍仅是归档
 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未重新live核验。未push。
+
+
+## 原console与OS-log联合literal完整返回：调用者范围明确
+
+固定14G61与vm1原SHA下，新增 `tools/audit_xnu_printf_literal.py`，
+原gate=0、无collector，一次联合实例23,134步完成原printf/console/OS-log并返回0。
+最大栈1,168字节；103字节原文严格经原callback写入原msgbuf，count和两锁归零，
+SP/LR、R4–R8/R10–R11、D0–D31/FPSCR/FPEXC与IRQ/FIQ mask/mode恢复；R9原样报告改变。
+完整返回只覆盖映像外synthetic LR=`82FFF001`；映像内synthetic caller负向在
+`8030F8B8` 未审编码区前停止，不当成自然调用点证据。
+七用例18检查、未知call/区域独立停止边界、9项CLI保护、153项单测、语法、ARMv7编译
+及固定kernelcache审计通过。条件call负向自检发现并修复IT内停止延迟：持久stop latch
+使未知body零指令/零数据读写，而非只写stop标签。完整边界和screen-only后续设计见
+[正常日志专题](aries-xnu-natural-log.md#联合原console与os-log受限literal完整返回)。
+
+本步只改主机工具/文档与CI路径，没有生成新镜像或设备操作；累计仍约51次RAM boot。
+最近Android恢复boot ID仍为归档 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。
+磁盘满期间仅删除3份经SHA确认逐字节相同的可再生构建副本，固定原图、固件、报告均保留；
+另一份hash不等的副本原样保留。用户指定全部保留本地，未push。

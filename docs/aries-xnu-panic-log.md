@@ -187,8 +187,9 @@ aries/msm8960/MI 2S、transport/ro.serialno/boot serial均433a63de，
 
 照片不能直接读取私有STATE状态/计数或iOS侧boot ID；123字节、内部status3及刷新计数
 仍是本节之前主机重放的验证项，不把它们当作本轮直接采样。
-完整 `_printf`/kprintf callback、正常启动日志/滚屏、完整arm_init、GIC/IRQ、驱动和用户态
-仍未验证。后续先离线找出已达路径上的原生正常日志调用点及其依赖，保留irq3原guard。
+真机完整 `_printf`/kprintf callback、正常启动日志/滚屏、完整arm_init、GIC/IRQ、驱动和用户态
+仍未验证。后续主机已完成原gate=0、映像外synthetic调用者的受限literal联合返回，
+范围和映像内caller未审分支见[正常日志审计](aries-xnu-natural-log.md#联合原console与os-log受限literal完整返回)。后续先离线找出已达路径上的原生正常日志调用点及其依赖，保留irq3原guard。
 全程无提权、自动重发或分区写命令，未push。
 
 后续[正常日志离线审计](aries-xnu-natural-log.md)已补充vm1执行PC入口观测。
