@@ -22,7 +22,7 @@ case "$requested_var" in
     ;;
 esac
 
-readonly fastboot_devices="$(fastboot devices)"
+readonly fastboot_devices="$(fastboot -s "$target_fastboot_serial" devices)"
 readonly target_count="$(printf '%s\n' "$fastboot_devices" | awk -v target="$target_fastboot_serial" '$1 == target { count++ } END { print count + 0 }')"
 if [[ "$target_count" -ne 1 ]]; then
   echo "Refusing: expected fastboot serial $target_fastboot_serial exactly once; found $target_count." >&2
