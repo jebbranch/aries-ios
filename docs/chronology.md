@@ -206,3 +206,18 @@ conslog `80031161`。已修正early_log注释/manifest的过宽来源描述，�
 保留准确PC/LR/SPSR/R0-R2，不跳过/重试。详见[irq3后续设计](aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)。
 尚无irq4实现、镜像SHA、冻结PC或设备dispatch；没有新增RAM boot，累计仍约51次。
 最近恢复boot ID仍仅引用已归档 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，本步未live采集。未push。
+
+## 原printf有界审计：原gate空串返回，非空输出在console/OS-log边界止步
+
+固定14G61与同一vm1 SHA输入下，新增可复放 `tools/audit_xnu_printf.py`。
+12项集中检查满足所限定的观察结果：NULL与原gate=0的空串可返回；
+非空原callback在 `800C022A→800BFC60` 前停止；仅替代callback后，原gate=0
+在OS-log `8030F770→8002F39C` 前停止。明确标记的host collector+synthetic gate=1
+可返回103字节，但不能证明screen sink、原OS-log或自然日志。
+空串最大栈992字节，gate=1对照192字节；计数快返回、caller保存与未展开依赖
+详见[正常日志专题](aries-xnu-natural-log.md#完整printf的有界审计空串返回非空路径仍有未展开依赖)。
+正式工具与原离线报告JSON完整相同；Python语法、9项CLI/输入保护验证通过。
+
+所有新增状态均为vm1主机末端快照及独立wrapper实例的观察，不倒填为真机字段。
+本步无新probe、设备操作或RAM boot，累计仍约51次；最近恢复boot ID仍为旧归档
+`0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。全部提交保留本地，未push。

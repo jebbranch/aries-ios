@@ -82,6 +82,53 @@ printf/vprintf输出；已修正 `tools/early_log.py` 原先过宽的注释和ma
 `natural-log-full-tests.log` 及固定kernelcache审计，仅留out。153项单测与Python语法检查通过；
 修正manifest描述后复建plg1，镜像逐字节等于已冻结产物，SHA仍为
 `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`。
-完整wrapper的有界依赖
-审计另行补充。下一步先确定原console callback和OS-log的初始化前提，再选最小目标；
-当前不为滚屏新增标签或重建缺失日志，irq3原guard保持。
+完整wrapper有界审计见下一节。当前不为滚屏新增标签或重建缺失日志，irq3原guard保持。
+
+## 完整printf的有界审计：空串返回，非空路径仍有未展开依赖
+
+可复放脚本为 `tools/audit_xnu_printf.py`。先无改动运行vm1模型，在
+`800D8710` 只读保存内存与SP/CPSR；之后在独立实例还原旧模型改成NOP的CP指令，
+逐字节校验formatter/callback/helper/OS-log区域，再运行原printf字节。
+TPIDRPRW由hook显式建模，部分用例用host collector替代实际callback，
+只有明确标记的敏感性对照把gate设1；没有生成或发送新镜像。
+
+vm1末端的**主机**状态为CPSR=`600001F3`、SP=`803E1F80`、
+current_thread=`804090F0`、thread+`5A0`=0、thread+`59C`=`803EA000`、
+CPUData+`38`=0、printf gate `80402E70`=0。它们不是vm1真机画面的新增字段。
+原helper `800DA14E` 在n>1或I=1时只递减计数返回；
+n=1/I=0还可能涉及CPUData pending、TTBR/CONTEXTIDR及未展开callee `80022A84`，
+不能解除IRQ屏蔽后沿用快返回结论。
+
+| 主机用例 | 原样保留与明确替代 | 有界结果 |
+|---|---|---|
+| NULL format | 原callback、原gate=0 | 返回0，无非栈写，栈40字节 |
+| 非NULL空字符串 | 原callback、原gate=0 | 原formatter/helper/OS-log空串早退后返回，计数0→1→0，最大栈992字节，没有可见字符 |
+| 原version非空文本 | 原callback、原gate=0 | 首字符经 `8003111C→800BFFE8`，在 `800C022A→800BFC60` 调用前止步，原console深层依赖未展开 |
+| 同一非空文本 | 仅以host collector替代callback，原gate=0 | 原formatter产生103字节，随后进入OS-log，在 `8030F770→8002F39C` 前止步；最大栈992字节 |
+| 同一非空文本的敏感性对照 | host collector、synthetic gate=1 | 返回0，103字节符合固定源，计数0→1→0、SP/LR/D0..31/R4..12恢复，最大栈192字节；只覆盖排除OS-log的受限模式 |
+
+原gate=0的OS-log先取得 `80407BA4` 的lock，并使thread计数再次为1；
+审计在深层callee前主动暂停，不能把这个暂停状态解释成锁泄漏或计数泄漏。
+空串完成也不能证明非空formatter/buffer/callback、日志对象或长期服务可用。
+空串用例可见R9改变，原wrapper的R0..R3/条件码也不是通用保持契约；
+适配层若主动调用，必须明确保存自己的完整现场并核定真实栈预算。
+
+12项集中检查全部满足预先限定的观察结果；它们包含“到边界停止”，
+不是12项完整printf功能通过。主机collector与gate=1对照不构成screen sink、
+原gate=0的非空输出或自然日志可达性证据。脚本语法、9项CLI/路径保护验证通过，
+包括输入及硬链接覆盖拒绝、失败检查返回非零；正式工具与原离线报告JSON完整相同。
+复现：
+
+```bash
+python3 tools/audit_xnu_printf.py \
+  firmware/extracted/kernelcache.iphone5.macho \
+  --image out/boot-probe/aries-xnu-vm-vm1.img \
+  --manifest out/boot-probe/aries-xnu-vm-vm1.json \
+  -o out/boot-probe/printf-wrapper-tracked-replay.json
+```
+
+下一步有两个独立门槛：若只验证受限wrapper，先冻结真实 `8003111C` callback的
+screen sink接入及caller/count/IRQ/栈判据，并明确任何OS-log排除条件；
+若要求原gate=0的非空完整wrapper，则仍需审计 `800BFC60` 原console及
+`8002F39C` 后OS-log的初始化、读写与返回。正常自然启动日志还另外需要原始调用点
+及其到达证据。当前未将任一模式设为已可上机的日志目标。
