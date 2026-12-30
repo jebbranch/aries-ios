@@ -49,7 +49,7 @@ F=1 是当前 shim 整个调用窗口的保守前提。原 preemption helper 的
 
 新选项依赖原 entry diagnostics，后者仍依赖 printf-log 全套条件。
 既有 `84000520` MRC 编码 `104f11ee` 和 PC 不变；仅在其后插入 24 字节 MOVW/MOVT/STR，
-`8400052C` 把原 r4 写到 `902A20D4`，`84000538` 后写 cookie `334C5443` 到 `902A20D8`。
+`8400052C` 把原 r4 写到 `902A20D4`，在 `84000538` 写 cookie `334C5443` 到 `902A20D8`。
 不增加 CP 访问、不改 flags，只使用随后原检查会重新装载的 r6/r7；首 TST 移到 `8400053C`。
 对应失败分支 prefix+2B4 从 `EA0000C8` 改为 `EA0000CE`，目标 +5DC→+5F4，
 其余 callback 外 prefix 字节保持。prefix 仍为 4 KiB，入口检查代码恰好止于 +600。
@@ -138,3 +138,17 @@ F0 负向保留 `60000193/FFFFFFFF/2/32474944`、printf_entries=0/PASS=0，同�
 再仅一次候选（约第 57 次），不自动重发。恢复路径沿用长按电源、Vol Down+Power 进 fastboot，
 必要时扣电池；照片后用户手动恢复，再独立核验新 Android boot ID。
 截至本节候选未 dispatch，累计仍约 55 次；不提权、不写分区，提交保留本地，不 push。
+
+
+## 同轮 stock 正对照通过
+
+实现/冻结判据提交 `a4653a0` 后，root独占设备，显式绑定433a63de，重新核初始Android
+boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`、aries/msm8960/MI 2S、三种serial、
+原kernel/完整cmdline与boot_completed=1。经wrapper核product=MSM8960，仅RAM boot一次固定stock，
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016秒），新Android boot ID
+`ee3c1295-56b8-48be-8fcd-98698e808f4a`；身份、三种serial433a63de、原kernel
+`3.4.113-perf-gd0a163f`、完整cmdline和boot_completed=1全部通过。
+累计约56次RAM boot；截至本节候选尚未dispatch。
+证据 `prl3-round-{initial-android,stock-dispatch,stock-android}.json` 和product/fastboot日志仅在out。
+恢复路径再次确认，无提权/分区写；本地提交，不push。

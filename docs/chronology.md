@@ -366,3 +366,14 @@ mask不动bit27；原FIQ若按静态初始化链进入，会在首个未审calle
 尚无设备操作或dispatch，累计仍约55次，最近恢复boot ID仍引用prl2归档
 `58cb60cc-64fe-44e6-94bf-940fba7097e4`，未在本步live重采。
 下一轮先同轮stock56，再仅一次候选57；全部提交本地，不push。
+
+
+## prl3 同轮 stock：Android 身份与完整启动核验通过
+
+冻结实现提交 `a4653a0` 后，root核初始boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`
+及完整目标身份，经绑定433a63de和MSM8960 product guard，仅RAM boot一次固定stock，SHA
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016秒），新Android boot ID
+`ee3c1295-56b8-48be-8fcd-98698e808f4a`；aries/msm8960/MI 2S、三种serial433a63de、
+原kernel/完整cmdline与boot_completed=1全符。累计约56次，候选尚未dispatch；
+[专题记录](aries-xnu-printf-sctlr.md#同轮-stock-正对照通过)及原始日志已保存，无提权/分区写，不push。
