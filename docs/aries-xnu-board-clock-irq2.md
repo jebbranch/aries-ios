@@ -93,3 +93,15 @@ Sending/Booting OKAY（0.213/0.016秒）。随后普通只读ADB核验新boot ID
 `119d3189-ed0a-4d81-a4d0-e200f15e4d3a`，身份、原kernel/完整cmdline及boot_completed=1全符。
 累计约46次RAM boot；本条irq2候选尚未dispatch。证据仅本地：
 `irq2-round-initial-android.json`、`irq2-round-stock-{dispatch,android}.json`和product/fastboot日志。
+
+### 单次irq2已dispatch，屏幕待验
+
+stock gate记录提交 `fb86085` 后，再核目标身份、同一stock boot ID/cmdline、
+最终候选SHA及三份绑定该SHA的通过报告（完整consumer、17项产物与报告栅格重放）。
+显式ADB进入fastboot，固定433a63de并由wrapper核product=MSM8960，
+仅执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-board-irq2.img`；
+Sending/Booting OKAY（0.856/0.058秒），累计约47次RAM boot。
+此时只证明ABOOT接受镜像，完整21行与五字段现场、后续手动恢复均待验，
+不判定GIC guard或真实IRQ已通过，不自动重发或重启。
+证据仅本地：`irq2-round-candidate-dispatch.json`、
+`irq2-round-candidate-{product,fastboot}.log`。无提权或分区写命令，不推送。
