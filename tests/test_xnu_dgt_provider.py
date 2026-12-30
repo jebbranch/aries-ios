@@ -6,6 +6,7 @@ physical page ownership, interrupt handling, SMP or sleep/resume behavior.
 """
 
 from collections import deque
+import hashlib
 from pathlib import Path
 import struct
 import sys
@@ -640,6 +641,149 @@ class DgtProviderTests(unittest.TestCase):
         self.assertNotEqual(self.word(uc, "error"), 0)
         self.assertEqual(bytes(uc.mem_read(SCRATCH + 0x14, 12)), before)
         self.assertEqual(len(trace["reads"]), 17)
+
+
+@unittest.skipUnless(Uc, "install unicorn==2.1.4 from requirements-ci.txt")
+class DgtBoardClockIrqTests(unittest.TestCase):
+    """Model pending IRQ delivery at each unmasked instruction boundary.
+
+    A nested call executes the actual same callback against shared epoch data.
+    The legacy page is a negative control for an interrupt after loading the
+    accumulator. This does not model GIC hardware or an exception-return path.
+    """
+    word = DgtProviderTests.word
+    set_word = DgtProviderTests.set_word
+    machine = DgtProviderTests.machine
+    scripted_mmio = DgtProviderTests.scripted_mmio
+    invoke = DgtProviderTests.invoke
+
+    @classmethod
+    def setUpClass(cls):
+        cls.clang = clang_path()
+        if not cls.clang:
+            raise unittest.SkipTest("Clang is not installed")
+        cls.legacy = assemble(cls.clang, {}, SOURCE, section=b".text.aries_xnu_dgt")
+        cls.page = assemble(cls.clang, {"XNU_BOARD_CLOCK": 1}, SOURCE,
+                            section=b".text.aries_xnu_dgt")
+        cls.decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM | CS_MODE_LITTLE_ENDIAN)
+
+    def test_board_definition_changes_only_clockread_and_legacy_pages_remain_pinned(self):
+        self.assertEqual(hashlib.sha256(self.legacy).hexdigest(),
+                         "c9123480e3bc91779c3e0c194f1aa42fedabef1ec77ebf52a3c9ada55269dc4b")
+        vm = assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1}, SOURCE,
+                      section=b".text.aries_xnu_dgt")
+        self.assertEqual(hashlib.sha256(vm).hexdigest(),
+                         "0a882b76798f5c047b5829e6b11092c73c930e054b9a62f03dc998dd95992750")
+        for legacy, board in ((self.legacy, self.page),
+                              (vm, assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1,
+                                                        "XNU_BOARD_CLOCK": 1}, SOURCE,
+                                            section=b".text.aries_xnu_dgt"))):
+            self.assertEqual(board[:0x700], legacy[:0x700])
+            self.assertEqual(board[0x800:], legacy[0x800:])
+
+    def test_success_restores_i_and_preserves_callee_saved_registers_across_epoch_update(self):
+        saved = (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+                 UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11)
+        for irq in (0, 0x80):
+            for fiq in (0, 0x40):
+                with self.subTest(irq=irq, fiq=fiq):
+                    uc = self.machine()
+                    uc.reg_write(UC_ARM_REG_CPSR, 0xA80F0113 | irq | fiq)
+                    self.set_word(uc, "last_raw", 100)
+                    self.set_word(uc, "accum_lo", 0xFFFFFFFE)
+                    self.set_word(uc, "accum_hi", 1)
+                    for i, register in enumerate(saved):
+                        uc.reg_write(register, 0x12340000 + i * 0x10204)
+                    old = [uc.reg_read(r) for r in saved]
+                    old_sp, old_control = uc.reg_read(UC_ARM_REG_SP), uc.reg_read(UC_ARM_REG_CPSR) & 0x1FF
+                    self.scripted_mmio(uc, {GLOBAL_COUNT: [110, 110]})
+                    observations = []
+                    def guarded(machine, access, address, size, value, data):
+                        observations.append(address)
+                        self.assertTrue(machine.reg_read(UC_ARM_REG_CPSR) & 0x80)
+                    uc.hook_add(UC_HOOK_MEM_READ, guarded, begin=GLOBAL_COUNT, end=GLOBAL_COUNT)
+                    uc.hook_add(UC_HOOK_MEM_WRITE, guarded, begin=SCRATCH + 0x14, end=SCRATCH + 0x1F)
+                    self.assertEqual(self.invoke(uc, CLOCKREAD), RETURN)
+                    self.assertEqual([uc.reg_read(r) for r in saved], old)
+                    self.assertEqual(uc.reg_read(UC_ARM_REG_SP), old_sp)
+                    self.assertEqual(uc.reg_read(UC_ARM_REG_CPSR) & 0x1FF, old_control)
+                    self.assertEqual((self.word(uc, "accum_hi"), self.word(uc, "accum_lo")), (2, 8))
+                    self.assertEqual((uc.reg_read(UC_ARM_REG_R1), uc.reg_read(UC_ARM_REG_R0)), (8, 32))
+                    self.assertEqual(len(observations), 5)
+
+    def test_pending_nested_clockread_is_deferred_until_commit_with_legacy_negative_control(self):
+        for page, expected_raw in ((self.legacy, 10), (self.page, 20)):
+            with self.subTest(board=page == self.page):
+                uc = self.machine()
+                uc.mem_write(CODE, page)
+                uc.reg_write(UC_ARM_REG_CPSR, 0x60000113)  # IRQs initially enabled.
+                self.set_word(uc, "last_raw", 100)
+                self.scripted_mmio(uc, {GLOBAL_COUNT: [110, 110, 120, 120]})
+                vulnerable = next(i.address for i in self.decoder.disasm(page[0x700:0x800], CLOCKREAD)
+                                  if i.mnemonic == "adds" and i.op_str == "r0, r0, r2")
+                pending, delivered = [], []
+                def irq_boundary(machine, address, size, data):
+                    if address == vulnerable:
+                        pending.append(address)
+                    if pending and not machine.reg_read(UC_ARM_REG_CPSR) & 0x80:
+                        delivered.append(address)
+                        machine.emu_stop()
+                h = uc.hook_add(UC_HOOK_CODE, irq_boundary, begin=CLOCKREAD, end=STABLE_READ - 1)
+                uc.emu_start(CLOCKREAD, 0, count=10000)
+                uc.hook_del(h)
+                self.assertEqual(len(delivered), 1)
+                if page == self.page:
+                    self.assertNotEqual(delivered[0], vulnerable)
+                    self.assertEqual(self.word(uc, "accum_lo"), 10)
+                else:
+                    self.assertEqual(delivered[0], vulnerable)
+                    self.assertEqual(self.word(uc, "accum_lo"), 0)
+                interrupted = uc.context_save()
+                resume = uc.reg_read(UC_ARM_REG_PC)
+                uc.reg_write(UC_ARM_REG_SP, STACK + 0x1800)
+                uc.reg_write(UC_ARM_REG_LR, RETURN)
+                self.assertEqual(self.invoke(uc, CLOCKREAD), RETURN)
+                uc.context_restore(interrupted)
+                self.assertEqual(self.invoke(uc, resume), RETURN)
+                self.assertEqual(self.word(uc, "last_raw"), 120)
+                self.assertEqual(self.word(uc, "accum_lo"), expected_raw)
+                self.assertEqual(self.word(uc, "callback_count"), 2)
+                self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 40)
+
+    def test_stability_failure_restores_masks_stack_and_registers_before_error_report(self):
+        for irq in (0, 0x80):
+            with self.subTest(irq=irq):
+                uc = self.machine()
+                uc.reg_write(UC_ARM_REG_CPSR, 0x60000113 | irq)
+                self.set_word(uc, "last_raw", 100)
+                self.set_word(uc, "accum_lo", 123)
+                saved = (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_SP)
+                for i, register in enumerate(saved[:-1]):
+                    uc.reg_write(register, 0x12340000 + i)
+                old = [uc.reg_read(r) for r in saved]
+                trace = self.scripted_mmio(uc, {GLOBAL_COUNT: [0, 100] + [300, 200, 100] * 5})
+                self.assertEqual(self.invoke(uc, CLOCKREAD), REPORT)
+                self.assertEqual(self.word(uc, "error"), 7)
+                self.assertEqual(self.word(uc, "last_raw"), 100)
+                self.assertEqual(self.word(uc, "accum_lo"), 123)
+                self.assertEqual(self.word(uc, "callback_count"), 0)
+                self.assertEqual(len(trace["reads"]), 17)
+                self.assertEqual([uc.reg_read(r) for r in saved], old)
+                self.assertEqual(uc.reg_read(UC_ARM_REG_CPSR) & 0x1FF, 0x113 | irq)
+
+    def test_board_failure_macro_routes_global_read_error_to_integrating_report(self):
+        report = RETURN + 0x2000
+        page = assemble(self.clang, {"XNU_BOARD_CLOCK": 1,
+                                    "BOARD_CLOCK_FAILURE_ADDRESS": report}, SOURCE,
+                        section=b".text.aries_xnu_dgt")
+        uc = self.machine()
+        uc.mem_map(report, 0x1000)
+        uc.mem_write(CODE, page)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x60000113)
+        self.scripted_mmio(uc, {GLOBAL_COUNT: [0, 100] + [300, 200, 100] * 5})
+        self.assertEqual(self.invoke(uc, CLOCKREAD, extra_stops=(report,)), report)
+        self.assertEqual(self.word(uc, "error"), 7)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_CPSR) & 0x1FF, 0x113)
 
 
 if __name__ == "__main__":

@@ -273,15 +273,33 @@ dgt_wait_status:
 dgt_fail:
         load32  r1, DATA
         str     r0, [r1, #4]
+#if defined(XNU_BOARD_CLOCK) && defined(BOARD_CLOCK_FAILURE_ADDRESS)
+        load32  r12, BOARD_CLOCK_FAILURE_ADDRESS
+        bx      r12
+#else
         b       dgt_report
+#endif
 
         .org 0x700
 dgt_clockread:
+#ifdef XNU_BOARD_CLOCK
+        @ CPU0 IRQ dispatch also reads this epoch. Exclude IRQs before the
+        @ first volatile sample, through all three epoch stores. Preserve
+        @ only the caller's I bit; no assumption is made about writable F.
+        push    {r4-r6, lr}
+        mrs     r5, cpsr
+        cpsid   i
+#else
         push    {r4, lr}
+#endif
         localcall dgt_stable_read
         cmp     r1, #0
+#ifdef XNU_BOARD_CLOCK
+        bne     dgt_clockread_unstable
+#else
         movne   r0, #7
         bne     dgt_fail
+#endif
         load32  r4, DATA
         ldr     r2, [r4, #0x14]
         str     r0, [r4, #0x14]
@@ -298,7 +316,25 @@ dgt_clockread:
         ldr     r2, [r4, #0x5c]
         add     r2, r2, #1
         str     r2, [r4, #0x5c]
+#ifdef XNU_BOARD_CLOCK
+        mrs     r6, cpsr
+        bic     r6, r6, #0x80
+        and     r5, r5, #0x80
+        orr     r6, r6, r5
+        msr     cpsr_c, r6
+        pop     {r4-r6, pc}
+dgt_clockread_unstable:
+        mrs     r6, cpsr
+        bic     r6, r6, #0x80
+        and     r5, r5, #0x80
+        orr     r6, r6, r5
+        msr     cpsr_c, r6
+        pop     {r4-r6, lr}
+        mov     r0, #7
+        b       dgt_fail
+#else
         pop     {r4, pc}
+#endif
 
         .org 0x800
 dgt_stable_read:
