@@ -127,8 +127,62 @@ python3 tools/audit_xnu_printf.py \
   -o out/boot-probe/printf-wrapper-tracked-replay.json
 ```
 
-下一步有两个独立门槛：若只验证受限wrapper，先冻结真实 `8003111C` callback的
-screen sink接入及caller/count/IRQ/栈判据，并明确任何OS-log排除条件；
-若要求原gate=0的非空完整wrapper，则仍需审计 `800BFC60` 原console及
-`8002F39C` 后OS-log的初始化、读写与返回。正常自然启动日志还另外需要原始调用点
-及其到达证据。当前未将任一模式设为已可上机的日志目标。
+以上是正式五用例工具保留的初始停点。后续两项有界展开见下一节；
+正常自然启动日志还另外需要原始调用点及其到达证据，当前未设定可上机日志目标。
+
+## 后续有界展开：原console静默返回，原OS-log写入msgbuf
+
+沿上述两个停点分别建立独立主机实例，固定源、vm1镜像、IRQ屏蔽状态与原gate=0不变。
+以下**不是一次联合完整wrapper重放**，不能把两份局部结果拼成完整返回证据。
+尚未执行的下一边界为OS-log中的 `8030F78C→802980D8`。
+
+### 原console分支
+
+放行原 `800BFC60` 后，`800BFD66` 从表 `803D5C30`、index槽 `803EA878`
+取到真实callback=`800BFA9B`。固定源index=1，vm1原路径在 `800C418A` 写0；
+callback的ready byte `80454C24` 与ops指针 `80454C28` 源值和vm1模型值均为0，
+vm1过程中没有写它们。原callback只在ready=1时走输出分支，本次从 `800BFAD0`
+直接返回，未解引用ops、未输出可见字符。
+
+扩展实例原样处理103个字符，逐字符释放console lock `80436950`，
+在原printf即将调用OS-log的 `8003110C` 停止。16,564步、最大调用深度4，
+最大栈288字节；停止时thread计数和console lock均0，无新MMIO或CP写。
+这证明该固定模型下的**静默返回分支**，不证明串口、屏幕或ready=1的硬件输出。
+每条实际执行指令均与固定源核对，未以NOP或假返回越过callee。
+
+固定源保留 `_serial_init=8036FEAE`，原 `arm_init` 在 `800D84C6` 含直接调用，
+故当前应写“本模型未建立可用串口后端”，不能写“从未调用初始化”。
+其成功分支涉及CP14 DCC或Apple UART MMIO；本轮未执行这些硬件路径，
+console index的切换也不等于后端初始化成功。
+
+### 原OS-log literal分支
+
+另一实例仍只用host collector替代首路printf callback，保留原gate=0，
+展开原formatter `8002F39C` 及其实际callback=`802986BD`。
+固定version文本没有 `%`，仅覆盖literal路径，不覆盖格式说明符/表驱动分支。
+
+原msgbuf已由固定源静态初始化：global `803F8F50→803F8F28`，
+结构为magic=`00063061`、size=`00001000`、两个index=0、buffer=`80450E3C`。
+不合成对象；每次callback进入前核对pointer/magic/size/indices/buffer及stack context。
+103字节与固定源一致地写入 `80450E3C..80450EA2`，write index由0到 `67`，
+没有wrap，不追加NUL或换行。随后原代码释放OS-log lock `80407BA4`，helper使计数归零。
+
+在下一callee `802980D8` 的首条指令执行前停止：count=0、lock=0、
+CPSR=`600001F3`，但wrapper尚未退栈/返回。此实例7,349个code-hook步，
+上限500,000，最大栈1,168字节；已执行非栈写只涉及thread计数、lock、msgbuf index和buffer，
+无新CP写、MMIO或未映射访问，不覆盖未执行callee。
+
+Unicorn对IT内条件BL的 `emu_stop` 有延迟，本次除source处的停止请求外，
+还在未知callee入口执行前转到专用主机停止哨兵；它不返回caller、不伪造callee结果。
+权威报告核对未知body未进入指令集合且无该PC发出的内存写，不能使用早期延迟停止的探索输出。
+九项扩展检查通过；独立负向实例把msgbuf pointer设0后，在首callback入口的对象guard停止，
+buffer零写入、未返回，证明仪器不通过补齐对象来制造结果。
+
+一次性扩展脚本/详细结果仅留out：
+`audit_printf_console_callback_expanded.py`、`printf-console-callback-expanded.json`、
+`audit_printf_oslog_expanded.py`、`printf-oslog-expanded-replay.json`。
+它们均是离线研究，没有生成新probe、改gate/ready、放宽irq3 guard或新增设备启动。
+
+下一步若坚持原gate的非空完整wrapper，需先审计 `802980D8` 和其后剩余分支，
+再联合验证原console+原OS-log的返回与现场恢复。屏幕接入则需独立验证实际callback的
+sink适配；原console静默返回和内存msgbuf写入均不能代替真机滚屏或自然日志可达性。

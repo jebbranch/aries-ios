@@ -221,3 +221,19 @@ conslog `80031161`。已修正early_log注释/manifest的过宽来源描述，�
 所有新增状态均为vm1主机末端快照及独立wrapper实例的观察，不倒填为真机字段。
 本步无新probe、设备操作或RAM boot，累计仍约51次；最近恢复boot ID仍为旧归档
 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未live重采。全部提交保留本地，未push。
+
+## 非空printf继续有界展开：console静默返回，OS-log literal写入原msgbuf
+
+在两个分开主机实例中保持原gate=0。原console实例通过真实callback `800BFA9B`
+处理103字符，ready/ops均0，实际为静默返回；在 `8003110C` 调OS-log之前停止，
+16,564步、最大栈288字节，计数/console lock归零，无新MMIO/CP写。
+另一个首路callback由host collector接管的实例执行原OS-log formatter/callback，
+103字节写入原msgbuf，index0→67；原lock和计数归零后，在 `802980D8` 首指令前停止。
+后者7,349步、最大栈1,168字节，九项扩展检查及坏对象零写负向验证通过。
+两个实例尚未联合验证，非空完整wrapper仍未返回；不把msgbuf或静默返回当屏幕日志。
+详见[正常日志后续展开](aries-xnu-natural-log.md#后续有界展开原console静默返回原os-log写入msgbuf)。
+
+仍沿用固定14G61 SHA `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`
+与vm1 SHA `28187ca17a2ae21929e1f7c9c201c0417f2fe2a909f6a2618142ece27b07a70b`。
+本步无新镜像或设备操作，累计约51次RAM boot不变；最近Android恢复仍仅是归档
+`0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，未重新live核验。未push。
