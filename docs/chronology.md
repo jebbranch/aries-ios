@@ -596,3 +596,13 @@ MPIDR/E MAGIC=FFFFFFFF/32474944，六raw0，COOKIE31574641/GATE0，
 CAN A/B=A55A3CC3/5AA5C33C，ERROR0/STATE4/COMMIT31574652。
 root与独立核对相符，本次有界RETURN功能通过；不证明无FIQ/硬件投递或printf可放行。
 用户手动恢复及新Android核验尚待，不记作候选自行返回。无提权/分区写，不push。
+
+## fw1用户手动恢复核验：本轮闭环
+
+照片结果提交 `fae56b4` 后，用户确认重启；root只读核验新Android boot ID
+`998d3ae3-7a28-4c7f-a91e-89a331bdad86`，与本轮初始及stock均不同。
+aries/msm8960/MI 2S、transport/ro.serialno/bootserial与cmdline硬件serial433a63de、
+原kernel `3.4.113-perf-gd0a163f`、完整cmdline逐字一致和boot_completed=1全部通过。
+证据 `fw1-round-recovery-android.json` 仅在out；记为用户手动恢复，不记候选自行返回。
+[fw1专题](aries-xnu-fiq-window-device.md)已同步本次23行通过与恢复边界，
+累计仍约61次RAM boot，无提权/分区写/重发，全部提交保留本地。

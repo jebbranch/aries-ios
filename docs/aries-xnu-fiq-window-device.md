@@ -158,3 +158,14 @@ SP八字节对齐且等于上机前冻结的803E6F00；六raw、gate、双canary
 设备dispatch/照片转录记录为 `fw1-round-{candidate-dispatch,photo}.json`
 及fastboot/product日志，仅存out；本条仍待用户手动恢复及新Android身份/boot ID核验。
 没有追加RAM boot、提权或分区写，所有提交保留本地，不push。
+
+## 用户手动恢复：Android核验通过
+
+23行照片结果提交 `fae56b4` 后，用户确认已重启。root仅做精确serial绑定的只读核验：
+transport/ro.serialno/ro.boot.serialno及cmdline硬件serial均433a63de，
+aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、完整cmdline与同轮stock逐字相同，
+boot_completed=1，新boot ID `998d3ae3-7a28-4c7f-a91e-89a331bdad86`，与本轮初始及stock均不同。
+证据 `fw1-round-recovery-android.json` 仅存out。本轮有界RETURN及用户手动恢复验收闭环；
+不是候选自行返回Android。照片/恢复核验未增加RAM boot，累计仍约61次。
+无提权、分区写或追加候选，不push。下一步须继续审查F0下日志共享写/原FIQ后续链的契约，
+不能把本次短窗口RETURN当作放宽printf guard的依据。
