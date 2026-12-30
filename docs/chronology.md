@@ -548,3 +548,28 @@ capture JSON SHA `713eb57a6a7682609f202a781b749aa73386cbb80b29773a5e0bf0d4b36b4e
 彼此来源绑定核验通过；完整结果仅在out，元数据及复现入口见[窗口专题](aries-xnu-fiq-window.md)。
 本轮无设备命令、新boot ID、恢复采集或RAM boot，累计仍约59次；
 最近恢复事实引用上节，未冒充本轮重新核验。保持本地，不push。
+
+## fw1有界raw窗口：最终离线候选冻结，尚无本轮设备结果
+
+基线 `7f760c0`，固定prl3重建并只改三处分支、FIQ向量/veneer/字模及复用的两页。
+候选 `aries.xnu_fiq=fw1` SHA-256
+`e1e5b095000807bdce21497f8ab07ccc11f105116e6710f0f3ba449efd66cf28`。
+code/templates SHA分别为
+`0d04bea5916674b00917664830bfdeb750993ccbacf789e6ac2fa8b0c9ea183a` /
+`310bffdf03d297dacefbcdda01dbac5db67c3a9931ff134b374902a682380955`。
+沿用固定stock `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`
+及kernelcache `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46`。
+
+fresh gate来自镜像自带零页；arm/finish显式管理有界窗口，原F guard保持，F1截断stage5，
+两分支均不进入原printf。最终镜像同实例三变体F0 RETURN/F1失败/合成raw分别24/17/22检查通过，
+F0 active区41个动态边界另经最终vector/capture逐例验精确10次写；不将模型入口当作硬件FIQ。
+243项单测（含11项专项）、18项产物检查、Python/bash语法、Krait C交叉编译/Mach-O V7、
+汇编反汇编/无relocation、原kernelcache审计与镜像inspect全部通过。
+原VM唯一预期PTE更新限定为 `800D7FC0: [814093C0]=84004612`。
+
+[23行RETURN及RAW分支判据](aries-xnu-fiq-window-device.md)已在上机前冻结；
+普通latch不证明首次事件，零raw漏STR仍可能通过逐值读回/cookie的反例保留。
+证据 `fw1-{build,joint-audit,artifact-checks,local-preflight}.json`、全量/专项日志均仅存out。
+本条无设备命令、新boot ID或本轮恢复核验，累计仍约59次；
+后续预算同轮stock一次（约第60次）及候选一次（约第61次），不自动重试。
+只做RAM boot，保持本地，不push。

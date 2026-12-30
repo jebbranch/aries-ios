@@ -70,7 +70,7 @@ SCTLR_CHECKS = (
 )
 
 
-def audit(macho, image, manifest, fault=None, sctlr_model_input=None):
+def audit(macho, image, manifest, fault=None, sctlr_model_input=None, extension=None):
     flat, metadata = flatten(macho, EXPECTED_SOURCE_SHA256)
     result = {
         "source_sha256": metadata["source_sha256"],
@@ -88,10 +88,10 @@ def audit(macho, image, manifest, fault=None, sctlr_model_input=None):
     }
     if manifest is None:
         raise ValueError("an image replay requires its JSON manifest")
-    return replay(flat, image, manifest, result, fault, sctlr_model_input)
+    return replay(flat, image, manifest, result, fault, sctlr_model_input, extension)
 
 
-def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
+def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None, extension=None):
     from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_MODE_THUMB,
                          UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
                          UC_HOOK_MEM_INVALID, UC_QUERY_MODE)
@@ -109,7 +109,7 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
     if sctlr_model_input is not None and (not sctlr_diagnostics or
             not isinstance(sctlr_model_input, int) or not 0 <= sctlr_model_input <= MASK32):
         raise ValueError("SCTLR model input requires prl3 and an unsigned word")
-    marker = ("aries.xnu_log=prl3" if sctlr_diagnostics else
+    marker = extension.marker if extension else ("aries.xnu_log=prl3" if sctlr_diagnostics else
               "aries.xnu_log=prl2" if entry_diagnostics else plog.MARKER)
     if marker not in inspected["cmdline"].split():
         raise ValueError("image is not the bounded printf screen candidate")
@@ -134,7 +134,10 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
                   sctlr_diagnostics=sctlr_diagnostics)
     report_fields = prep.fields(entry_diagnostics, sctlr_diagnostics)
     result["endpoint"] = "terminal " + ("prl3" if sctlr_diagnostics else "prl2" if entry_diagnostics else "prl1") + " raw report after guarded adapter printf attempt"
-    elog.manifest(log_page)
+    if extension:
+        extension.validate(image, manifest, payload)
+    else:
+        elog.manifest(log_page)
     hook_bytes = bytes.fromhex("dff800f0") + struct.pack("<I", elog.PUTC)
     if payload[plog.HOOK-BASE:plog.HOOK-BASE+8] != hook_bytes:
         raise ValueError("printf callback is not the frozen Thumb-to-A32 hook")
@@ -296,6 +299,15 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
             machine.reg_write(regs["pc"], 0x82FFF100)
             machine.emu_stop()
             return
+        if extension:
+            reason = extension.code(machine, address, size)
+            if reason == "redirect":
+                return  # Explicit model input changed PC; do not inspect stale PC.
+            if reason:
+                stop(reason, address)
+                return
+            if address in extension.report_entries:
+                reporter_entered = True
         steps += 1
         counts[address] += 1
         if address == 0x800D8710:
@@ -613,6 +625,8 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
     uc.hook_add(UC_HOOK_MEM_READ, unexpected_read, begin=0x05100000, end=0x05100FFF)
     uc.hook_add(UC_HOOK_MEM_WRITE, write)
     uc.hook_add(UC_HOOK_MEM_INVALID, invalid)
+    if extension:
+        extension.attach(uc)
     try:
         uc.emu_start(0x800D6151, 0, count=15_000_000)
     except (UcError, ValueError) as error:
@@ -646,6 +660,8 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
         forbidden_entries_executed=[hex(a) for a in FORBIDDEN if counts[a]],
         timer_samples_remaining={hex(a): len(q) for a, q in queues.items()},
     )
+    if extension:
+        return extension.finish(uc, result, payload, cpvalues)
     expected = vm.manifest(payload[vm.VA-BASE:vm.VA-BASE+0x1000])["success"]
     timer_writes = [(int(x["address"], 16), int(x["value"], 16)) for x in mmio if x["kind"] == "write"]
     display_writes = [(int(x["address"], 16), int(x["value"], 16)) for x in mmio if x["kind"] == "display refresh write"]

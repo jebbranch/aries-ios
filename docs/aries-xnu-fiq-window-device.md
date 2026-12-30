@@ -1,0 +1,101 @@
+# fw1：VM 完成后的有界 raw 观察窗口
+
+基线 `7f760c0`。承接[原32条F0拒绝路径](aries-xnu-fiq-window.md)，本轮新增实际
+向量、初始化/arm/disarm及有限显示。原 printf 的 F guard 三条指令保持；
+`813F603C` 的通过分支被明确截断为 stage5 返回，两个分支都不进入原 logger/printf。
+本轮不尝试让 F0 printf 运行，不继续 `arm_init`。
+
+## 固定布局与生命周期
+
+候选 marker 为 **`aries.xnu_fiq=fw1`**，镜像 SHA-256 为
+`e1e5b095000807bdce21497f8ab07ccc11f105116e6710f0f3ba449efd66cf28`。
+以固定 prl3 SHA `361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`
+确定性重建并局部修改；stock/kernelcache SHA 沿用原固定输入。
+
+| 区域 | 本轮用途 |
+|---|---|
+| `813F4000/5000/6000/7000` | 保留 DGT、VM、controller、旧失败报告；不与 fiq1 混用 |
+| `813F8000` / PA `853F8000` | 复用原 logger 页：capture/arm/finish/F1 skip/报告 |
+| `813F9000` | 原保留 ROX 页内放不可变23行模板，无新增保留页 |
+| `813FA000` | 镜像自带零值 fresh gate，ARMED=`31574641` |
+| `902A2C60..2CA0` | 64字节 record，不覆盖旧三异常栈 |
+| `902A2CA0..2CC0` / `2CC0..2D00` | 32字节行缓冲 / 64字节绘图栈；低24字节 canary |
+| 高向量 `+1C` → `+1C0` | 无共享寄存器损坏的 literal veneer → `813F8000` |
+
+loader 的完整 payload copy 覆盖 gate 的 PA `853FA000`；原初始线性项
+`813→85310402` 覆盖它，后续 VM prebuild 明确保留两页 RW/XN，gate 页 PTE 为
+`853FA413`。这段 A32 早期事实来自 loader/原入口/VM 代码与最终镜像静态核对；
+联合 replay 从较晚的 `800D6151` 开始，只在该动态范围观测 gate 首写来自 arm wrapper。
+不把主机映射当作硬件 AP/XN、cache coherence 或异常路由证明。
+
+VM 已写 `0/8/800D8710` 后，`813F57D0` 跳 arm wrapper：保存64字节帧、先 disarm，
+完整初始化 record/buffer/stack，最后写 gate，再恢复寄存器/flags并补原 `MOV r1,0`。
+执行原 guard 路径后，`813F57F4` 跳 finish，先清 gate，才复制 controller 四字诊断并验收。
+正常 F0 active interval 共41个动态指令边界，包含 wrapper 尾部、原窗口子路径和 finish 前缀，
+不能仍称“只有原32条”。失败或 RAW 捕获均 terminal，不异常返回、不清硬件源、不 WFI。
+
+未 arm/初始化中/窗口关闭后，saved-mode非FIQ的入口无写 halt。
+saved-mode=FIQ 则先失效 COMMIT，再清gate、写state3/error1，以无栈条纹覆盖标题并刷新；
+不复用外层活动绘图栈。合法 armed 输入先保存六raw、逐字段读回，再 state2/commit；
+无固定 PRE/LR/GPR fixture 公式。`SP_FIQ` 作 scratch，不声称保持其值。
+
+## 上机前冻结的23行判据
+
+本轮默认 stock 一次＋候选一次，不自动重试。恢复路径沿用长按电源、必要时按键进
+fastboot/recovery或扣电池。只做 RAM boot；候选终止后等完整屏幕照片，再由用户手动恢复。
+
+**RETURN 功能通过必须同时满足全部23行和关系**，不能仅看 cookie/title：
+
+| 行 | 冻结要求 |
+|---|---|
+| `FW1 RETURN` | 标题完整，不是条纹或旧画面 |
+| `VM1 / VMSTATE / PC` | `00000000 / 00000008 / 800D8710` |
+| `STAGE` | `00000002` |
+| `PRE / SP` | arm入口实际值；PRE为A32 SVC、I1/F0，SP八字节对齐且为本版路径预期 `803E6F00` |
+| `E CPSR` | 与 PRE 逐bit一致；不固定A位/flags为主机样本 |
+| `MPIDR / E MAGIC` | `FFFFFFFF / 32474944`，前者是未读哨兵 |
+| `CPSR / SPSR / LR / R0 / R1 / R2` | 全部 `00000000`，只表示本轮空raw记录被finish验收 |
+| `COOKIE / GATE` | `31574641 / 00000000` |
+| `CAN A / CAN B` | `A55A3CC3 / 5AA5C33C` |
+| `ERROR / STATE / COMMIT` | `00000000 / 00000004 / 31574652` |
+
+SP判据来源：原入口literal计算的初始SP为 `803E6FB0`（见[入口审计](aries-xnu-entry-probe.md)），
+当前原arm_init/VM保存路径至arm wrapper合计下降 `B0`。补充同镜像联合重放以该初始SP为输入，
+24项检查通过并记录PRE SP=`803E6F00`，证据 `fw1-device-stack-model.json` 仅存out。
+这仍是上机前预期，照片值不同须先保留现场，不直接通过。
+finish内部只验E CPSR低8位=`93`；PRE与E CPSR逐bit相等须另对照照片，不能只凭STATE/COMMIT推定。
+
+若出现 **`FW1 RAW`**，按原样保存六raw及全屏，不套用RETURN成功判据或旧fiq1公式。
+其基础完整性要求 state2/commit=`31574643`、error0、双canary正确、gate0；
+入口CPSR为A32 FIQ，SPSR为A32 SVC/I1，raw LR不解码为异常PC。
+这表示记录器路径有输出，不能仅凭标题认证为硬件投递或首次事件。
+RAW 下 PRE/SP 是较早 arm 入口状态；STAGE/E CPSR为尚未由finish写入的零值，
+MPIDR/E MAGIC为原样 VM mailbox，均不作本次controller已采样/未执行的证据。
+F1 被截断为 stage5/error7、state3/commit0并显示失败条纹；它是诊断失败，不算F0通过。
+黑屏、部分画面、旧画面或没有ADB，都不能证明没有FIQ，也不算功能通过。
+
+## 离线证据及限制
+
+最终镜像同一实例重放三变体：F0 RETURN、F1 SKIP失败、显式合成raw经实际高向量进入捕获/显示。
+检查原VM成功、八个实际PTE、高向量字节存活、唯一原VM高向量PTE更新
+`800D7FC0: [814093C0]=84004612`、DGT/显示写集、ROX页存活、原printf入口零命中和独立像素。
+F0的41个active边界另送最终向量/capture字节，逐例比较精确10次写（gate、状态、六raw、完成）。
+该sweep是独立fixture，不含renderer；原API CPSR保留，另行提供明确清ITSTATE的合成saved输入，
+不伪装为硬件SPSR。
+
+11项专项覆盖初始化每个store前缀与旧record、关闭窗口后入口、六STR逐漏、
+capture/report/formatter/draw各不同可达指令PC的合成saved-FIQ拒绝、真实字形与独立像素。
+这些是模型中外部stop/restart的前缀样本，不是所有动态循环迭代或真实硬件嵌套证明。
+保留两个反例：preclaim前第二个saved-SVC writer仍可完成；raw与旧值同为零时，
+漏STR仍可通过逐值读回/cookie。写入发生由固定代码字节与精确写集另验，普通latch不证明首次事件。
+
+复现入口：`tools/build_fiq_window_probe.py`、`tools/verify_fiq_window_artifact.py`、
+`tools/audit_xnu_fiq_window_device.py`；本地日志前缀 `out/boot-probe/fw1-*`。
+最终预检：243项全量单测（含11项本轮专项）、18项产物检查通过；
+F0/F1/合成raw各24/17/22项联合检查及41个active边界的精确捕获写集检查全部通过。
+Python/bash语法、Krait C交叉编译/Mach-O V7、汇编反汇编/无relocation、
+固定kernelcache审计与镜像inspect通过。初版审计器把原VM唯一预期高向量PTE更新误判，
+现仅接受精确事件 `800D7FC0: [814093C0]=84004612`，其余非预期写仍拒绝。
+硬件FIQ投递/屏蔽语义、长期异步安全、SMP、原FIQ后续链、printf、完整arm_init、IRQ和用户态仍未验证。
+
+本节为上机前冻结版本；本轮设备记录待追加，不倒改判据。

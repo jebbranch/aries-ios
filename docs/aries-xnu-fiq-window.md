@@ -133,3 +133,5 @@ host1代码页仍为 `335ac547bc02e82e8c86cb731501a993294dd208952456b14957860008
 本轮没有设备命令、新 boot ID 或 RAM boot，累计仍约59次。
 最近已核恢复记录见 [chronology](chronology.md)，不声称本轮重新核验设备状态。
 全部留本地，不 push。
+
+后续已实现独立[fw1设备候选](aries-xnu-fiq-window-device.md)，具体生命周期、扩大后的active边界和上机冻结判据见该专题；本页原prl3审计结果不变。
