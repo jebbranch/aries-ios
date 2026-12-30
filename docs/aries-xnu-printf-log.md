@@ -7,7 +7,7 @@
 正常调用点的证据与限制见 [正常日志审计](aries-xnu-natural-log.md)。
 
 当前结论：prl1 真机未通过，用户手动恢复已核验；保留原 guard 的后续
-[prl2 入口诊断](aries-xnu-printf-entry.md) 已离线通过，尚未 dispatch。
+[prl2 入口诊断](aries-xnu-printf-entry.md) 已真机定位其自身首guard因F=0拒绝，手动恢复已核验，printf功能仍未通过。
 
 ## 固定输入与镜像
 

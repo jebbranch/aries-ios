@@ -143,7 +143,7 @@ fastboot -s 433a63de boot <out.img>
 - **架构计数器只读能力**：`aries.xnu_timer=cnt1` 九行真机完成判据通过（主动 UDF PC/LR `840003C0/840003C4`，PRE=CPSR=`60000193`）；CNTFRQ 原始值 `FF75AD8F`，两次 CNTPCT 模差为零。只证明本次读取指令到达主动报告点，未证明计数变化、真实频率、架构时钟或中断可用；两份原始样本未保存。不得直接把该原始值或软件 fallback 写成 Hz。见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)。
 - **受限 DGT clock provider**：`aries.xnu_timer=dgt1` 真机通过上机前冻结的完整功能判据，证明 local 配置/读回、global COUNT 变化、private u64 / raw×4 单位、CPUData clockread、原 timebase helper 返回与微秒消费者闭环。只覆盖 CPU0 的早期窗口，未校准独立频率，未验证长期单调性、FIQ、中断/decrementer、SMP 或休眠；后续不能直接放行原 CNTV enable 路径。见 [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md)。
 - **固定空输入早期 VM**：`aries.xnu_vm=vm1` 真机 21 行通过，证明原 parser/内联 VM 路径到 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData clockread 均通过运行时检查。仍停在后续 clock 函数重装/CNTV enable 之前，不证明完整 `arm_init`。见 [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md)。
-- **主动原 printf 候选**：`aries.xnu_log=prl1` 仅在主机联合重放通过原 VM→适配层主动 `_printf(_version)`→实际 screen callback/原 gate=0 OS-log→终止报告；27 项正向及两项禁用负向通过。来源标签和正文/报告分离，正文 103 字节、自动换行1、logger刷新2、scroll0；不代表自然启动日志或完整 `arm_init`，尚未真机验收。见 [docs/aries-xnu-printf-log.md](docs/aries-xnu-printf-log.md)。
+- **主动原 printf 候选**：`aries.xnu_log=prl1` 仅在主机联合重放通过原 VM→适配层主动 `_printf(_version)`→实际 screen callback/原 gate=0 OS-log→终止报告；27 项正向及两项禁用负向通过。来源标签和正文/报告分离，正文 103 字节、自动换行1、logger刷新2、scroll0；不代表自然启动日志或完整 `arm_init`；后续真机未通过、controller全零，手动恢复已核验。见 [docs/aries-xnu-printf-log.md](docs/aries-xnu-printf-log.md)。
 - **未验证（不要当已完成）**：Krait 上未走路径的 cache-maintenance 安全性、非空 boot-argument parser、Aries ADT、APQ8064 GIC/decrementer/时钟中断、驱动、rootfs 与用户态；`mm1` 仅证绕过 cache/c15 后通过五项检查并返回；`virtBase=0x80000000`/`physBase=0x80200000` 覆盖物理 PC 恒等项已否定；纯 HANG 无独立 watchdog。见 [docs/aries-p15-audit.md](docs/aries-p15-audit.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md)。
 - **正常日志接入边界**：固定14G61的printf/vprintf选择callback=`8003111D`，不由plg1显式选用的conslog=`80031161`自动覆盖；kprintf另走PE_kputc。vm1固定合成重放的五个具名日志入口与PA别名均未命中，只限定该模型路径，不能推断真机或后续无日志。原gate=0、原console+OS-log的103字节literal已联合主机返回；仅覆盖IRQ屏蔽且synthetic LR在映像外的调用，映像内caller仍在未审编码区前停止。console后端ready=0，不能把msgbuf写入当屏幕输出。见[正常日志审计](docs/aries-xnu-natural-log.md)。
 
@@ -154,6 +154,8 @@ fastboot -s 433a63de boot <out.img>
 - **irq3 写前/写后边界**：第四SGI priority word写前 `0000A0A0`、写后 `0000F0F0`，在原guard移动后的 `813F7140` 失败；SGI12/13可见字节A0→F0，14/15两次均00。初始ENAB=`00023FFF`、PEND=`80040000`，此前各bank ACTIVE采样0，时间均不同。仍不能证明RAZ/WI、安全分类、永久不可写或可放行；真实deadline/IRQ未测试，原guard保持。见 [irq3专题](docs/aries-xnu-board-clock-irq3.md)。
 
 - **prl1 真机边界**：VM1=0/VMSTATE=8/PC=800D8710，但 controller 状态/MAGIC/计数全零、原version正文未显示，未通过冻结判据；入口CPSR/MPIDR未采样，不据历史F位差直接定因或放宽guard。用户手动恢复已核验。见 [prl1专题](docs/aries-xnu-printf-log.md)。
+
+- **prl2 入口诊断边界**：E CPSR=60000193/MPIDR=FFFFFFFF/STAGE=2/E MAGIC=32474944，按冻结判读确认本轮controller首CPSR guard因F=0拒绝，MPIDR未读、printf未调用。VM报告仍0/8/800D8710，入口诊断完成但printf功能未通过；手动恢复已核验。不倒填prl1 raw现场，不据此推断SCR/NMFI、FIQ路由或安全性；先审查调用契约，不直接放宽guard。见[prl2专题](docs/aries-xnu-printf-entry.md)。
 
 ## 6. 环境与工具
 

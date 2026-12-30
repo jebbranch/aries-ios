@@ -104,3 +104,59 @@ Sending/Booting OKAY（0.214/0.016 秒），新 Android boot ID `9aecb5ff-739f-4
 累计约 54 次 RAM boot；截至本节 prl2 候选尚未 dispatch。
 证据 `prl2-round-{initial-android,stock-dispatch,stock-android}.json` 及 product/fastboot 日志仅在 out。
 无提权或分区写；提交保留本地，不 push。
+
+
+## 真机诊断通过：F=0 在原 CPSR guard 拒绝，printf 功能未通过
+
+stock 正对照记录提交 `7a3eba5` 后，root 再核实时 Android boot ID
+`9aecb5ff-739f-4da2-b8d3-70906bd1931e`、身份和完整 cmdline 未变，
+显式绑定433a63de，经MSM8960 product guard，仅 RAM boot 一次本候选 SHA
+`c2cbd3b07ca8ddb8fac518f3f4d8dfd581c70e641561dec53e57dd9394e283dc`。
+Sending/Booting OKAY（0.855/0.057秒，总计0.920秒），累计约55次RAM boot。
+
+本轮照片 SHA `c68dfea07788c6e880543277627c2c145b92999aa57f4d8f80b506a2fa6d3dde`，
+24行均可读；原version正文未显示，旧ARM_INIT banner仍可见：
+
+```text
+PASS:   00000000
+PRL2:   00000000
+RETURN: 00000000
+CHARS:  00000000
+WRAPS:  00000000
+REFRESH:00000000
+SCROLLS:00000000
+CALLS:  00000000
+ACCEPT: 00000000
+RESULT: 00000000
+VM1:    00000000
+VMSTATE:00000008
+PC:     800D8710
+COUNT:  00000000
+GATE:   00000000
+C MUTEX:00000000
+O MUTEX:00000000
+IN USE: 00000000
+MAGIC:  00000000
+DETAIL: 00000000
+E CPSR: 60000193
+MPIDR:  FFFFFFFF
+STAGE:  00000002
+E MAGIC:32474944
+```
+
+cookie、stage和raw字段与上机前冻结的第一行判读完全一致。
+`60000193 & DF = 93 != D3`，当前为A32/SVC、I=1、F=0；相对guard的差异是F位。
+本轮已到controller并在原第一guard拒绝，未执行原MPIDR读取、STATE初始化或原printf。
+`FFFFFFFF`只是未读哨兵，不是实测MPIDR或CPU号。VM报告仍为0/8/800D8710。
+因此**入口诊断完成，printf功能未通过**；不把PASS=0改判为功能成功。
+
+本轮raw现场不能倒填prl1；也不证明SCR/NMFI、FIQ路由、F位写入受限的具体原因、
+FIQ已屏蔽或可安全输出。原guard保持；后续先审查F前提的调用契约和可独立观测项，
+不直接删除F检查、不修改安全控制或GIC配置，不增加本轮boot。
+
+用户明确正在手动重启，之后只读恢复核验通过：新Android boot ID
+`58cb60cc-64fe-44e6-94bf-940fba7097e4`，transport/ro.serialno/boot serial均433a63de，
+aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、完整cmdline与boot_completed=1全符。
+这是用户手动恢复，不是候选自行返回；照片和恢复观察未新增RAM boot。
+证据 `prl2-round-{candidate-dispatch,observation,recovery-android}.json`、screen.jpg及
+绑定product/fastboot日志仅在out。所有提交保留本地，不push。

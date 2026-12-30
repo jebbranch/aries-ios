@@ -336,3 +336,18 @@ Sending/Booting OKAY（0.214/0.016秒），新 boot ID `9aecb5ff-739f-4da2-b8d3-
 aries/msm8960/MI 2S、三种serial433a63de、原kernel/完整cmdline与boot_completed=1全符。
 累计约54次RAM boot；候选尚未dispatch。证据与边界见[prl2专题](aries-xnu-printf-entry.md)。
 无提权/分区写，不push。
+
+
+## prl2 真机：首 guard 的 F=0 拒绝已定位，用户手动恢复核验通过
+
+同轮stock通过并提交 `7a3eba5` 后，仅RAM boot一次候选 SHA
+`c2cbd3b07ca8ddb8fac518f3f4d8dfd581c70e641561dec53e57dd9394e283dc`，
+Sending/Booting OKAY（0.855/0.057秒）。照片SHA
+`c68dfea07788c6e880543277627c2c145b92999aa57f4d8f80b506a2fa6d3dde`，
+VM1=0/VMSTATE=8/PC=800D8710，原controller20行其余全零，正文未显示；
+新增 E CPSR=60000193 / MPIDR=FFFFFFFF / STAGE=2 / E MAGIC=32474944，
+符合冻结判读：本轮controller首CPSR guard因F=0拒绝，MPIDR未读、printf未调用。
+入口诊断完成，printf功能未通过；不倒填prl1、不推断SCR/NMFI/FIQ安全性，不放宽guard。
+用户手动恢复新boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`，身份、原kernel/完整cmdline与
+boot_completed=1全符。累计约55次，未重复dispatch；详细24行及证据见[prl2专题](aries-xnu-printf-entry.md)。
+无提权/分区写，不push。

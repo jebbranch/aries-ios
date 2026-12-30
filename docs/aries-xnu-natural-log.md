@@ -8,7 +8,7 @@
 后续 [prl1 独立候选](aries-xnu-printf-log.md) 已将适配层主动调用原 printf、实际 screen
 callback 与原 gate=0 OS-log 在同一最终镜像实例中联合离线验收；27 项正向及两项禁用负向通过。
 该候选随后真机未通过：VM 验收到 `800D8710`，但 controller 状态全零、版本正文未显示；
-手动恢复已核验。后续 [prl2 入口诊断](aries-xnu-printf-entry.md) 仅离线通过、尚未 dispatch；
+手动恢复已核验。后续 [prl2 入口诊断](aries-xnu-printf-entry.md) 已真机定位其自身首guard因F=0拒绝并完成手动恢复核验；
 自然调用点仍未证明。
 
 ## 固定输入与直接入口观测
@@ -273,4 +273,4 @@ INIT沿用plg1的framebuffer末页保护，避免清掉vm1状态/私有栈。
 预期row=1/column=31、自动换行1、显式flush后刷新2、scrolls=0；
 完整现场、栈canary、末页与代码不变；失败/空callback/错误映射无法给出成功标签。
 上述设计已落实为 prl1，完成离线验收后真机未通过，手动恢复已核验。
-下一步按 prl2 冻结判据采集入口证据；prl2 尚未 dispatch，irq3 原 guard 保持。
+prl2随后已按冻结判据定位其自身F=0入口拒绝并恢复，printf功能仍未通过；下一步离线审查F前提，irq3原guard保持。

@@ -134,7 +134,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。下一轮为[prl2入口诊断](docs/aries-xnu-printf-entry.md)：保留原guard，离线验收通过、尚未dispatch，先同轮stock正对照，再单次候选。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
+2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过，下一步离线审查F前提及独立观测项，原guard保持。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -165,12 +165,12 @@
 
 **当前plg1结论与下一步**：[plg1](docs/aries-xnu-panic-log.md)同轮stock通过后仅RAM boot一次，SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，累计约51次。照片九行PANIC和下方三行全部符合冻结判据，真实原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 与完成标签清楚可见。用户手动重启后，新Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`、设备身份、原kernel/完整cmdline和boot_completed=1全符。照片/恢复核验未新增boot。主机153项测试、22项路径重放和27项产物检查为上机前依据；照片不直接采样内部STATE。后续[正常日志审计](docs/aries-xnu-natural-log.md)补强直接PC观测：固定vm1合成重放372,433条指令，五个日志入口及PA别名均未命中；原printf/vprintf的8003111D callback与plg1选用的conslog不同，原gate=0的非空固定literal已在联合主机实例中经原console/OS-log完整返回，23,134步、最大栈1,168字节，7用例18检查通过；这限定于映像外synthetic调用者LR及IRQ屏蔽状态，console仍无实际输出，映像内caller编码分支仍未审。独立[prl1候选](docs/aries-xnu-printf-log.md)已在最终镜像中联合通过实际screen callback与原gate=0 OS-log，27项正向/两项禁用负向、171项单测及35项产物检查通过，冻结来源标签+两行原version+20行报告；它是适配层主动调用，不代表自然日志；本轮真机未通过，controller 报告全零，原版本正文未显示，手动恢复已核验。完整arm_init、正常滚屏或IRQ投递仍未证明，irq3 guard保持。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约54次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约55次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
 
 prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-ba36-e44da9f67e9f`，
 设备身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验。候选 SHA
 `97f7fcdb7ed21244bdf2f9546efa3389520c25a49dad54ecfecf19ba7189fd35`
 随后仅 RAM boot 一次，Sending/Booting OKAY（0.855/0.057 秒），累计约 53 次 RAM boot。
-照片确认 prl1 未通过：VM1=0/VMSTATE=8/PC=800D8710，但 controller 状态/MAGIC/字符数全零，原版本正文未显示。用户手动恢复后新 boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`、身份和启动状态全符。raw 入口 CPSR/MPIDR 尚未真机采样；保留 guard 的入口诊断已实现并离线通过，下一步执行 [prl2](docs/aries-xnu-printf-entry.md) 冻结轮次。
+照片确认 prl1 未通过：VM1=0/VMSTATE=8/PC=800D8710，但 controller 状态/MAGIC/字符数全零，原版本正文未显示。用户手动恢复后新 boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`、身份和启动状态全符。prl1本轮raw入口仍未知；后续 [prl2](docs/aries-xnu-printf-entry.md) 已独立采样并确认其自身首guard因F=0拒绝，不能倒填为prl1的raw现场。
 
-[prl2入口诊断](docs/aries-xnu-printf-entry.md)已完成离线验收：178项单测、30项联合正向/四项负向及21项产物检查通过，保留prl1原guard，只补私栈raw CPSR/MPIDR与拒绝阶段；本轮stock正对照已通过，新Android boot ID `9aecb5ff-739f-4da2-b8d3-70906bd1931e`、身份/原kernel/完整cmdline与boot_completed=1全符；候选尚未dispatch，累计约54次。
+[prl2入口诊断](docs/aries-xnu-printf-entry.md)同轮stock通过后仅RAM boot一次：E CPSR=60000193、MPIDR=FFFFFFFF、STAGE=2、E MAGIC=32474944，符合冻结判读，确认本轮首guard因F=0拒绝，未读MPIDR、未调用printf。VM报告仍为0/8/800D8710，正文未显示；入口诊断完成，printf功能未通过。用户手动恢复后新Android boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`、身份/原kernel/完整cmdline与boot_completed=1全符，累计约55次。178项单测、30项联合正向/四项负向及21项产物检查为上机前依据；不推断SCR/NMFI或FIQ安全性，原guard保持，下一步离线审查F前提与独立观测项。
