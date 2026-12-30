@@ -106,7 +106,7 @@
 
 1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
 2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. und2 六行真机自测通过，exc2 已捕获 timebase constant 校验失败的真实 panic。新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，本轮已通过 stock 并启动 und3，已确认九行冻结自测与手动恢复核验，exc3 已启动，等待实际输入读数，再处理 clock/ADT 初始化；不逐调用添加屏幕停点。最近已核验的 Android 手动恢复 boot ID 为 `a21d112b-a9aa-4830-9864-7e2f7da824bb`，离线准备阶段未操作设备，当前上机轮进度见下方「当前状态」。候选 SHA 与冻结判据见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)。
+3. und2 六行真机自测通过，exc2 已捕获 timebase constant 校验失败的真实 panic。新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，本轮已通过 stock 并启动 und3，已确认九行冻结自测与手动恢复核验，exc3 已取得真实 `0/1` 输入，接下来离线核对 clock/ADT 修复，再处理 clock/ADT 初始化；不逐调用添加屏幕停点。最近已核验的 Android 手动恢复 boot ID 为 `a21d112b-a9aa-4830-9864-7e2f7da824bb`，离线准备阶段未操作设备，当前上机轮进度见下方「当前状态」。候选 SHA 与冻结判据见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)。
 4. ARMv7 链式探针和正对照均已离线审计，并以 `fastboot -s 433a63de boot` 临时启动通过；探针运行后观察到 `/proc/cmdline` 标记、Linux `3.4.113-perf-gd0a163f` 和 Android `sys.boot_completed=1`。离线正对照、镜像摘要和真机结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。无串口/ADB 枚举本身不算入口成功证据。
 
 ## 从 marble-ios 复用的通用工具
@@ -121,15 +121,15 @@
 
 ## 当前状态
 
-und3/exc3 上机轮 stock 正对照已通过：新 boot ID `39bb36fb-c322-49c8-b330-809ed5f3113b`、`aries` / 两种 serial `433a63de` 及 `sys.boot_completed=1` 已核验。随后 und3 已经相同 serial/product guard RAM boot，Sending/Booting OKAY；累计约 36 次 RAM boot。用户实际九行已全部符合冻结判据，und3 自测通过；手动恢复后的身份、新 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1` 和启动完成也已核验。随后 exc3 经相同 serial/product guard RAM boot，Sending/Booting OKAY；当前累计约 37 次 RAM boot，真实九行待确认，见 [本轮记录](docs/aries-xnu-exception.md)。
+und3/exc3 上机轮 stock 正对照已通过：新 boot ID `39bb36fb-c322-49c8-b330-809ed5f3113b`、`aries` / 两种 serial `433a63de` 及 `sys.boot_completed=1` 已核验。随后 und3 已经相同 serial/product guard RAM boot，Sending/Booting OKAY；累计约 36 次 RAM boot。用户实际九行已全部符合冻结判据，und3 自测通过；手动恢复后的身份、新 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1` 和启动完成也已核验。随后 exc3 经相同 serial/product guard RAM boot，Sending/Booting OKAY；当前累计约 37 次 RAM boot，实际 PANIC 九行已确认 timebase 实参 R1/R2=`0/1`，手动恢复待核验，见 [本轮记录](docs/aries-xnu-exception.md)。
 
-当前 **P2 已在无注入 exc2 上捕获 timebase constant 校验失败的真实软件 panic**：PC `80026D80`、caller LR `800DE88B`、CPSR `800000B3`、FSR/FAR N/A。同版 `0x800de886` 的 Thumb BL 与 LR 精确对应，错误字符串为 `rtclock timebase_callback: invalid constant %ld / %ld`。这证明 exc2 沿用的 v4 hook 已续行并执行 `0x800d6420` 调用，进入 `0x800de7d0` helper；尚未证明 helper 返回、boot-argument parser 或完整 `arm_init`。原 v4 两次仅见 ARM STATE 的历史边界保留在 [console 记录](docs/aries-xnu-console.md)。
+当前 **P2 已在无注入 exc2 上定位 timebase constant 校验失败，并由 exc3 取得真实实参 `0/1`**：PC `80026D80`、caller LR `800DE88B`、CPSR `800000B3`、FSR/FAR N/A。同版 `0x800de886` 的 Thumb BL 与 LR 精确对应，错误字符串为 `rtclock timebase_callback: invalid constant %ld / %ld`。exc3 另显示 R0 `80399293`、R1 `00000000`、R2 `00000001`，与同版实参布局对应。这证明 exc2 沿用的 v4 hook 已续行并执行 `0x800d6420` 调用，进入 `0x800de7d0` helper；尚未证明 helper 返回、boot-argument parser 或完整 `arm_init`。原 v4 两次仅见 ARM STATE 的历史边界保留在 [console 记录](docs/aries-xnu-console.md)。
 
 此前 exc2 轮先通过 stock 对照，再通过 und2 的六行冻结自测：PRE/CPSR 均 `80000193`、PC `84000574`、EXC LR `84000578`、FSR/FAR N/A。随后用户手动恢复 Android 并核验身份/新 boot ID，再启动无注入 exc2。取得 panic 后，用户手动恢复到 Android；最新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`aries` / `433a63de` 及 `sys.boot_completed=1` 均已核验。累计约 34 次 RAM boot；本轮没有写分区或提权。六行现场与恢复证据见 [exception 记录](docs/aries-xnu-exception.md)。
 
-新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并冻结九行判据；und3 九行真机自测与手动恢复核验通过，exc3 已启动、实际现场待确认**。60 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。本轮 stock 正对照、und3 自测与手动恢复核验已通过，exc3 已启动，等待其实际九行读数再核验失败分子/分母。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
+新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并冻结九行判据；und3 九行真机自测与手动恢复核验通过，exc3 已确认真实 timebase 实参 `0/1`，手动恢复待核验**。60 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。本轮 stock 正对照、und3 自测与手动恢复核验已通过，exc3 实际九行已完整取得，分子/分母确为 `0/1`；下一步离线核对 PE/ADT 与真实计数器契约。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
 
-调用点静态准备分母 1、从 `0x80456aa4` 读取分子，但真机尚无实参读数。新增可重放的 [启动输入审计](docs/aries-xnu-boot-inputs.md) 确认零 DeviceTree 在同版离线模型中留下零频率，以 `0/1` 触发同一 panic；另列出后续六处直接 panic 条件。CFG 保留条件路径、IT 续行和未解析出口，不进入 callees；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。离线准备阶段未新增 RAM boot；当前上机轮计数以上方最新记录为准。
+调用点静态准备分母 1、从 `0x80456aa4` 读取分子，exc3 已实测对应实参 `0/1`。新增可重放的 [启动输入审计](docs/aries-xnu-boot-inputs.md) 确认零 DeviceTree 在同版离线模型中留下零频率，以 `0/1` 触发同一 panic；另列出后续六处直接 panic 条件。CFG 保留条件路径、IT 续行和未解析出口，不进入 callees；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。离线准备阶段未新增 RAM boot；当前上机轮计数以上方最新记录为准。
 
 本地仓库已按授权迁为 SHA-256，原有成果已 fast-forward push；旧 `.git`、完整 74 提交归档及 ID 映射已保留，见 [迁移记录](docs/git-sha256-migration.md)。
 

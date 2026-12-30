@@ -1,8 +1,8 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户手动恢复后的身份、新 boot ID 和启动完成均已核验；随后 exc3 已启动，九行现场待确认**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 37 次 RAM boot，异常候选已发起 5 次。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户手动恢复后的身份、新 boot ID 和启动完成均已核验；随后 exc3 已取得 PANIC 九行并确认 timebase 实参 `0/1`，用户手动恢复待核验**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 37 次 RAM boot，异常候选已发起 5 次。
 
-## und3/exc3 下一轮候选与九行冻结判据
+## und3/exc3 本轮候选与上机前九行冻结判据
 
 新增开关 `--exception-registers` 从入口已保存的 frame `+8/+12/+16` 复制原始 R0/R1/R2 到 record `+48/+52/+56`，分别格式化并显示，不解引用这些值。真实 exc3 的 timebase 输入和失败 guard 保持与 exc2 相同；这一步先核验实际输入，不填入未经板级验证的频率。
 
@@ -33,7 +33,7 @@ und3/exc3 的 patched XNU payload 完全相同。exc3 的 4 KiB loader prefix �
 
 下一轮仍按：恢复路径/设备身份核验 → 独立 stock RAM 正对照并取得新 boot ID/启动完成 → und3 九行自测 → 用户手动恢复 Android 并核验身份/新 boot ID → 无注入 exc3。在九行自测通过前不运行 exc3。每次仅绑定 `433a63de`，fastboot 先经 wrapper 核对 `MSM8960`，无提权或分区写入。
 
-exc3 需完整记录 type、PC、LR/EXC LR、CPSR、FSR、FAR、R0、R1、R2 及该镜像 SHA。若仍是同一 PANIC/PC `80026D80`/LR `800DE88B`，R0 可与静态 fmt 地址 `80399293` 交叉核对，R1/R2 才按同版调用点解释为 numerator/denominator。**`R1=0/R2=1` 是离线模型预测，不是真机通过门槛，也不是现有实测结论**；不同结果原样保留并重新审计。其他 caller/异常不能照搬该实参解释。纯 HANG 无新报告仍记为未取得现场，完整记录后由用户手动恢复，不自动重启或重复启动。
+exc3 需完整记录 type、PC、LR/EXC LR、CPSR、FSR、FAR、R0、R1、R2 及该镜像 SHA。若仍是同一 PANIC/PC `80026D80`/LR `800DE88B`，R0 可与静态 fmt 地址 `80399293` 交叉核对，R1/R2 才按同版调用点解释为 numerator/denominator。**上机前 `R1=0/R2=1` 仅为离线模型预测，不是真机通过门槛；本轮实测结果另记下文，不追改判据**；不同结果原样保留并重新审计。其他 caller/异常不能照搬该实参解释。纯 HANG 无新报告仍记为未取得现场，完整记录后由用户手动恢复，不自动重启或重复启动。
 
 ## und2/exc2 已上机候选与冻结判据
 
@@ -254,7 +254,7 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
 
 
-## und3/exc3 上机轮：stock、und3 与恢复已核验，exc3 现场待确认
+## und3/exc3 上机轮：und3 通过，exc3 确认真实 timebase 实参 0/1
 
 用户确认“现在可以看屏幕”后，仅用 `adb -s 433a63de` 核对初始 Android：`aries`、两种 serial 均 `433a63de`、boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。该初始 ID 与上轮手动恢复一致，未把它当作本轮 stock 新 ID。初始证据 `out/boot-probe/exception-v3-round-initial-android.json`。
 
@@ -292,8 +292,31 @@ R2: 13579BDF
 仅用 `adb -s 433a63de` 核验用户手动恢复后的 `aries`、两种 serial 均 `433a63de`、新 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1`、`sys.boot_completed=1`、原内核版本及带 serial 的 cmdline，完整证据 `out/boot-probe/exception-v3-round-und3-recovery.json`。该 ID 与本轮 stock 和上轮恢复 ID 均不同；这是用户手动恢复，不是 und3 自行返回。至此满足本轮从 und3 转入 exc3 的 gate，exc3 尚未启动。累计仍约 36 次 RAM boot。
 
 
-### exc3 已启动，真实九行现场待确认
+### exc3 RAM boot 与真实九行现场
 
 在本轮 stock、und3 九行及手动恢复 gate 完成后，重新核对 exc3 SHA-256 `f555fbad411a785c6a0e5430defb16d927735637e440f45adf1b54a38a4ff23f`、完整输入 marker `aries.xnu_exception=exc3`、loader prefix 内无故意 UDF，并再次核验同一设备身份、启动完成和恢复 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1`。执行 `adb -s 433a63de reboot bootloader`，由 wrapper 确认 `MSM8960` 后，仅执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-exc3.img`，Sending/Booting 均 OKAY。日志 `out/boot-probe/exception-v3-round-exc3-fastboot.log`，dispatch 摘要 `out/boot-probe/exception-v3-round-exc3-dispatch.json`；累计约 37 次 RAM boot。
 
-**当前只确认 ABOOT 接受 exc3，实际九行 type/PC/LR/CPSR/FSR/FAR/R0/R1/R2 待用户抄录，不提前确认仍为同一 panic 或把 `0/1` 模型预测当成真机实参。** 不自动重启、不重发镜像；记录完整后由用户手动恢复 Android，恢复后另核验身份/新 boot ID。
+该阶段只确认 ABOOT 接受 exc3，随后实际九行另记下文；没有用模型预测填写缺失字段。 不自动重启、不重发镜像；记录完整后由用户手动恢复 Android，恢复后另核验身份/新 boot ID。
+
+
+### exc3 真机 PANIC：timebase 分子/分母确为 0/1
+
+用户按字段顺序抄录 `80026D80,800DE88B,800000B3,NA,NA,80399293,00000000,00000001`，再独立补充类型 `panic`。完整现场：
+
+```text
+PANIC
+PC: 80026D80
+LR: 800DE88B
+CPSR: 800000B3
+FSR: N/A
+FAR: N/A
+R0: 80399293
+R1: 00000000
+R2: 00000001
+```
+
+固定源 Mach-O SHA-256 `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46` 的 `0x800de886`（`48 f7 7b fa`）仍精确对应 `_panic=0x80026d80` 与 caller LR `800de88b`；`0x800de87a..0x800de882` 将 R0 准备为 `0x80399293`，其错误字符串是 `rtclock timebase_callback: invalid constant %ld / %ld`。`0x800de884` 将输入首字保存在 sl 的值移入 R1，R2 保留输入次字。因此本轮已经取得真实 numerator=`0`、denominator=`1`，不再只有模型预测。原始两条用户回复和结构化字段在 `out/boot-probe/exception-v3-round-exc3-observation.json`。
+
+该结果与本轮同版 null-tree 模型一致，确认当前路径缺少有效 timebase 分子；不证明已确定 Aries 计时源、helper 已返回、完整 arm_init 或硬件时钟适配成功。真实实参只归属于 exc3；不把它倒填成 exc2 当时已显示的字段。后续先离线核对 PE/ADT 初始化与实际计数器读取契约，不写入仅能通过 guard 的任意频率。
+
+已请用户长按电源手动恢复 Android；身份、新 boot ID 与启动完成待核验。不自动重启、不再发起候选，累计仍约 37 次 RAM boot。
