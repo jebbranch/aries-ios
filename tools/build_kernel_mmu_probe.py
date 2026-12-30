@@ -9,6 +9,7 @@ import struct
 import subprocess
 
 import dgt_clock_provider as dgt
+import vm_bootstrap as vm
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_LITTLE_ENDIAN, Cs
 
@@ -137,7 +138,10 @@ def console_input_marker(
     exception_registers: bool = False,
     generic_timer_probe: bool = False,
     dgt_clock_provider: bool = False,
+    vm_bootstrap: bool = False,
 ) -> str:
+    if vm_bootstrap:
+        return vm.MARKER
     if dgt_clock_provider:
         return dgt.MARKER
     if generic_timer_probe:
@@ -410,7 +414,10 @@ def build(
     exception_registers: bool = False,
     generic_timer_probe: bool = False,
     dgt_clock_provider: bool = False,
+    vm_bootstrap: bool = False,
 ) -> tuple[bytes, dict]:
+    if vm_bootstrap and not dgt_clock_provider:
+        raise ValueError("VM bootstrap requires --dgt-clock-provider")
     if dgt_clock_provider:
         if not (console and exception_report and exception_registers):
             raise ValueError("DGT provider requires --xnu-console, --xnu-exception-report and --exception-registers")
@@ -462,9 +469,26 @@ def build(
     )
     dgt_page = None
     if dgt_clock_provider:
-        dgt_page = assemble(clang, {}, dgt.SOURCE, section=dgt.SECTION)
+        dgt_page = assemble(clang, {"XNU_VM_BOOTSTRAP": 1} if vm_bootstrap else {},
+                            dgt.SOURCE, section=dgt.SECTION)
         payload, extra_patches = dgt.patch_payload(payload, dgt_page, thumb_branch_w)
+        if vm_bootstrap:
+            for item in extra_patches:
+                if item["vm_address"] == 0x800D6424:
+                    item["kind"] = "validate original helper and microtime, restore registers/flags, replay MOVW/MOVT and continue at 0x800d642c"
         patches = (*patches, *extra_patches)
+    vm_page = None
+    if vm_bootstrap:
+        vm_page = assemble(clang, {}, vm.SOURCE, section=vm.SECTION)
+        payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
+        patches = (*patches, *extra_patches)
+    clock_manifest = dgt.manifest(dgt_page) if dgt_page is not None else None
+    if vm_bootstrap:
+        clock_manifest.update({
+            "marker": vm.MARKER,
+            "continues_after_helper_validation": True,
+            "success_scope": "intermediate STATE=6/READS=3 at helper validation; later VM code may call clockread again",
+        })
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -532,6 +556,8 @@ def build(
                 definitions["XNU_GENERIC_TIMER_PROBE"] = 1
             if dgt_clock_provider:
                 definitions["XNU_DGT_PROVIDER"] = 1
+            if vm_bootstrap:
+                definitions["XNU_VM_BOOTSTRAP"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -592,6 +618,13 @@ def build(
                 "two original mach_absolute_time calls, original timebase helper return and microtime consumer; "
                 "one 21-line success/failure report before parser or timer interrupts"
             )
+        if vm_bootstrap:
+            screen_lines = [f"{label}: <raw hex32>" for label, _ in vm.STATE_FIELDS]
+            screen_meaning = (
+                "original timebase helper/consumer checks then original boot-input and VM initialization; "
+                "retain execution only for the two reserved shim pages; verify final page-table and clock "
+                "state in one concentrated report before later platform/timer initialization"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -604,6 +637,7 @@ def build(
                     "exception_registers": exception_registers,
                     "generic_timer_probe": generic_timer_probe,
                     "dgt_clock_provider": dgt_clock_provider,
+                    "vm_bootstrap": vm_bootstrap,
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -654,6 +688,7 @@ def build(
             exception_registers,
             generic_timer_probe,
             dgt_clock_provider,
+            vm_bootstrap,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -668,6 +703,7 @@ def build(
         exception_registers,
         generic_timer_probe,
         dgt_clock_provider,
+        vm_bootstrap,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -712,7 +748,8 @@ def build(
             "exception_registers": exception_registers,
             "generic_timer_probe": generic_timer_probe,
             "generic_timer_probe_expected": timer_expected,
-            "dgt_clock_provider": dgt.manifest(dgt_page) if dgt_page is not None else None,
+            "dgt_clock_provider": clock_manifest,
+            "vm_bootstrap": vm.manifest(vm_page) if vm_page is not None else None,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -768,6 +805,10 @@ def main() -> None:
         "--dgt-clock-provider", action="store_true",
         help="bounded CPU0 DGT provider, original timebase helper and consumer report; requires register rows",
     )
+    parser.add_argument(
+        "--vm-bootstrap", action="store_true",
+        help="continue the checked DGT provider through bounded VM initialization; requires --dgt-clock-provider",
+    )
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -783,6 +824,7 @@ def main() -> None:
             exception_registers=args.exception_registers,
             generic_timer_probe=args.generic_timer_probe,
             dgt_clock_provider=args.dgt_clock_provider,
+            vm_bootstrap=args.vm_bootstrap,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

@@ -145,4 +145,4 @@ READS:    00000003
 
 用户随后表示设备正在重启。仅使用绑定 serial 的普通只读 ADB 核验恢复：`aries/MI 2S`、两种 serial `433a63de`、新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、`sys.boot_completed=1`、原 kernel `3.4.113-perf-gd0a163f` 与完整 cmdline。证据 `out/boot-probe/dgt1-round-recovery-android.json`；这是用户手动恢复，不是候选自行返回。没有重发候选，累计仍约 41 次 RAM boot。
 
-下一功能步以已验证 provider 为基础，离线一次梳理 `0x800d6424` 之后的启动输入、追加页保留和 clock 接口依赖，再推进 `arm_init` 到下一稳定边界。原 decrementer `+0x74/+0x78` 和 `CNTV_CTL/CNTKCTL` enable 尚未替换，不能直接移除终点 hook 后进入正常中断初始化；继续采用完整功能步和集中报告。
+下一功能步已形成独立 [vm1 候选](aries-xnu-vm-bootstrap.md)：保留本页 dgt1 模式，透明续行原参数解析与早期 VM 初始化，到 `0x800d8710` 集中验收双页 ROX、实际映射、内存状态与 callback；目前尚无 vm1 真机结论。原 decrementer `+0x74/+0x78` 和 `CNTV_CTL/CNTKCTL` enable 尚未替换，不能直接移除该新终点进入正常中断初始化。

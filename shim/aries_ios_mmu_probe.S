@@ -771,6 +771,17 @@ console_line4:
         .org    0xE50
         ldr.w   pc, [pc, #0]
         .word   0x813f4400
+#ifdef XNU_VM_BOOTSTRAP
+        .org    0xE60
+        ldr.w   pc, [pc, #0]
+        .word   0x813f5000
+        .org    0xE70
+        ldr.w   pc, [pc, #0]
+        .word   0x813f5100
+        .org    0xE80
+        ldr.w   pc, [pc, #0]
+        .word   0x813f5400
+#endif
         .arm
 #endif
 #ifdef ARM_INIT_PROGRESS

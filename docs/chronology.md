@@ -62,3 +62,11 @@
 
 - **dgt1 真机功能闭环通过**：用户完整照片 21 行为 `DGT1=00000000 / STATE=00000006 / STATUS=00000001 / ENABLE=00000001 / DIV=00000003 / RAW A=00000017 / RAW B=000003E4 / RAW LA=0000001C / RAW LB=000003E9 / TICK AL=00000038 / AH=00000000 / BL=00000F6C / BH=00000000 / SEC D=019BFCC0 / USEC D=0000001B / NS N=000003E8 / NS D=0000001B / TIME S=00000000 / TIME US=00000097 / RETURN=800D6424 / READS=00000003`。全部满足上机前冻结判据；STATUS bit2=0，raw 差 973、tick 差 3892=973×4，微秒值为十进制 151。确认受限 DGT 配置/计数/CPUData/u64 单位、原 helper 真实返回与微秒消费者闭环；第三样本逆算由 STATE6/error0 证明内部通过，原始第三样本未显示。候选 SHA 与上述本轮 dispatch 不变。照片本地 `out/boot-probe/dgt1-round-screen.png` SHA-256 `c77fda50cb0a26da030175a359d2457b21d12de0a795b88246553ef5cc6b7300`，转录/算术核对 `dgt1-round-observation.json`。独立频率、长期单调性、FIQ/中断/decrementer、SMP/睡眠及完整 arm_init 仍未验证。详见 [dgt1 专题](aries-xnu-dgt-provider.md)。
 - **dgt1 用户手动恢复已核验**：用户告知设备正在重启后，root 仅以绑定 serial 的普通只读 ADB 核验 `aries/MI 2S`、两种 serial `433a63de`、新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、`sys.boot_completed=1`、原内核 `3.4.113-perf-gd0a163f` 及完整原 cmdline。证据 `out/boot-probe/dgt1-round-recovery-android.json`；这是用户手动恢复，不是候选自行返回。未重发镜像、未提权、无分区写命令，累计仍约 **41 次 RAM boot**。
+
+## vm1 · 原参数解析与早期 VM 初始化候选
+
+- 用户授权连续 RAM-only 推进、可直接启动并拍摄屏幕，涉及 userland 写入前再确认；仍保留本地提交，不推送。设备红线不变。
+- 候选 marker `aries.xnu_vm=vm1`，SHA-256 `28187ca17a2ae21929e1f7c9c201c0417f2fe2a909f6a2618142ece27b07a70b`，27,863,040 字节。透明续行 dgt helper 验收与原空输入 parser，预建并保留双追加页 ROX，到 `800D8710` 集中检查实际页表、映射、内存和 clockread；此点早于后续 timer enable。实现与冻结 21 行判据见 [vm1 专题](aries-xnu-vm-bootstrap.md)。
+- 上机前全量 103 项测试无 skip 通过；语法、交叉编译、无 relocation/反汇编与固定固件审计通过。15 项产物保留/ID/padding/确定性检查全过，旧 dgt1 模式复建逐字节不变。
+- 最终 SHA 原路径主机重放 372,433 条指令，到报告入口 `813F5A00`，`VM1=0/STATE=8`、两页 PTE=`853F4612/853F5612`、AVAIL=`85445000`，其余字段全符；原 `7FC0` 将高向量 PTE 保护为 `84004612`。双页无运行时写入，精确五次 DGT 写与两次既有显示刷新，未触达禁止 timer/平台入口。主机 CP14/15、PAR、IT workaround 和 MMU/cache 限制均记于专题与审计输出，不当作硬件通过。
+- **本条为准备记录，尚无 vm1 设备操作或真机结论，累计仍约 41 次 RAM boot。** 最后已核验 Android boot ID 仍属于上一 dgt1 轮，不借作本轮 stock gate。

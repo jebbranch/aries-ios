@@ -70,6 +70,7 @@
 - [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md) — 固定启动输入重放与六处直接 panic 条件
 - [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md) — timebase 频率契约与 Aries 计时源边界
 - [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
+- [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
 - [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
 
 **支撑审计与参考**
@@ -126,7 +127,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：dgt1 已完成 DGT 配置、实际计数变化、raw32/u64 与 ×4 逻辑单位、CPUData 回调、原版 timebase helper 返回和微秒消费者的真机闭环，用户手动恢复 Android 也已核验。接下来以已验证 provider 继续推进 `arm_init`：离线一次梳理 `800D6424` 后的 boot-input/ADT、追加页保留与 clock 接口依赖，配套实现后到下一稳定功能边界集中验收。原 decrementer 和 timer enable 尚未适配，不能直接放行正常中断初始化；不默认追加逐函数打点轮。完整证据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)。
+2. **下一步主线**：dgt1 已完成受限时钟功能闭环。其后的原参数解析、VM 保护与追加页保留已合成独立 [vm1 候选](docs/aries-xnu-vm-bootstrap.md)，到 `800D8710` 一次集中验收；当前先做最终离线验收，再按已授权的 RAM-only 流程启动。原 decrementer 和 timer enable 尚未适配，终点早于其调用；不追加逐函数打点轮。dgt1 既有结论见 [专题](docs/aries-xnu-dgt-provider.md)。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -153,6 +154,6 @@
 
 **本轮现场**：dgt1 在同轮 stock 对照后仅 RAM boot 一次，用户照片全部 21 行通过：`DGT1=0/STATE=6`，raw 差 973、逻辑 tick 差 3892（×4），原 helper 返回 `800D6424`，微秒输出 151、回调三次。用户手动恢复后的新 boot ID `c89e7a21-af41-47c2-af29-3b7aeca73e32`、身份、原 kernel/cmdline 和启动完成已核验。累计约 41 次 RAM boot。
 
-**下一步**：把已验证 provider 用于后续 `arm_init` 适配，先离线收敛启动输入/ADT、代码页保留和 clock 依赖，到下一稳定功能边界再集中验收；完整中断接口尚需实现。
+**进行中**：[vm1](docs/aries-xnu-vm-bootstrap.md) 沿用已验证 provider，透明续行原参数解析与内联 VM 初始化，将且仅将两追加页保留为 ROX，到 `800D8710` 检查真实页表、内存边界和 callback 后集中报告。实现与判据已落地，尚无 vm1 真机结果。完整中断接口及 `arm_init` 后段仍需适配。
 
 逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 41 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

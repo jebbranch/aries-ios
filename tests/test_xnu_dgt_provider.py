@@ -285,6 +285,39 @@ class DgtProviderTests(unittest.TestCase):
                 self.assertEqual(self.word(uc, "helper_return"), 0x800D6424)
                 self.assertEqual(calls, [0x800DEA24])
 
+    def test_vm_continuation_restores_call_site_before_replaying_mov_pair(self):
+        page = assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1}, SOURCE,
+                        section=b".text.aries_xnu_dgt")
+        uc, calls = self.finish_context(1, 2, 27000080)
+        uc.mem_write(CODE, page)
+        preserved = (UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                     UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
+                     UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_R9,
+                     UC_ARM_REG_R10, UC_ARM_REG_R11, UC_ARM_REG_R12,
+                     UC_ARM_REG_LR, UC_ARM_REG_SP)
+        for index, register in enumerate(preserved[:-1]):
+            uc.reg_write(register, 0x12340000 + index * 0x10204)
+        original = tuple(uc.reg_read(register) for register in preserved)
+        uc.reg_write(UC_ARM_REG_CPSR, 0x68000193)
+        self.assertEqual(self.invoke(uc, CODE + 0x400,
+                                     extra_stops=(0x800D642C,)), 0x800D642C)
+        self.assertEqual(self.word(uc, "stage"), 6)
+        self.assertEqual(self.word(uc, "error"), 0)
+        self.assertEqual(calls, [0x800DEA24])
+        self.assertEqual(tuple(uc.reg_read(register) for register in preserved), original)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 0x002BCB0A)
+        self.assertEqual(uc.reg_read(UC_ARM_REG_CPSR), 0x680001B3)
+
+    def test_vm_continuation_never_resumes_after_failed_consumer(self):
+        page = assemble(self.clang, {"XNU_VM_BOOTSTRAP": 1}, SOURCE,
+                        section=b".text.aries_xnu_dgt")
+        uc, _ = self.finish_context(1, 0, 27000028)
+        uc.mem_write(CODE, page)
+        self.assertEqual(self.invoke(uc, CODE + 0x400,
+                                     extra_stops=(0x800D642C,)), REPORT)
+        self.assertEqual(self.word(uc, "stage"), 5)
+        self.assertEqual(self.word(uc, "error"), 12)
+
     def test_finish_rejects_bad_helper_or_inconsistent_consumer_without_success(self):
         cases = (
             # Wrong original helper units, invalid usec/count, too much

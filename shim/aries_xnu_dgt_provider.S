@@ -175,6 +175,12 @@ dgt_bad_units:
 
         .org 0x400
 dgt_helper_return:
+#ifdef XNU_VM_BOOTSTRAP
+        @ The VM candidate continues with the exact original call-site state.
+        push    {r0-r12, lr}
+        mrs     r0, cpsr
+        push    {r0, r1}
+#endif
         cpsid   aif
         load32  r4, DATA
         mov     r0, #5
@@ -232,7 +238,19 @@ dgt_helper_return:
         bhs     dgt_bad_consumer
         mov     r0, #6
         str     r0, [r4]              @ Success, before original parser/timer enables.
+#ifdef XNU_VM_BOOTSTRAP
+        pop     {r0, r1}
+        @ Snapshot was taken in A32/SVC; restore its masks before interworking.
+        msr     cpsr_cxsf, r0
+        pop     {r0-r12, lr}
+        @ Replay the full displaced MOVW/MOVT pair, leaving flags unchanged.
+        movw    r0, #0xcb0a
+        movt    r0, #0x002b
+        ldr     pc, [pc, #-4]
+        .word   0x800d642d
+#else
         b       dgt_report
+#endif
 dgt_bad_conversion:
         mov     r0, #11
         b       dgt_fail
