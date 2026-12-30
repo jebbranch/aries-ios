@@ -4,21 +4,21 @@
 
 当前优先路线是 **iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 SHIM/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 作为 ARM/Qualcomm 源码参考。第一阶段只求 RAM-only 启动最小 kernel/init；这不代表 iOS 10 用户态已兼容。路线证据见 [docs/prior-ports.md](docs/prior-ports.md)。
 
-已完成 iOS 10.3.4 kernelcache 结构/入口审计、ARMv7/Krait 工具链 smoke compile、v0 boot image 工具，以及 stock、链入 Android zImage、relocated staging 与 iOS kernelcache 入口/页表探针。入口 v3 证明 A32 入口和初始页表检查执行；26,099,712 字节 kernel section 已在该 carrier 上运行到 marker。MMU v1 两轮和 v2 一轮均未产生 status。修正 v2 回调回跳地址后，MMU v3 以 SHA-256 `6eb4e3679d5582af2a072618d845ff88c529ed84052562477830c05dc5161115` 在 `433a63de` 上生成 `aries.xnu=mm1`；同一 kernel boot ID `ee9c3f08-738d-4263-8da8-a2e7c86604d9` 随后达到 Android `sys.boot_completed=1`。这证明到达并通过 post-MMU 五项描述符检查后安全返回 stock zImage；不证明被跳过的 cache/c15 路径、Thumb `arm_init` 或正常 XNU 初始化。所有操作均为 RAM-only，没有写分区；IPSW/kernelcache 不进入 Git/artifact。
+## 文档入口
 
-机身显示已取得同一 ABOOT 的 scanout 布局和 stock 对照图案阳性结果。XNU console v1 到达 post-MMU 绘图阶段；v2 到达 guarded Thumb `arm_init` 入口；v3 第五行证明首个平台相关调用返回并到达 `0x800d61ae`。随后审计发现 v3 跳板将 `movt r0,#0x2f` 错复现为 `#0x2f00`，且恢复 APSR 后的填充会改写 N/Z；第五行在这些指令之前，不能证明 hook 续行。v4 修复 replay 并在 `0x800d63e2` 加入 CPU/TTBR 检查点；两次候选启动都显示 `ARM STATE`，但没有后续可见输出，且尚无 panic 报告。画面不证明 v4 已续行到 `0x800d63ea`。详见 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
-
-机身显示已取得首次真机阳性结果：本机 ABOOT 的 `0x89100000` / 720×1280 RGB888 / stride 2160 路径，配合明确的 MDP/DSI 刷新，在独立 stock 对照中显示黑白图案并由用户确认；该 stock-only checker 随后完整启动 Android。**这只验证 pre-Linux 绘制/刷新；XNU console v1–v4 先后到达 post-MMU、Thumb `arm_init`、平台调用返回、CPU-data/TTBR 保存阶段。v4 阶段画面在其跳板续行前生成。** 见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md) 和 [docs/aries-xnu-console.md](docs/aries-xnu-console.md)；同版本 Linux Image/配置/符号提取见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)。
-
-异常自报已推进到真实路径：und1 的固定 CPSR 判据仍因 FIQ mask 差 `0x40` 未通过；und2 通过全部六行冻结判据（PRE/CPSR 均 `80000193`、PC `84000574` / LR `84000578`、FSR/FAR N/A）。本轮 stock 对照及 und2 后手动恢复身份已核验，随后无注入 exc2 报告 **PANIC / PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3` / FSR、FAR N/A**。同版 BL 与 LR 精确对应，caller 为 `0x800de7d0` helper 的 `rtclock timebase_callback: invalid constant %ld / %ld` 失败分支；实际分子/分母尚未捕获。用户手动恢复后的新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、设备身份及启动完成已核验，累计约 34 次 RAM boot。45 项离线测试和本轮完整证据见 [停机自报判据](docs/aries-xnu-exception.md)。这验证真实软件 panic 的捕获，不代表 timebase helper 返回、完整 arm_init、板级初始化或用户态成功；纯 HANG 仍无独立 watchdog。
-
-**工作守则（必读）**：[AGENTS.md](AGENTS.md) —— 设备红线、提交纪律、构建→验证→开机流程、补丁纪律、仪器坑、已验证事实。
+| 想知道什么 | 看哪里 |
+|---|---|
+| 现在在哪、下一步做什么 | 本页 [当前状态](#当前状态) |
+| 逐轮执行记录（镜像 SHA-256、boot ID、RAM boot 计数、恢复核验） | [docs/chronology.md](docs/chronology.md) |
+| 工作守则（设备红线、提交纪律、构建→验证→开机、补丁纪律、仪器坑、结论级事实） | [AGENTS.md](AGENTS.md) |
+| 某专题的证据链、判据与未验证边界 | [目录](#目录) 中的 `docs/` 专题文档 |
+| 已确认的设备事实 | 本页 [已确认的设备事实](#已确认的设备事实) |
 
 ## 路线决策
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；后续 exc2 证明其沿用的 hook 已续行并进入 timebase helper 的 panic 分支，helper 返回和 boot-argument parser 仍未验证。
+  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 证明其沿用的 hook 已续行并进入 timebase helper 的 panic 分支（exc3 确认实参 `0/1`）；helper 返回和 boot-argument parser 仍未验证。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -46,30 +46,50 @@
 |---|---|---|
 | P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
 | P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
-| P2 | iOS kernelcache early entry | exc2 已越过 v4 续行并捕获 timebase helper 的真实 panic；helper 返回、完整 arm_init 和后续板级初始化尚未验证 |
+| P2 | iOS kernelcache early entry | exc3 在真实路径确认 timebase 实参 `0/1` 并触发 `0x800de7d0` helper 的 invalid constant panic；helper 返回、完整 arm_init 与后续板级初始化尚未验证 |
 | P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
 | P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
 
 ## 目录
 
-- [AGENTS.md](AGENTS.md) — 工作守则入口（红线、流程、踩坑、已验证事实）
+**守则与记录**
+
+- [AGENTS.md](AGENTS.md) — 工作守则：红线、流程、踩坑、结论级已验证事实
+- [docs/chronology.md](docs/chronology.md) — 逐轮执行记录（唯一编年：镜像 SHA、boot ID、RAM boot 计数、恢复核验）
+- [README.md](README.md) — 本页：项目总览、文档入口、当前状态、设备事实
+
+**主线专题（按证据链顺序）**
+
+- [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM 正对照与 A32 链式探针记录
+- [docs/aries-staging-probe.md](docs/aries-staging-probe.md) — relocated staging probe
+- [docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md) — iOS 入口与初始页表检查点
+- [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md) — post-MMU 检查点 v1–v3 证据与边界
+- [docs/aries-aboot-display.md](docs/aries-aboot-display.md) — 同 ABOOT 静态审计与 stock 命令屏对照
+- [docs/aries-xnu-console.md](docs/aries-xnu-console.md) — post-MMU console v1–v4 检查点、replay 修正与边界
+- [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md) — 异常自报、冻结判据与 exc2/exc3 真实 panic
+- [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md) — 固定启动输入重放与六处直接 panic 条件
+- [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md) — timebase 频率契约与 Aries 计时源边界
+- [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
+
+**支撑审计与参考**
+
 - [docs/aries-hardware.md](docs/aries-hardware.md) — Mi 2S / MSM8960 板级参考与移植限制
-- [docs/aries-p15-audit.md](docs/aries-p15-audit.md) — exact ARM/Thumb p15 register census and path limits
-- [docs/aries-display-probe.md](docs/aries-display-probe.md) — on-device display probe and the unverified ABOOT framebuffer gate
-- [docs/aries-display-handoff.md](docs/aries-display-handoff.md) — installed Linux extraction, live command-panel evidence and ABOOT refresh gate
-- [docs/aries-aboot-display.md](docs/aries-aboot-display.md) — installed ABOOT display audit and visually verified stock command-panel control
-- [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md) — early-stop capture, injected UDF gate, mappings and panic coverage
-- [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md) — pinned null-tree/timebase replay and six later direct panic conditions
-- [docs/aries-xnu-console.md](docs/aries-xnu-console.md) — offline XNU command-panel text candidate, mapping assumptions, `arm_init` hook and device gate
-- [docs/display-notes.md](docs/display-notes.md) — display path comparison with the Aries shim and Marble XNU
-- [docs/aries-uart-notes.md](docs/aries-uart-notes.md) — Mi-Two schematic / GSBI7 / headset UART candidate and Mi 2S validation limits
-- [docs/aries-ram-probe.md](docs/aries-ram-probe.md) — RAM boot 正对照与 A32 链式探针记录
+- [docs/aries-p15-audit.md](docs/aries-p15-audit.md) — 全内核 ARM/Thumb p15 普查与路径分类
+- [docs/aries-kernel-entry.md](docs/aries-kernel-entry.md) — iPhone 5 kernel 入口/布局静态审计
+- [docs/aries-display-probe.md](docs/aries-display-probe.md) — on-device display probe 与未验证的 ABOOT framebuffer 门
+- [docs/aries-display-handoff.md](docs/aries-display-handoff.md) — installed Linux 提取、命令屏证据与 ABOOT 刷新门
+- [docs/aries-uart-notes.md](docs/aries-uart-notes.md) — Mi-Two 原理图 / GSBI7 / 耳机 UART 候选与验证限制
 - [docs/iphone5-kernelcache.md](docs/iphone5-kernelcache.md) — iPhone 5 iOS 10.3.4 kernelcache 静态审计
 - [docs/kernel-baseline.md](docs/kernel-baseline.md) — XNU 源码基线与 ARMv7k 限制
 - [docs/prior-ports.md](docs/prior-ports.md) — 参考移植案例与路线
-- `tools/` — 离线审计、v0 打包、RAM 探针、机身显示阶段探针、XNU console candidate builder 与 ADB/fastboot 只读脚本
+- [docs/display-notes.md](docs/display-notes.md) — Aries 与 Marble 显示路径对比
+- [docs/git-sha256-migration.md](docs/git-sha256-migration.md) — Git SHA-256 迁移记录
+
+**代码与本地数据**
+
+- `tools/` — 离线审计、v0 打包、RAM 探针、阶段探针、镜像构建与 ADB/fastboot 只读脚本（清单见 [AGENTS.md](AGENTS.md) §6）
 - `tests/` — 单测与 ARMv7 最小 C 探针
-- `shim/` — chain/staging、iOS entry/table、post-MMU 与条件式机身显示诊断汇编
+- `shim/` — chain/staging、iOS entry/table、post-MMU、exception 与条件式显示诊断汇编
 - `firmware/`、`third_party/`、`out/` — 本地数据（gitignored，不入库）
 
 ## 已确认的设备事实
@@ -104,10 +124,9 @@
 
 ## 当前可继续的工作
 
-1. 设备读取和诊断固定使用 `adb -s 433a63de`；若转回网络 ADB，先核实设备 serial 仍为 `433a63de`。
-2. 进入 fastboot 后先核对序列号 `433a63de`；只读查询可用 `tools/fastboot-aries-getvar.sh`，目标不在 fastboot 时脚本会拒绝执行。
-3. und2 六行真机自测通过，exc2 已捕获 timebase constant 校验失败的真实 panic。新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，本轮已通过 stock 并启动 und3，已确认九行冻结自测与手动恢复核验，exc3 已取得真实 `0/1` 输入，接下来离线核对 clock/ADT 修复，再处理 clock/ADT 初始化；不逐调用添加屏幕停点。最近已核验的 Android 手动恢复 boot ID 为 `a21d112b-a9aa-4830-9864-7e2f7da824bb`，离线准备阶段未操作设备，当前上机轮进度见下方「当前状态」。候选 SHA 与冻结判据见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)。
-4. ARMv7 链式探针和正对照均已离线审计，并以 `fastboot -s 433a63de boot` 临时启动通过；探针运行后观察到 `/proc/cmdline` 标记、Linux `3.4.113-perf-gd0a163f` 和 Android `sys.boot_completed=1`。离线正对照、镜像摘要和真机结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)。无串口/ADB 枚举本身不算入口成功证据。
+1. **设备操作**：固定 `adb -s 433a63de` / `fastboot -s 433a63de`，进 fastboot 先核对 product=`MSM8960`；只允许 RAM-only `fastboot boot`，禁止写分区；若转回网络 ADB 先核实 serial 仍为 `433a63de`。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
+2. **下一步主线**：exc3 已确认真实 timebase 实参 `0/1`，但同机 ABOOT 跳入 kernel 前会关闭并清理 DGT，installed Linux 也未启用 `CONFIG_ARM_ARCH_TIMER`。先离线核对 PE/ADT 初始化、clock 输入契约与真实计时源（[docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)、[docs/aries-timer-handoff.md](docs/aries-timer-handoff.md)、[docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md)），再设计下一轮候选；不写入仅能通过 guard 的任意频率，不逐调用添加屏幕停点。
+3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
 
@@ -117,20 +136,18 @@
 - `tools/aries_bootimg.py` 按 aries 的 2 KiB page、`0x80200000` base 和 ramdisk offset 构造/检查旧式 Android boot image v0；它只验证容器布局，不证明 kernel payload 可执行。
 - Marble 的 `mkpayload.py`、`mkadt.py`、`mkimage.sh` 和 boot/sweep 脚本没有复制；它们的 ARM64、SM7475、默认序列号和设备映射与 Aries 不符。
 
-截至 v3 已读取设备属性、查询 fastboot 变量，并只读复制 boot 分区作为正对照；逐轮结果见 [docs/aries-ram-probe.md](docs/aries-ram-probe.md)、[docs/aries-xnu-entry-probe.md](docs/aries-xnu-entry-probe.md) 和 [docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)。没有执行 flash 或 erase。RAM 启动的 Android 会按正常行为挂载并写自己的文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，当时列表只有一台 fastboot 设备；之后所有设备操作都显式核对并绑定 `433a63de`。
+所有设备操作均为 RAM-only，没有执行过 flash 或 erase；RAM 启动的 Android 会按正常行为挂载并写自己的文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，之后所有设备操作都显式核对并绑定 `433a63de`。逐轮结果统一见 [docs/chronology.md](docs/chronology.md)。
 
 ## 当前状态
 
-und3/exc3 上机轮 stock 正对照已通过：新 boot ID `39bb36fb-c322-49c8-b330-809ed5f3113b`、`aries` / 两种 serial `433a63de` 及 `sys.boot_completed=1` 已核验。随后 und3 已经相同 serial/product guard RAM boot，Sending/Booting OKAY；累计约 36 次 RAM boot。用户实际九行已全部符合冻结判据，und3 自测通过；手动恢复后的身份、新 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1` 和启动完成也已核验。随后 exc3 经相同 serial/product guard RAM boot，Sending/Booting OKAY；当前累计约 37 次 RAM boot，实际 PANIC 九行已确认 timebase 实参 R1/R2=`0/1`；用户手动恢复后新 boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`、身份与启动完成均已核验，见 [本轮记录](docs/aries-xnu-exception.md)。
+**阶段：P2 早期入口。** 已达成：
 
-当前 **P2 已在无注入 exc2 上定位 timebase constant 校验失败，并由 exc3 取得真实实参 `0/1`**：PC `80026D80`、caller LR `800DE88B`、CPSR `800000B3`、FSR/FAR N/A。同版 `0x800de886` 的 Thumb BL 与 LR 精确对应，错误字符串为 `rtclock timebase_callback: invalid constant %ld / %ld`。exc3 另显示 R0 `80399293`、R1 `00000000`、R2 `00000001`，与同版实参布局对应。这证明 exc2 沿用的 v4 hook 已续行并执行 `0x800d6420` 调用，进入 `0x800de7d0` helper；尚未证明 helper 返回、boot-argument parser 或完整 `arm_init`。原 v4 两次仅见 ARM STATE 的历史边界保留在 [console 记录](docs/aries-xnu-console.md)。
+- kernelcache：iPhone 5 iOS 10.3.4 A32 入口、初始页表、post-MMU 五项描述符检查（`mm1`）在真机执行并安全返回 stock Android（[docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)）。
+- 显示：同 ABOOT 的 `0x89100000` / 720×1280 RGB888 路径在 stock 对照中真机可见；console v1–v4 均出画，v4 到达 `0x800d63e2` CPU/TTBR renderer（画面在续行前生成）（[docs/aries-aboot-display.md](docs/aries-aboot-display.md)、[docs/aries-xnu-console.md](docs/aries-xnu-console.md)）。
+- 异常自报：und2 六行 / und3 九行冻结自测通过；无注入 exc2/exc3 在真实路径捕获同一 timebase constant 校验失败 panic（PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3`，FSR/FAR N/A），exc3 实测原始 `R0/R1/R2=80399293/0/1`（[docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)）。
 
-此前 exc2 轮先通过 stock 对照，再通过 und2 的六行冻结自测：PRE/CPSR 均 `80000193`、PC `84000574`、EXC LR `84000578`、FSR/FAR N/A。随后用户手动恢复 Android 并核验身份/新 boot ID，再启动无注入 exc2。取得 panic 后，用户手动恢复到 Android；最新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`aries` / `433a63de` 及 `sys.boot_completed=1` 均已核验。累计约 34 次 RAM boot；本轮没有写分区或提权。六行现场与恢复证据见 [exception 记录](docs/aries-xnu-exception.md)。
+**边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并冻结九行判据；und3 九行真机自测与手动恢复核验通过，exc3 已确认真实 timebase 实参 `0/1`，手动恢复后的身份和启动完成也已核验**。60 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。本轮 stock 正对照、und3 自测与手动恢复核验已通过，exc3 实际九行已完整取得，分子/分母确为 `0/1`；下一步离线核对 PE/ADT 与真实计数器契约。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
+**下一步**：离线核对 clock/ADT 与真实计时源契约（见上「当前可继续的工作」第 2 条），再设计下一轮候选。
 
-调用点静态准备分母 1、从 `0x80456aa4` 读取分子，exc3 已实测对应实参 `0/1`。新增可重放的 [启动输入审计](docs/aries-xnu-boot-inputs.md) 确认零 DeviceTree 在同版离线模型中留下零频率，以 `0/1` 触发同一 panic；另列出后续六处直接 panic 条件。CFG 保留条件路径、IT 续行和未解析出口，不进入 callees；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。离线准备阶段未新增 RAM boot；当前上机轮计数以上方最新记录为准。
-
-本地仓库已按授权迁为 SHA-256，原有成果已 fast-forward push；旧 `.git`、完整 74 提交归档及 ID 映射已保留，见 [迁移记录](docs/git-sha256-migration.md)。
-
-此前 staging/MMU/入口结果见 [内存与入口审计](docs/aries-kernel-entry.md)、[staging 探针](docs/aries-staging-probe.md) 和 [MMU 探针](docs/aries-xnu-mmu-probe.md)；一次性用户授权的 `/proc/iomem` 只读采集属于历史操作，不构成本轮提权授权。UART 仍有本机实装、触点与电平门槛，见 [UART 记录](docs/aries-uart-notes.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 37 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

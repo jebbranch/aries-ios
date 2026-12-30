@@ -1,7 +1,10 @@
 # aries / iOS-on-Mi 2S —— 工作守则
 
-> 新会话第一入口：先读本文件与 [README.md](README.md)；当前状态见 README「当前状态」。
-> 逐轮执行记录（镜像 SHA-256、boot ID、RAM boot 计数、恢复核验）统一在 [docs/chronology.md](docs/chronology.md)（原 §5 的逐轮记录已迁出）。本文件只留操作守则、踩坑与结论级事实，不再堆历史。
+> 新会话第一入口，先读本文件与 [README.md](README.md)。入口分工：
+> - **现在在哪、下一步做什么** → [README.md「当前状态」](README.md#当前状态)
+> - **逐轮执行记录**（镜像 SHA-256、boot ID、RAM boot 计数、恢复核验；原 §5 已迁出）→ [docs/chronology.md](docs/chronology.md)
+> - **专题证据链与判据边界** → [README.md「目录」](README.md#目录)；本文件 §5 每行也带对应专题链接
+> - **本文件**只留操作守则、踩坑与结论级事实，不再堆历史记录。
 
 ## 判断纪律（独立判断，禁止附和）
 
