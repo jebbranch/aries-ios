@@ -149,6 +149,14 @@ exception_capture:
         str     r2, [r9, #52]
         str     r3, [r9, #56]
 #endif
+#ifdef XNU_PANIC_LOG
+        @ The native panic arguments are now captured and the one-shot record
+        @ is locked. The optional fixed-format logger preserves all GPRs and
+        @ CPSR, then returns to this same nine-line diagnostic report.
+        mov     r0, sp
+        load32  r12, 0x813f4000
+        blx     r12
+#endif
 
         @ The vector page becomes read-only later in arm_init. Copy writable
         @ formatting templates into the last active framebuffer page instead.

@@ -132,3 +132,21 @@ aries/msm8960/MI 2S、三种serial433a63de、原kernel/完整cmdline与boot_comp
 - 照片21行 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段为 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，与冻结判据自洽。新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`；完整转录与采样时间边界见[irq3专题](aries-xnu-board-clock-irq3.md)。本轮SGI12/13可见值由A0变F0，14/15两次均00；仍不证明RAZ/WI、安全归属或可放行，不改变guard。真实deadline/IRQ未进入验收。
 - 照片SHA `6efa7bd031ba784725586fde64e19c678ee7b8e83f0ba0b95a9bd1ba53265f0c`，照片与observation仅放out。用户手动重启后，交接会话普通只读ADB核验新boot ID `a46619c3-7297-4dc6-b432-dabc08fb6a0d`，aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline与boot_completed=1全部匹配；`irq3-round-recovery-android.json`为手动恢复证据，不是候选自行返回。
 - 无自动重发/重启、无提权或分区写、未push。累计仍约49次。下一步离线核查SGI14/15访问契约，并独立推进原XNU自然日志可达性；三条ARIES状态仍不算自然启动日志。
+
+## plg1离线冻结：真实panic文本经原formatter到屏幕sink的软件闭环通过
+
+基线 `d8f62f8` 后，独立实现 `aries.xnu_log=plg1`，回到exc3已真机捕获的
+timebase invalid constant panic，不放宽irq3的GIC guard。
+候选SHA-256 `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，
+stock SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+
+153项测试、脚本语法、Krait交叉编译/汇编与无relocation检查通过；
+独立产物检查27项及确定性复建通过，stock kernel/padding/ramdisk/header预期字段保持。
+最终镜像原helper合成0/1重放22项通过，原panic实参/formatter/sink123字节/
+完整可见像素/原九行报告和限定显示写均符合冻结判据；仪器两种负向验证通过。
+初始DATA映射为privileged RW、可执行section，并未走VM的最终页级权限设置；manifest已修正。
+
+这是主机软件验证，不是完整arm_init或面板/IRQ证据；
+原PANIC九行及下方原文本和完成标签须独立真机验收，详见[plg1专题](aries-xnu-panic-log.md)。
+本条尚未dispatch，累计仍约49次RAM boot；最近手动恢复boot ID
+`a46619c3-7297-4dc6-b432-dabc08fb6a0d`。没有重复irq3，没有提权/分区写/推送。

@@ -92,6 +92,7 @@ MARKERS = tuple(
 CONSOLE_MARKERS = MARKERS + (b"aries.xnu=map",)
 CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
 BOARD_CLOCK_MARKER = "aries.xnu_clock=irq3"
+PANIC_LOG_MARKER = "aries.xnu_log=plg1"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
@@ -143,7 +144,10 @@ def console_input_marker(
     dgt_clock_provider: bool = False,
     vm_bootstrap: bool = False,
     board_clock: bool = False,
+    panic_log: bool = False,
 ) -> str:
+    if panic_log:
+        return PANIC_LOG_MARKER
     if board_clock:
         return BOARD_CLOCK_MARKER
     if vm_bootstrap:
@@ -428,7 +432,14 @@ def build(
     dgt_clock_provider: bool = False,
     vm_bootstrap: bool = False,
     board_clock: bool = False,
+    panic_log: bool = False,
 ) -> tuple[bytes, dict]:
+    if panic_log:
+        if not (console and exception_report and exception_registers):
+            raise ValueError("panic log requires --xnu-console, --xnu-exception-report and --exception-registers")
+        if any((board_clock, vm_bootstrap, dgt_clock_provider, generic_timer_probe,
+                exception_self_test, arm_init_progress, arm_init_cpu_state)):
+            raise ValueError("panic log cannot combine with another diagnostic/progress mode")
     if board_clock and not vm_bootstrap:
         raise ValueError("board clock requires --vm-bootstrap")
     if vm_bootstrap and not dgt_clock_provider:
@@ -475,7 +486,8 @@ def build(
         exception_page = assemble(
             clang, {**({"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {}),
                     **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
-                    **({"XNU_BOARD_CLOCK": 1} if board_clock else {})},
+                    **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
+                    **({"XNU_PANIC_LOG": 1} if panic_log else {})},
             EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
     payload, patches = patch_flat(
@@ -504,7 +516,24 @@ def build(
         vm_page = assemble(clang, vm_defs, vm.SOURCE, section=vm.SECTION)
         payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
         patches = (*patches, *extra_patches)
-    board_manifest = log_manifest = None
+    board_manifest = log_manifest = panic_log_manifest = None
+    if panic_log:
+        import panic_log as plog
+        plog.validate_source(payload)
+        control_page = assemble(clang, {}, plog.SOURCE, section=plog.SECTION)
+        log_page = assemble(clang, {"XNU_PANIC_LOG": 1}, elog.SOURCE, section=elog.SECTION)
+        if len(payload) != plog.VA - (VIRT_BASE + PAGE):
+            raise ValueError("panic log control must follow the pinned flat image")
+        payload, log_patches = elog.patch_sink(payload)
+        payload += control_page + bytes(elog.VA - (plog.VA + PAGE)) + log_page + bytes(0x2000)
+        patches = (*patches, *log_patches)
+        panic_log_manifest = plog.manifest(control_page)
+        log_manifest = elog.manifest(log_page)
+        log_manifest.update({"init_clear_bytes": "0x2a2000",
+                             "data_permissions": "initial 1 MiB section 0x85310402; privileged RW, executable (XN=0); no final per-page protection",
+                             "preserved_framebuffer_scratch_page": ["0x902a2000", "0x902a3000"],
+                             "not_validated": ["real panel output in this candidate", "complete printf wrapper",
+                                               "general panic varargs", "normal boot transcript or scrolling"]})
     if board_clock:
         import board_irq as irq
         timer_page = assemble(clang, {"BOARD_TIMER_FAILURE_ADDRESS": irq.TIMER_FAILURE},
@@ -684,6 +713,13 @@ def build(
                 "original CPU0 callback installation and bounded two-event IRQ17 test; "
                 "early conslog sink is replaced by a line-buffered screen transcript"
             )
+        if panic_log:
+            screen_lines = ["Nine-line original panic report, with captured XNU panic text below"]
+            screen_meaning = (
+                "the original empty-input timebase helper reaches its unchanged 0/1 panic; "
+                "the fixed original format and captured register arguments pass through __doprnt_log "
+                "and the screen sink, then the original nine-line report halts; no GIC/DGT/VM continuation"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -750,6 +786,7 @@ def build(
             dgt_clock_provider,
             vm_bootstrap,
             board_clock,
+            panic_log,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -766,6 +803,7 @@ def build(
         dgt_clock_provider,
         vm_bootstrap,
         board_clock,
+        panic_log,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -814,6 +852,7 @@ def build(
             "vm_bootstrap": vm_manifest,
             "board_clock": board_manifest,
             "early_log": log_manifest,
+            "panic_log": panic_log_manifest,
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -875,6 +914,8 @@ def main() -> None:
     )
     parser.add_argument("--board-clock", action="store_true",
                         help="CPU0 DGT decrementer/IRQ and early log candidate; requires --vm-bootstrap")
+    parser.add_argument("--panic-log", action="store_true",
+                        help="render the captured fixed timebase panic through original __doprnt_log; requires register rows")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -892,6 +933,7 @@ def main() -> None:
             dgt_clock_provider=args.dgt_clock_provider,
             vm_bootstrap=args.vm_bootstrap,
             board_clock=args.board_clock,
+            panic_log=args.panic_log,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)
