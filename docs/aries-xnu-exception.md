@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，用户正在手动恢复 Android；exc2 未启动**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 33 次 RAM boot，异常候选已发起 2 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2 已通过六行真机冻结自测，手动恢复 Android 后身份及启动完成已核验；exc2 待启动**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 33 次 RAM boot，异常候选已发起 2 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -144,7 +144,7 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。
 
 
-## und2 续接轮：六行冻结自测通过，等待手动恢复
+## und2 续接轮：六行冻结自测通过，手动恢复已核验
 
 从上一会话的 fastboot 状态续接，原第二版候选尚未启动。再次完成 45 项单测、Python/shell 语法、Krait 交叉编译、同版 kernelcache 审计、两份镜像 inspect 和三个输入/候选 SHA 核对；独立离线复核确认 und2 的 MRS/STR/UDF 地址、PRE 与 SPSR 的独立来源及 exc2 无注入，与冻结判据一致。没有修改候选字节。
 
@@ -172,3 +172,6 @@ FAR: N/A
 **und2 全部六行满足上机前冻结判据，自测通过。** PRE 与异常 SPSR 来自独立路径，实测逐位相等；这验证本次故意 A32 UDF 的捕获/显示，不追溯修改 und1 固定全值判据未通过的结论，也不判定 F 位受控原因。原始抄录和补充确认保存在 `out/boot-probe/exception-v2-resume-und2-observation.json`。
 
 用户随后确认“正在重启，稍等”。当前只等待手动恢复后的 `433a63de` / `aries`、新 boot ID 及 `sys.boot_completed=1`；**exc2 未启动**。这次手动恢复不计为新的 RAM boot，也不作为候选返回 Android 的证据。
+
+
+随后仅用 `adb -s 433a63de` 核验手动恢复：设备 `aries`，两种 serial 均 `433a63de`，boot ID `33188156-bdb6-49f8-8af5-3f7072edd472`，`sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`，cmdline 含设备 serial。证据 `out/boot-probe/exception-v2-resume-und2-recovery.json`；这是用户手动恢复，**不是 und2 自行返回 Android**。至此满足本轮从 und2 转入无注入 exc2 的设备门槛，仍保留上文真实故障验收与 HANG 覆盖边界。
