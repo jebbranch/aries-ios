@@ -157,6 +157,8 @@ fastboot -s 433a63de boot <out.img>
 
 - **prl2 入口诊断边界**：E CPSR=60000193/MPIDR=FFFFFFFF/STAGE=2/E MAGIC=32474944，按冻结判读确认本轮controller首CPSR guard因F=0拒绝，MPIDR未读、printf未调用。VM报告仍0/8/800D8710，入口诊断完成但printf功能未通过；手动恢复已核验。不倒填prl1 raw现场，不据此推断SCR/NMFI、FIQ路由或安全性；先审查调用契约，不直接放宽guard。见[prl2专题](docs/aries-xnu-printf-entry.md)。
 
+- **F前提与SCTLR采样边界**：原preempt helper的I=1快返回不测试F，但shim共享写与原FIQ链仍无完整异步契约，不能放宽guard。最终像最后SCTLR写是保留bit27的读改写，既有84000520 raw尚无真机采样；prl3仅保存该既有读取并显示26行，无新增CP访问，不由NMFI位推断SCR/FIQ安全性或倒填历史现场。见[prl3专题](docs/aries-xnu-printf-sctlr.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）

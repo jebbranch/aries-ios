@@ -9,10 +9,18 @@
         .equ CODE, 0x813f7000
         .equ VM, 0x902a2000
         .equ STATE, 0x813fa040
-#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+#if defined(XNU_PRINTF_SCTLR_DIAGNOSTICS) && !defined(XNU_PRINTF_ENTRY_DIAGNOSTICS)
+#error XNU_PRINTF_SCTLR_DIAGNOSTICS requires XNU_PRINTF_ENTRY_DIAGNOSTICS
+#endif
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        .equ REPORT_LINES, 26
+        .equ TEMPLATES, 0xb00
+#elif defined(XNU_PRINTF_ENTRY_DIAGNOSTICS)
         .equ REPORT_LINES, 24
+        .equ TEMPLATES, 0xc00
 #else
         .equ REPORT_LINES, 20
+        .equ TEMPLATES, 0xc00
 #endif
         .macro load32 reg, value
         movw    \reg, #:lower16:\value
@@ -36,7 +44,7 @@ printf_report:
         bne     1b
         mov     r0, #1
         str     r0, [r4]              @ PASS only after all independent guards.
-2:      load32  r6, CODE + 0xc00
+2:      load32  r6, CODE + TEMPLATES
         load32  r7, VM + 0x100
         mov     r0, #(REPORT_LINES * 8) @ Fixed 32-byte report lines.
 3:      ldr     r1, [r6], #4
@@ -102,9 +110,11 @@ printf_report_halt:
         .ascii "00000000               "
         .byte 0
         .endm
-        .org 0xc00
+        .org TEMPLATES
         line "PASS:   "
-#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        line "PRL3:   "
+#elif defined(XNU_PRINTF_ENTRY_DIAGNOSTICS)
         line "PRL2:   "
 #else
         line "PRL1:   "
@@ -134,6 +144,10 @@ printf_report_halt:
         line "STAGE:  "
         line "E MAGIC:"
 #endif
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        line "SCTLR:  "
+        line "S MAGIC:"
+#endif
         .org 0xf00
         .word VM+0xc0, STATE+8, STATE+0x28, STATE+0x30, STATE+0x34
         .word STATE+0x38, STATE+0x3c, STATE+0x78, STATE+0xc, STATE+0x2c
@@ -141,6 +155,9 @@ printf_report_halt:
         .word STATE+0x5c, STATE+0x60, STATE+4, STATE, STATE+0x6c
 #ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
         .word VM+0xc4, VM+0xc8, VM+0xcc, VM+0xd0
+#endif
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        .word VM+0xd4, VM+0xd8
 #endif
         .org 0xf80
         .word 0x31525050, CODE, VM, STATE, REPORT_LINES, 112, 24, 0x900

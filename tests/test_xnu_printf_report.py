@@ -2,7 +2,9 @@
 from pathlib import Path
 import hashlib
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 
 try:
@@ -33,6 +35,11 @@ class PrintfReportTests(unittest.TestCase):
             compiler, {"XNU_PRINTF_ENTRY_DIAGNOSTICS": 1}, report.SOURCE,
             section=report.SECTION,
         )
+        cls.sctlr_page = assemble(
+            compiler, {"XNU_PRINTF_ENTRY_DIAGNOSTICS": 1,
+                       "XNU_PRINTF_SCTLR_DIAGNOSTICS": 1}, report.SOURCE,
+            section=report.SECTION,
+        )
         cls.high = assemble(compiler, {"XNU_DGT_PROVIDER": 1, "XNU_EXCEPTION_REGISTERS": 1,
                                       "XNU_PRINTF_LOG": 1}, EXCEPTION_SOURCE,
                             section=b".text.aries_xnu_exception")
@@ -46,13 +53,15 @@ class PrintfReportTests(unittest.TestCase):
         cls.hold = next(i.address for i in insns if i.mnemonic == "mov" and i.op_str == "r3, #0x1000000")
 
     def machine(self, changed=None, verdict_only=False, entry_diagnostics=False,
-                diagnostics=None):
+                diagnostics=None, sctlr_diagnostics=False, sctlr=None):
         uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         for a, n in ((report.VA, 0x1000), (report.STATE & ~0xFFF, 0x2000),
                      (0x90000000, 0x2A3000), (0xFFFF0000, 0x1000),
                      (0x05100000, 0x1000), (0x04700000, 0x1000)):
             uc.mem_map(a, n)
-        uc.mem_write(report.VA, self.diagnostic_page if entry_diagnostics else self.page)
+        page = (self.sctlr_page if sctlr_diagnostics else
+                self.diagnostic_page if entry_diagnostics else self.page)
+        uc.mem_write(report.VA, page)
         uc.mem_write(0xFFFF0000, self.diagnostic_high if entry_diagnostics else self.high)
         uc.mem_write(0x90000000, bytes([0x5A])*0x2A3000)
         for a, v in report.GUARDS:
@@ -60,6 +69,8 @@ class PrintfReportTests(unittest.TestCase):
         uc.mem_write(report.VM+0x68, struct.pack("<I", 0x800D8710))
         if diagnostics is not None:
             uc.mem_write(report.VM+0xC4, struct.pack("<4I", *diagnostics))
+        if sctlr is not None:
+            uc.mem_write(report.VM+0xD4, struct.pack("<2I", *sctlr))
         if changed:
             uc.mem_write(changed[0], struct.pack("<I", changed[1]))
         uc.reg_write(UC_ARM_REG_CPSR, 0x60000193)
@@ -96,6 +107,8 @@ class PrintfReportTests(unittest.TestCase):
     def test_default_page_is_identical_and_diagnostics_extend_only_report_rows(self):
         self.assertEqual(hashlib.sha256(self.page).hexdigest(),
                          "d2cebe3e6977073758e90d02aed19ff2b120e88ea4d4a8ce229c5b634c2cf458")
+        self.assertEqual(hashlib.sha256(self.diagnostic_page).hexdigest(),
+                         "fade46135093bb8033ad477b29ab6c126447c2b9dad7e208f240b565ea063e30")
         self.assertIs(report.fields(), report.FIELDS)
         self.assertIs(report.fields(True), report.FIELDS24)
         self.assertEqual(report.FIELDS24[:1], report.FIELDS[:1])
@@ -124,17 +137,67 @@ class PrintfReportTests(unittest.TestCase):
             with self.subTest(offset=off), self.assertRaises(ValueError):
                 report.manifest(bytes(bad), entry_diagnostics=True)
 
+    def test_sctlr_manifest_relocates_templates_and_keeps_all_guards(self):
+        self.assertIs(report.fields(True, True), report.FIELDS26)
+        self.assertEqual(report.FIELDS26[:1], report.FIELDS24[:1])
+        self.assertEqual(report.FIELDS26[1], ("PRL3", report.STATE+8, 4))
+        self.assertEqual(report.FIELDS26[2:24], report.FIELDS24[2:])
+        self.assertEqual(self.sctlr_page[0xA00:0xAE0], self.page[0xA00:0xAE0])
+        self.assertEqual(self.sctlr_page[0xF00:0xF60], self.diagnostic_page[0xF00:0xF60])
+        meta = report.manifest(self.sctlr_page, True, True)
+        self.assertEqual(len(meta["fields"]), 26)
+        self.assertEqual(len(meta["success_guards"]), 28)
+        self.assertEqual(meta["fields"][24:], [
+            {"label": "SCTLR", "address": hex(report.VM+0xD4), "expected": None},
+            {"label": "S MAGIC", "address": hex(report.VM+0xD8), "expected": "0x334c5443"},
+        ])
+        self.assertEqual(report.FIRST_Y+25*report.LINE_HEIGHT, 712)
+        self.assertLessEqual(report.FIRST_Y+25*report.LINE_HEIGHT+16, 1280)
+        self.assertLessEqual(0x100+len(report.FIELDS26)*32, 0x8D8)
+        for char in set(report.LABEL+"".join(label for label, _, _ in report.FIELDS26)+":0123456789ABCDEF")-{" "}:
+            self.assertGreater(self.diagnostic_high[0x800+ord(char)-32], 0, f"missing report glyph: {char}")
+        for off in (0xB00, 0xB00+24*32, 0xB00+25*32, 0xF60, 0xF64, 0xF80):
+            bad = bytearray(self.sctlr_page)
+            bad[off] ^= 1
+            with self.subTest(offset=off), self.assertRaises(ValueError):
+                report.manifest(bytes(bad), True, True)
+        for page, entry, sctlr in (
+            (self.page, True, True), (self.diagnostic_page, True, True),
+            (self.sctlr_page, False, False), (self.sctlr_page, True, False),
+        ):
+            with self.subTest(entry=entry, sctlr=sctlr), self.assertRaises(ValueError):
+                report.manifest(page, entry, sctlr)
+
+    def test_sctlr_diagnostics_require_entry_diagnostics(self):
+        with self.assertRaisesRegex(ValueError, "SCTLR diagnostics require entry diagnostics"):
+            report.fields(sctlr_diagnostics=True)
+        with self.assertRaisesRegex(ValueError, "SCTLR diagnostics require entry diagnostics"):
+            report.manifest(self.sctlr_page, sctlr_diagnostics=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run([
+                clang_path(), "-target", "armv7-none-eabi", "-mcpu=krait", "-marm",
+                "-DXNU_PRINTF_SCTLR_DIAGNOSTICS=1", "-c", str(report.SOURCE),
+                "-o", str(Path(temporary)/"report.o"),
+            ], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("XNU_PRINTF_SCTLR_DIAGNOSTICS requires XNU_PRINTF_ENTRY_DIAGNOSTICS",
+                      result.stderr)
+
     def test_each_success_guard_can_fail_and_disabled_controller_cannot_pass(self):
-        for enabled in (False, True):
+        for enabled, sctlr in ((False, False), (True, False), (True, True)):
             for a, v in report.GUARDS:
-                with self.subTest(address=hex(a), entry_diagnostics=enabled):
+                with self.subTest(address=hex(a), entry_diagnostics=enabled,
+                                  sctlr_diagnostics=sctlr):
                     uc, writes = self.machine((a, v ^ 1), verdict_only=True,
-                                              entry_diagnostics=enabled)
+                                              entry_diagnostics=enabled,
+                                              sctlr_diagnostics=sctlr)
                     uc.emu_start(report.VA, 0, count=10000)
                     self.assertEqual(struct.unpack("<I", uc.mem_read(report.VM+0xC0, 4))[0], 0)
                     self.assertFalse(any(a in (0x0510000C, 0x04700090) for a, _, _ in writes))
-            with self.subTest(disabled_controller=True, entry_diagnostics=enabled):
+            with self.subTest(disabled_controller=True, entry_diagnostics=enabled,
+                              sctlr_diagnostics=sctlr):
                 uc, _ = self.machine(verdict_only=True, entry_diagnostics=enabled,
+                                     sctlr_diagnostics=sctlr,
                                      diagnostics=(0x600001D3, 0, 4, 0x32474944))
                 uc.mem_write(report.STATE, bytes(0x80))
                 uc.emu_start(report.VA, 0, count=10000)
@@ -174,6 +237,34 @@ class PrintfReportTests(unittest.TestCase):
                 self.assertEqual(writes, [(0x0510000C, 4, 1), (0x04700090, 4, 1)])
                 actual_fields = [(label, a, struct.unpack("<I", uc.mem_read(a, 4))[0])
                                  for label, a, _ in report.FIELDS24]
+                self.assert_rendered_rows(uc, actual_fields)
+
+    def test_sctlr_renderer_reports_raw_values_without_changing_pass(self):
+        diagnostics = (0x60000193, 0xFFFFFFFF, 2, 0x32474944)
+        for sctlr, disabled_controller in (
+            ((0x12C5387D, 0x334C5443), True),
+            ((0xFFFFFFFF, 0), False),
+        ):
+            with self.subTest(sctlr=sctlr, disabled_controller=disabled_controller):
+                uc, writes = self.machine(entry_diagnostics=True, diagnostics=diagnostics,
+                                          sctlr_diagnostics=True, sctlr=sctlr)
+                if disabled_controller:
+                    uc.mem_write(report.STATE, bytes(0x80))
+                before_logger = bytes(uc.mem_read(report.STATE & ~0xFFF, 0x2000))
+                before_body = bytes(uc.mem_read(0x90000000+32*2160, 48*2160))
+                before_gap = bytes(uc.mem_read(report.VM+0x440, 0x8D8-0x440))
+                uc.emu_start(report.VA, 0, count=3000000)
+                self.assertEqual(uc.reg_read(UC_ARM_REG_PC), self.halt)
+                self.assertEqual(struct.unpack("<I", uc.mem_read(report.VM+0xC0, 4))[0],
+                                 int(not disabled_controller))
+                self.assertEqual(bytes(uc.mem_read(report.STATE & ~0xFFF, 0x2000)), before_logger)
+                self.assertEqual(bytes(uc.mem_read(0x90000000+32*2160, 48*2160)), before_body)
+                self.assertEqual(bytes(uc.mem_read(report.VM+0x440, 0x8D8-0x440)), before_gap)
+                self.assertEqual(bytes(uc.mem_read(report.VM+0xC4, 24)),
+                                 struct.pack("<6I", *diagnostics, *sctlr))
+                self.assertEqual(writes, [(0x0510000C, 4, 1), (0x04700090, 4, 1)])
+                actual_fields = [(label, a, struct.unpack("<I", uc.mem_read(a, 4))[0])
+                                 for label, a, _ in report.FIELDS26]
                 self.assert_rendered_rows(uc, actual_fields)
 
     def assert_rendered_rows(self, uc, selected_fields):

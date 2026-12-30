@@ -16,6 +16,21 @@ class PrintfLogBuildTests(unittest.TestCase):
         options.update(overrides)
         return options
 
+    def test_sctlr_snapshot_requires_entry_diagnostics_and_keeps_a_unique_marker(self):
+        with self.assertRaisesRegex(ValueError, "SCTLR diagnostics requires"):
+            mmu.build(b"", b"", "clang", **self.options(printf_sctlr_diagnostics=True))
+        with self.assertRaisesRegex(ValueError, "entry diagnostics requires"):
+            mmu.build(b"", b"", "clang", printf_sctlr_diagnostics=True,
+                      printf_entry_diagnostics=True)
+        with self.assertRaisesRegex(ValueError, "known stock Aries RAM boot image"):
+            mmu.build(b"", b"", "clang", **self.options(
+                printf_entry_diagnostics=True, printf_sctlr_diagnostics=True))
+        self.assertIs(inspect.signature(mmu.build).parameters[
+            "printf_sctlr_diagnostics"].default, False)
+        self.assertEqual(mmu.console_input_marker(
+            False, False, True, False, True, printf_log=True,
+            printf_entry_diagnostics=True, printf_sctlr_diagnostics=True), "aries.xnu_log=prl3")
+
     def test_entry_diagnostics_require_explicit_printf_mode(self):
         with self.assertRaisesRegex(ValueError, "entry diagnostics requires"):
             mmu.build(b"", b"", "clang", printf_entry_diagnostics=True)

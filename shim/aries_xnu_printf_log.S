@@ -368,7 +368,9 @@ printf_log_entry:
 #endif
 
         .org 0xc00
-#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        .asciz "aries.xnu_log=prl3"
+#elif defined(XNU_PRINTF_ENTRY_DIAGNOSTICS)
         .asciz "aries.xnu_log=prl2"
 #else
         .asciz "aries.xnu_log=prl1"

@@ -30,6 +30,10 @@ FIELDS24 = (
     + (("E CPSR", VM+0xC4, None), ("MPIDR", VM+0xC8, None),
        ("STAGE", VM+0xCC, 4), ("E MAGIC", VM+0xD0, 0x32474944))
 )
+FIELDS26 = (
+    FIELDS24[:1] + (("PRL3", STATE+8, 4),) + FIELDS24[2:]
+    + (("SCTLR", VM+0xD4, None), ("S MAGIC", VM+0xD8, 0x334C5443))
+)
 GUARDS = (
     (STATE, 0x314C5250), (STATE+4, 0), (STATE+8, 4),
     (STATE+0xC, 1), (STATE+0x28, 1), (STATE+0x2C, 0),
@@ -44,13 +48,19 @@ GUARDS = (
 )
 
 
-def fields(entry_diagnostics: bool = False) -> tuple:
+def fields(entry_diagnostics: bool = False, sctlr_diagnostics: bool = False) -> tuple:
     """Select report rows; raw entry diagnostics do not affect success guards."""
+    if sctlr_diagnostics and not entry_diagnostics:
+        raise ValueError("SCTLR diagnostics require entry diagnostics")
+    if sctlr_diagnostics:
+        return FIELDS26
     return FIELDS24 if entry_diagnostics else FIELDS
 
 
-def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
-    selected_fields = fields(entry_diagnostics)
+def manifest(page: bytes, entry_diagnostics: bool = False,
+             sctlr_diagnostics: bool = False) -> dict:
+    selected_fields = fields(entry_diagnostics, sctlr_diagnostics)
+    template_offset = 0xB00 if sctlr_diagnostics else 0xC00
     if len(page) != 0x1000:
         raise ValueError("printf report must occupy exactly one page")
     if struct.unpack_from("<8I", page, 0xF80) != (
@@ -68,7 +78,7 @@ def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
         raise ValueError("printf report source label changed")
     for i, (label, _, _) in enumerate(selected_fields):
         expected = (label+":").ljust(8).encode("ascii") + b"00000000               \0"
-        if page[0xC00+i*32:0xC00+(i+1)*32] != expected:
+        if page[template_offset+i*32:template_offset+(i+1)*32] != expected:
             raise ValueError("printf report template changed")
     return {
         "code_va": hex(VA), "code_pa": hex(PA),

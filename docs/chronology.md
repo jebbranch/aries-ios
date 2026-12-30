@@ -351,3 +351,18 @@ VM1=0/VMSTATE=8/PC=800D8710，原controller20行其余全零，正文未显示�
 用户手动恢复新boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`，身份、原kernel/完整cmdline与
 boot_completed=1全符。累计约55次，未重复dispatch；详细24行及证据见[prl2专题](aries-xnu-printf-entry.md)。
 无提权/分区写，不push。
+
+
+## prl3 离线完成：既有 SCTLR 采样与 26 行诊断，原功能 guard 保持
+
+基线 `e2ff094` 后有界审查最终 prl2 字节：最后 SCTLR 写为 `(read & ~2) | 30003C05`，
+mask不动bit27；原FIQ若按静态初始化链进入，会在首个未审callee前切SVC并写当前栈，
+尚无支持放宽F前提的完整契约。prl3仅在既有84000520 MRC后保存r4和cookie，
+无新增CP访问，原controller指令/28个功能PASS保持，新增两行只作诊断。候选SHA
+`361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`，27,887,616字节。
+185项单测、36项最终像联合正向/四项负向和30项产物检查通过；原prl1/prl2整像字节不变。
+联合重放先独立执行七指令采样块，再恢复CPU context走原arm_init；不执行两片段之间完整prefix，
+不模拟NMFI对F位的硬件写限制。26行冻结判读、布局和全部边界见[prl3专题](aries-xnu-printf-sctlr.md)。
+尚无设备操作或dispatch，累计仍约55次，最近恢复boot ID仍引用prl2归档
+`58cb60cc-64fe-44e6-94bf-940fba7097e4`，未在本步live重采。
+下一轮先同轮stock56，再仅一次候选57；全部提交本地，不push。

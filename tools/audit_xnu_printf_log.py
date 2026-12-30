@@ -54,9 +54,23 @@ EXPECTED_DGT_WRITES = (
     (0x0200A024, MASK32), (0x0200A02C, 1),
 )
 EXPECTED_DISPLAY_WRITES = ((0x0510000C, 1), (0x04700090, 1))
+SCTLR_SAMPLE_PC = 0x84000520
+SCTLR_SAMPLE_END = 0x8400053C
+SCTLR_SAMPLE_MAILBOX = vm.DATA + 0xD4
+SCTLR_SAMPLE_COOKIE = 0x334C5443
+# Existing MRC followed by the exact two stores emitted by prl3. No additional
+# CP access is admitted by this prelude, and the original first TST is excluded.
+SCTLR_SAMPLE_BYTES = bytes.fromhex(
+    "104f11ee d46002e3 2a6049e3 004086e5 437405e3 4c7343e3 047086e5"
+)
+SCTLR_CHECKS = (
+    "sctlr_prelude_exact_instructions", "sctlr_prelude_exact_two_writes",
+    "sctlr_prelude_context_restored", "sctlr_snapshot_survives",
+    "sctlr_snapshot_no_later_writes", "sctlr_report_26_rows_independent_pixels",
+)
 
 
-def audit(macho, image, manifest, fault=None):
+def audit(macho, image, manifest, fault=None, sctlr_model_input=None):
     flat, metadata = flatten(macho, EXPECTED_SOURCE_SHA256)
     result = {
         "source_sha256": metadata["source_sha256"],
@@ -74,10 +88,10 @@ def audit(macho, image, manifest, fault=None):
     }
     if manifest is None:
         raise ValueError("an image replay requires its JSON manifest")
-    return replay(flat, image, manifest, result, fault)
+    return replay(flat, image, manifest, result, fault, sctlr_model_input)
 
 
-def replay(flat, image, manifest, result, fault=None):
+def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None):
     from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_MODE_THUMB,
                          UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
                          UC_HOOK_MEM_INVALID, UC_QUERY_MODE)
@@ -87,8 +101,16 @@ def replay(flat, image, manifest, result, fault=None):
     if manifest["image_sha256"] != image_sha:
         raise ValueError("image SHA-256 differs from its manifest")
     inspected = boot.inspect(image)
-    entry_diagnostics = manifest.get("console", {}).get("printf_log", {}).get("entry_diagnostics_enabled", False)
-    marker = "aries.xnu_log=prl2" if entry_diagnostics else plog.MARKER
+    printf_manifest = manifest.get("console", {}).get("printf_log", {})
+    entry_diagnostics = printf_manifest.get("entry_diagnostics_enabled", False)
+    sctlr_diagnostics = printf_manifest.get("sctlr_diagnostics_enabled", False)
+    if sctlr_diagnostics and not entry_diagnostics:
+        raise ValueError("SCTLR sampling requires the existing entry diagnostics")
+    if sctlr_model_input is not None and (not sctlr_diagnostics or
+            not isinstance(sctlr_model_input, int) or not 0 <= sctlr_model_input <= MASK32):
+        raise ValueError("SCTLR model input requires prl3 and an unsigned word")
+    marker = ("aries.xnu_log=prl3" if sctlr_diagnostics else
+              "aries.xnu_log=prl2" if entry_diagnostics else plog.MARKER)
     if marker not in inspected["cmdline"].split():
         raise ValueError("image is not the bounded printf screen candidate")
     kernel = image[boot.PAGE_SIZE:boot.PAGE_SIZE + inspected["kernel_size"]]
@@ -106,10 +128,12 @@ def replay(flat, image, manifest, result, fault=None):
         if vm_page.count(copy_bytes) != 1:
             raise ValueError("entry diagnostic copy instruction is not unique")
         diagnostic_copy_pc = vm.VA + vm_page.index(copy_bytes)
-    controller_meta = plog.manifest(control_page, entry_diagnostics=entry_diagnostics)
-    prep.manifest(report_page, entry_diagnostics=entry_diagnostics)
-    report_fields = prep.fields(entry_diagnostics)
-    result["endpoint"] = "terminal " + ("prl2" if entry_diagnostics else "prl1") + " raw report after guarded adapter printf attempt"
+    controller_meta = plog.manifest(control_page, entry_diagnostics=entry_diagnostics,
+                                    sctlr_diagnostics=sctlr_diagnostics)
+    prep.manifest(report_page, entry_diagnostics=entry_diagnostics,
+                  sctlr_diagnostics=sctlr_diagnostics)
+    report_fields = prep.fields(entry_diagnostics, sctlr_diagnostics)
+    result["endpoint"] = "terminal " + ("prl3" if sctlr_diagnostics else "prl2" if entry_diagnostics else "prl1") + " raw report after guarded adapter printf attempt"
     elog.manifest(log_page)
     hook_bytes = bytes.fromhex("dff800f0") + struct.pack("<I", elog.PUTC)
     if payload[plog.HOOK-BASE:plog.HOOK-BASE+8] != hook_bytes:
@@ -165,6 +189,8 @@ def replay(flat, image, manifest, result, fault=None):
         ("p15", "0", "c0", "c1", "2"): 0,
         ("p14", "0", "c0", "c0", "0"): 0,
     }
+    if sctlr_model_input is not None:
+        cpvalues[("p15", "0", "c1", "c0", "0")] = sctlr_model_input
     initial_cpvalues = {":".join(k): hex(v) for k, v in cpvalues.items()}
     regs = {f"r{i}": getattr(arm, f"UC_ARM_REG_R{i}") for i in range(13)}
     regs.update(sp=arm.UC_ARM_REG_SP, lr=arm.UC_ARM_REG_LR,
@@ -173,6 +199,10 @@ def replay(flat, image, manifest, result, fault=None):
     decoders = {False: Cs(CS_ARCH_ARM, CS_MODE_ARM), True: Cs(CS_ARCH_ARM, CS_MODE_THUMB)}
     cpinst, decoded = {}, {}
     candidates = [(a, a >= 0x80010000) for a in KNOWN_CP]
+    if sctlr_diagnostics:
+        if bytes(uc.mem_read(SCTLR_SAMPLE_PC, len(SCTLR_SAMPLE_BYTES))) != SCTLR_SAMPLE_BYTES:
+            raise ValueError("prl3 existing SCTLR read/store block changed")
+        candidates.append((SCTLR_SAMPLE_PC, False))
     # The new path executes original printf TPIDRPRW reads that vm1 never
     # reached. Add only that exact, already audited CP encoding from pinned
     # original Thumb code; no new system register is inferred or supplied.
@@ -208,6 +238,8 @@ def replay(flat, image, manifest, result, fault=None):
     cp_trace, calls, mmio, page_writes, delays, stops, checkpoints = [], [], [], [], [], [], []
     high_writes, unexpected_mmio = [], []
     diagnostic_copy_writes = []
+    sctlr_prelude = None
+    sctlr_later_writes = []
     transparent_snapshots = {}
     transparent_checks = []
     log_entries = {address + alias: name for name, address in LOG_ENTRIES.items()
@@ -464,6 +496,11 @@ def replay(flat, image, manifest, result, fault=None):
         raise ValueError(f"unmodeled display MMIO read {address:#x}")
 
     def write(machine, access, address, size, value, data):
+        if (sctlr_diagnostics and address < SCTLR_SAMPLE_MAILBOX + 8
+                and address + size > SCTLR_SAMPLE_MAILBOX):
+            sctlr_later_writes.append({"pc": hex(machine.reg_read(regs["pc"])),
+                                       "address": hex(address), "size": size,
+                                       "value": hex(value)})
         if address <= 0x814093C0 < address+size or address <= 0x854093C0 < address+size:
             high_writes.append({"pc": hex(machine.reg_read(regs["pc"])), "address": hex(address), "size": size, "value": hex(value)})
         if dgt.VA <= address < dgt.VA+0x6000 or dgt.PA <= address < dgt.PA+0x6000:
@@ -504,6 +541,71 @@ def replay(flat, image, manifest, result, fault=None):
     def invalid(machine, access, address, size, value, data):
         stop("unmapped memory", machine.reg_read(regs["pc"]), address=hex(address), size=size, access=access)
         return False
+
+    if sctlr_diagnostics:
+        # The existing replay begins after the real prefix sampling point. Run
+        # only its unchanged MRC and new stores in this same instance, before
+        # installing the arm_init hooks. Never prefill either mailbox word.
+        # This bounded synthetic prelude is not a replay of the A32/MMU boot.
+        before = snapshot()
+        before_pc = uc.reg_read(regs["pc"])
+        context = uc.context_save()
+        sampled_value = cpvalues[("p15", "0", "c1", "c0", "0")]
+        sample_pcs, sample_writes = [], []
+        mailbox_before = list(struct.unpack("<2I", uc.mem_read(SCTLR_SAMPLE_MAILBOX, 8)))
+
+        def sample_code(machine, address, size, data):
+            expected_pc = SCTLR_SAMPLE_PC + len(sample_pcs)*4
+            if address != expected_pc or address >= SCTLR_SAMPLE_END or size != 4:
+                raise ValueError(f"unexpected SCTLR prelude instruction at {address:#x}")
+            sample_pcs.append(address)
+            if address == SCTLR_SAMPLE_PC:
+                item = cpinst[address]
+                if item.mnemonic != "mrc" or item.op_str != "p15, #0, r4, c1, c0, #0":
+                    raise ValueError("SCTLR prelude CP whitelist changed")
+                machine.reg_write(regs["r4"], sampled_value)
+
+        def sample_write(machine, access, address, size, value, data):
+            sample_writes.append({"pc": machine.reg_read(regs["pc"]),
+                                  "address": address, "size": size, "value": value})
+
+        hooks = [uc.hook_add(UC_HOOK_CODE, sample_code),
+                 uc.hook_add(UC_HOOK_MEM_WRITE, sample_write)]
+        try:
+            uc.emu_start(SCTLR_SAMPLE_PC, SCTLR_SAMPLE_END, count=8)
+            sample_end_pc = uc.reg_read(regs["pc"])
+        finally:
+            for hook in hooks:
+                uc.hook_del(hook)
+            uc.context_restore(context)
+        expected_writes = [
+            {"pc": SCTLR_SAMPLE_PC+12, "address": SCTLR_SAMPLE_MAILBOX,
+             "size": 4, "value": sampled_value},
+            {"pc": SCTLR_SAMPLE_PC+24, "address": SCTLR_SAMPLE_MAILBOX+4,
+             "size": 4, "value": SCTLR_SAMPLE_COOKIE},
+        ]
+        sctlr_prelude = {
+            "scope": "Separate seven-instruction prefix block in the same UC instance, followed by the original arm_init replay; not a complete pre-MMU/A32 boot replay.",
+            "model_input": "SCTLR is supplied by the existing synthetic CP15 model, not measured on Krait; NMFI does not change Unicorn F-write semantics.",
+            "start_pc": hex(SCTLR_SAMPLE_PC), "end_pc": hex(SCTLR_SAMPLE_END),
+            "original_bytes": SCTLR_SAMPLE_BYTES.hex(),
+            "cp_accesses": [{"pc": hex(SCTLR_SAMPLE_PC),
+                             "instruction": "mrc p15, #0, r4, c1, c0, #0",
+                             "value": hex(sampled_value)}],
+            "sampled_sctlr": hex(sampled_value), "sampled_nmfi_bit27": (sampled_value >> 27) & 1,
+            "mailbox_before": [hex(v) for v in mailbox_before],
+            "executed_pcs": [hex(pc) for pc in sample_pcs],
+            "writes": [{**v, "pc": hex(v["pc"]), "address": hex(v["address"]),
+                        "value": hex(v["value"])} for v in sample_writes],
+            "exact_instructions": sample_pcs == list(range(SCTLR_SAMPLE_PC, SCTLR_SAMPLE_END, 4))
+                                  and sample_end_pc == SCTLR_SAMPLE_END,
+            "exact_two_writes": sample_writes == expected_writes,
+            "startup_context_restored": snapshot() == before and uc.reg_read(regs["pc"]) == before_pc,
+        }
+        if not all(sctlr_prelude[k] for k in ("exact_instructions", "exact_two_writes", "startup_context_restored")):
+            raise ValueError("SCTLR sampling prelude did not preserve its exact bounded contract")
+        result["start"] = "separate prefix sampling prelude 0x84000520..0x8400053c, then original Thumb arm_init 0x800d6151"
+        result["limitations"].append("Only the existing SCTLR MRC and its two diagnostic stores are replayed before arm_init, with startup CPU context restored; preceding A32 entry and intervening prefix execution are not replayed.")
 
     uc.hook_add(UC_HOOK_CODE, code)
     uc.hook_add(UC_HOOK_MEM_READ, timer_read, begin=0x02000000, end=0x020FFFFF)
@@ -628,6 +730,25 @@ def replay(flat, image, manifest, result, fault=None):
         "all_modeled_timer_samples_consumed": all(not queue for queue in queues.values()),
         "no_later_platform_timer_or_panic": not result["forbidden_entries_executed"] and not counts[0x800D8714] and not counts[0x800D8786],
     }
+    if sctlr_diagnostics:
+        report_start = prep.FIRST_Y*720*3
+        report_end = (prep.FIRST_Y+(len(report_fields)-1)*prep.LINE_HEIGHT+16)*720*3
+        checks.update(
+            sctlr_prelude_exact_instructions=sctlr_prelude["exact_instructions"],
+            sctlr_prelude_exact_two_writes=sctlr_prelude["exact_two_writes"],
+            sctlr_prelude_context_restored=sctlr_prelude["startup_context_restored"],
+            sctlr_snapshot_survives=list(struct.unpack("<2I", uc.mem_read(SCTLR_SAMPLE_MAILBOX, 8)))
+                                    == [sampled_value, SCTLR_SAMPLE_COOKIE],
+            sctlr_snapshot_no_later_writes=not sctlr_later_writes,
+            sctlr_report_26_rows_independent_pixels=len(report_fields) == 26
+                and pixels[report_start:report_end] == bytes(reference[report_start:report_end]),
+        )
+        result["sctlr_sampling_prelude"] = {
+            **sctlr_prelude, "later_mailbox_writes": sctlr_later_writes,
+            "final_mailbox_words": [hex(u32(SCTLR_SAMPLE_MAILBOX+i*4)) for i in range(2)],
+            "report_rows": len(report_fields),
+            "diagnostic_only": "Neither raw SCTLR nor its cookie is added to the original 28 functional PASS guards.",
+        }
     diagnostic_values = [u32(vm.DATA+0xC4+i*4) for i in range(4)] if entry_diagnostics else None
     if entry_diagnostics:
         expected_raw = controller_snapshot["cpsr"] if controller_snapshot else None
@@ -676,6 +797,7 @@ def main():
     manifest = json.loads(manifest_path.read_text())
     positive = audit(macho, image, manifest)
     entry_diagnostics = manifest.get("console", {}).get("printf_log", {}).get("entry_diagnostics_enabled", False)
+    sctlr_diagnostics = manifest.get("console", {}).get("printf_log", {}).get("sctlr_diagnostics_enabled", False)
     faults = ["callback disabled", "controller disabled"]
     if entry_diagnostics:
         faults += ["entry F0", "entry CPU1"]
@@ -698,6 +820,10 @@ def main():
                     case["checks"]["vm_caller_complete_context_restored"] and
                     case["checks"]["display_mmio_sequence_exact"] and
                     case["checks"]["framebuffer_independent_pixel_reference"])
+    if sctlr_diagnostics:
+        for case in negatives:
+            f = case["synthetic_fault"]
+            negative_checks[f] = negative_checks[f] and all(case["checks"][k] for k in SCTLR_CHECKS)
     report = {"scope": "host-only single-instance candidate replay; negative mutations remain in memory",
               "positive": positive, "negative_cases": negatives,
               "negative_checks": negative_checks,

@@ -15,6 +15,7 @@ SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_printf_log.S"
 SECTION = b".text.aries_xnu_printf_log"
 MARKER = "aries.xnu_log=prl1"
 ENTRY_DIAGNOSTICS_MARKER = "aries.xnu_log=prl2"
+SCTLR_DIAGNOSTICS_MARKER = "aries.xnu_log=prl3"
 ENTRY_DIAGNOSTICS_COOKIE = 0x32474944
 ENTRY_DIAGNOSTICS_BYTES = 16
 ENTRY_DIAGNOSTICS_STACK_OFFSET = 80
@@ -83,7 +84,10 @@ def patch_sink(payload: bytes) -> tuple[bytes, list[dict]]:
                             "kind": "fixed printf callback replacement; original wrapper, gate and OS-log retained"}]
 
 
-def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
+def manifest(page: bytes, entry_diagnostics: bool = False,
+             sctlr_diagnostics: bool = False) -> dict:
+    if sctlr_diagnostics and not entry_diagnostics:
+        raise ValueError("SCTLR diagnostics requires entry diagnostics")
     if len(page) != 0x1000:
         raise ValueError("printf log controller must be exactly 4 KiB")
     expected = (MAGIC, VA, PA, STATE, VM_DATA, PRINTF, VERSION, HOOK,
@@ -91,7 +95,8 @@ def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
                 GATE, CONSOLE_LOCK, OSLOG_LOCK, 103, 1, 2, 0, 1, 31, 0x80, 1)
     if struct.unpack_from("<24I", page, 0xF00) != expected:
         raise ValueError("printf log ABI metadata changed")
-    marker_text = ENTRY_DIAGNOSTICS_MARKER if entry_diagnostics else MARKER
+    marker_text = (SCTLR_DIAGNOSTICS_MARKER if sctlr_diagnostics else
+                   ENTRY_DIAGNOSTICS_MARKER if entry_diagnostics else MARKER)
     marker = marker_text.encode("ascii") + b"\0"
     if page[0xC00:0xC00 + len(marker)] != marker:
         raise ValueError("printf log marker changed")

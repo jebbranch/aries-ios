@@ -95,6 +95,7 @@ BOARD_CLOCK_MARKER = "aries.xnu_clock=irq3"
 PANIC_LOG_MARKER = "aries.xnu_log=plg1"
 PRINTF_LOG_MARKER = "aries.xnu_log=prl1"
 PRINTF_ENTRY_MARKER = "aries.xnu_log=prl2"
+PRINTF_SCTLR_MARKER = "aries.xnu_log=prl3"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
@@ -149,7 +150,10 @@ def console_input_marker(
     panic_log: bool = False,
     printf_log: bool = False,
     printf_entry_diagnostics: bool = False,
+    printf_sctlr_diagnostics: bool = False,
 ) -> str:
+    if printf_sctlr_diagnostics:
+        return PRINTF_SCTLR_MARKER
     if printf_entry_diagnostics:
         return PRINTF_ENTRY_MARKER
     if printf_log:
@@ -443,10 +447,14 @@ def build(
     panic_log: bool = False,
     printf_log: bool = False,
     printf_entry_diagnostics: bool = False,
+    printf_sctlr_diagnostics: bool = False,
 ) -> tuple[bytes, dict]:
+    if printf_sctlr_diagnostics and not printf_entry_diagnostics:
+        raise ValueError("printf SCTLR diagnostics requires --printf-entry-diagnostics")
     if printf_entry_diagnostics and not printf_log:
         raise ValueError("printf entry diagnostics requires --printf-log")
-    printf_marker = PRINTF_ENTRY_MARKER if printf_entry_diagnostics else PRINTF_LOG_MARKER
+    printf_marker = (PRINTF_SCTLR_MARKER if printf_sctlr_diagnostics else
+                     PRINTF_ENTRY_MARKER if printf_entry_diagnostics else PRINTF_LOG_MARKER)
     if printf_log:
         if not (console and exception_report and exception_registers
                 and vm_bootstrap and dgt_clock_provider):
@@ -557,6 +565,8 @@ def build(
         import printf_log as prlog
         import printf_report as prep
         entry_defs = {"XNU_PRINTF_ENTRY_DIAGNOSTICS": 1} if printf_entry_diagnostics else {}
+        if printf_sctlr_diagnostics:
+            entry_defs["XNU_PRINTF_SCTLR_DIAGNOSTICS"] = 1
         control_page = assemble(clang, entry_defs, prlog.SOURCE, section=prlog.SECTION)
         report_page = assemble(clang, entry_defs, prep.SOURCE, section=prep.SECTION)
         log_page = assemble(clang, {"XNU_PRINTF_LOG": 1}, elog.SOURCE, section=elog.SECTION)
@@ -567,13 +577,21 @@ def build(
         payload, log_patches = prlog.patch_sink(payload)
         payload += control_page + report_page + log_page + bytes(0x3000)
         patches = (*patches, *log_patches)
-        printf_log_manifest = prlog.manifest(control_page, entry_diagnostics=printf_entry_diagnostics)
+        printf_log_manifest = prlog.manifest(control_page, entry_diagnostics=printf_entry_diagnostics,
+                                             sctlr_diagnostics=printf_sctlr_diagnostics)
         printf_log_manifest.update({
-            "report": prep.manifest(report_page, entry_diagnostics=printf_entry_diagnostics),
+            "report": prep.manifest(report_page, entry_diagnostics=printf_entry_diagnostics,
+                                     sctlr_diagnostics=printf_sctlr_diagnostics),
             **({"entry_diagnostics_enabled": True, "entry_diagnostic_mailbox_va": "0x902a20c4",
                 "entry_diagnostic_words": ["raw CPSR", "raw MPIDR or ffffffff if unread",
                                             "early stage 0=not entered,2=CPSR reject,3=CPU reject,4=guards passed",
                                             "cookie 32474944"]} if printf_entry_diagnostics else {}),
+            **({"sctlr_diagnostics_enabled": True,
+                "sctlr_snapshot": {"existing_read_runtime_pc": "0x84000520",
+                                   "mailbox_va": "0x902a20d4", "cookie_va": "0x902a20d8",
+                                   "cookie": "0x334c5443", "new_cp_accesses": 0,
+                                   "scope": "raw value from existing post-MMU read, not controller entry"}}
+               if printf_sctlr_diagnostics else {}),
             "code_rox_va": ["0x813f4000", "0x813fa000"],
             "data_rwnx_va": ["0x813fa000", "0x813fc000"],
             "reserved_end_pa": "0x853fc000",
@@ -717,6 +735,8 @@ def build(
                 definitions["XNU_EXCEPTION_SELF_TEST"] = 1
             if exception_registers:
                 definitions["XNU_EXCEPTION_REGISTERS"] = 1
+            if printf_sctlr_diagnostics:
+                definitions["XNU_PRINTF_SCTLR_DIAGNOSTICS"] = 1
             if generic_timer_probe:
                 definitions["XNU_GENERIC_TIMER_PROBE"] = 1
             if dgt_clock_provider:
@@ -884,6 +904,7 @@ def build(
             panic_log,
             printf_log,
             printf_entry_diagnostics,
+            printf_sctlr_diagnostics,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -903,6 +924,7 @@ def build(
         panic_log,
         printf_log,
         printf_entry_diagnostics,
+        printf_sctlr_diagnostics,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -1020,6 +1042,8 @@ def main() -> None:
                         help="after fixed-input VM checks, actively call original _printf with a literal and halt; requires VM/DGT and register rows")
     parser.add_argument("--printf-entry-diagnostics", action="store_true",
                         help="record raw controller entry and early rejection on its private stack; requires --printf-log")
+    parser.add_argument("--printf-sctlr-diagnostics", action="store_true",
+                        help="save the existing post-MMU SCTLR read without a new CP access; requires --printf-entry-diagnostics")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -1040,6 +1064,7 @@ def main() -> None:
             panic_log=args.panic_log,
             printf_log=args.printf_log,
             printf_entry_diagnostics=args.printf_entry_diagnostics,
+            printf_sctlr_diagnostics=args.printf_sctlr_diagnostics,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

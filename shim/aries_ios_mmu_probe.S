@@ -337,6 +337,14 @@ mmu_checkpoint:
         @ Standalone handlers set their own SP on entry. Require high vectors,
         @ A32 exceptions, LE data and the pinned TEX-remap interpretation.
         mrc     p15, 0, r4, c1, c0, 0
+#ifdef XNU_PRINTF_SCTLR_DIAGNOSTICS
+        @ Preserve this existing post-MMU read; no new CP access or flags.
+        @ r6/r7 are dead here and reloaded by the original PRRR checks.
+        load32  r6, 0x902a20d4
+        str     r4, [r6]
+        load32  r7, 0x334c5443
+        str     r7, [r6, #4]
+#endif
         tst     r4, #0x42000000         @ TE | EE must both be clear.
         bne     fail_map
         tst     r4, #0x2000            @ V: high vectors.
