@@ -99,3 +99,16 @@ Python/bash语法、Krait C交叉编译/Mach-O V7、汇编反汇编/无relocatio
 硬件FIQ投递/屏蔽语义、长期异步安全、SMP、原FIQ后续链、printf、完整arm_init、IRQ和用户态仍未验证。
 
 本节为上机前冻结版本；本轮设备记录待追加，不倒改判据。
+
+## 同轮stock正对照通过
+
+实现/冻结判据提交 `266bc24` 后，root独占设备；初始Android boot ID
+`c8d4ec0d-4a6b-4759-970e-0a968d567b85`，aries/msm8960/MI 2S、
+transport/ro.serialno/硬件serial均433a63de，原kernel/完整cmdline与boot_completed=1全符。
+显式ADB进入fastboot，经wrapper核product=MSM8960后，仅RAM boot一次固定stock
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+Sending/Booting OKAY（0.214/0.016秒）；新boot ID `ff15961c-84a6-4320-aeec-347413079fb0`，
+身份、原kernel `3.4.113-perf-gd0a163f`、完整cmdline与boot_completed=1全通过。
+绑定本轮候选SHA的单次runner重核243单测、18产物、三变体与41边界证据及9个源文件hash，
+dispatch intent先落盘，不自动重复发送。证据 `fw1-round-*.json/log` 仅存out。
+累计约60次RAM boot；本条候选尚未dispatch，无提权/分区写，不push。

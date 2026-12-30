@@ -573,3 +573,13 @@ F0 active区41个动态边界另经最终vector/capture逐例验精确10次写�
 本条无设备命令、新boot ID或本轮恢复核验，累计仍约59次；
 后续预算同轮stock一次（约第60次）及候选一次（约第61次），不自动重试。
 只做RAM boot，保持本地，不push。
+
+## fw1同轮stock正对照：Android新boot ID核验通过
+
+冻结实现/判据 `266bc24` 后，root显式绑定433a63de并核对aries/msm8960/MI 2S、
+原kernel/完整cmdline及boot_completed=1，经MSM8960 product guard仅RAM boot一次固定stock。
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`，
+Sending/Booting OKAY（0.214/0.016秒）；新boot ID `ff15961c-84a6-4320-aeec-347413079fb0`。
+三种serial433a63de、硬件身份、原kernel/完整cmdline与boot_completed=1全部通过。
+累计约60次；fw1候选未dispatch，详见[fw1专题](aries-xnu-fiq-window-device.md)。
+证据仅在out，无提权/分区写，保持本地不push。
