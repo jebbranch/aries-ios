@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，尚未上机**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 31 次 RAM boot，异常候选已发起 1 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，尚未上机**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 32 次 RAM boot，异常候选已发起 1 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -142,3 +142,14 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 [ARMv7-A/R DDI0406 C.b 的 SCR/FW 章节](https://developer.arm.com/documentation/ddi0406/cb/System-Level-Architecture/System-Control-Registers-in-a-VMSA-implementation/VMSA-System-control-registers-descriptions--in-register-order/SCR--Secure-Configuration-Register--Security-Extensions)说明：没有 Virtualization Extensions 时，SCR.FW=0 只允许 Secure state 修改 CPSR.F，FW=1 允许任一 security state 修改；含 Virtualization Extensions 时 FW 不限制该写入。[QEMU v7.2.0 cpsr_write](https://github.com/qemu/qemu/blob/v7.2.0/target/arm/helper.c#L9039)也体现这一规则，并处理 SCTLR.NMFI=1 时不能将 F 置一的情况。
 
 这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。
+
+
+## und2 续接轮：stock 已发起，USB 身份待恢复
+
+从上一会话的 fastboot 状态续接，原第二版候选尚未启动。再次完成 45 项单测、Python/shell 语法、Krait 交叉编译、同版 kernelcache 审计、两份镜像 inspect 和三个输入/候选 SHA 核对；独立离线复核确认 und2 的 MRS/STR/UDF 地址、PRE 与 SPSR 的独立来源及 exc2 无注入，与冻结判据一致。没有修改候选字节。
+
+`bash tools/fastboot-aries-getvar.sh product` 再次核验目标 `433a63de` 为 `MSM8960`，随后执行 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。stock SHA-256 仍为 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`，Sending/Booting 均 OKAY；日志 `out/boot-probe/exception-v2-resume-stock-fastboot.log`，累计约 32 次 RAM boot。
+
+有界轮询未取得 `433a63de` 的 Android 自报；用户确认手机显示 Android 开机动画或系统界面。以显式绑定序列号的 `adb -s 433a63de devices -l` 只读清单可见 `product:mk_aries model:MI_2S device:aries` 当前使用占位序列号 `0123456789ABCDEF`。没有向该占位序列号发送 shell/reboot 命令，没有改用另一台设备，也没有重发 RAM boot。历史入口 v2 记录过拔插 USB 后恢复序列号的同类现象，见 [入口探针记录](aries-xnu-entry-probe.md)。
+
+**本轮 stock 对照仍待新 boot ID、设备 serial/cmdline 和 `sys.boot_completed=1` 核验，尚未判为通过。und2/exc2 均未启动。** 用户已确认可观察 und2；当前仅请求重新插拔 Mi 2S USB，恢复后仍须以 `433a63de` 核验身份，不能以占位序列号自行替换目标。
