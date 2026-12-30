@@ -148,6 +148,8 @@
 
 **边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
+**本轮现场**：stock 已经 product guard RAM boot，USB 暂以占位序列号枚举，待用户拔插恢复 `433a63de` 后核验新 boot ID 与启动完成；cnt1 尚未启动。
+
 **下一步**：只读计时器能力探针 `aries.xnu_timer=cnt1` 已完成 77 项离线测试、可复建核验与冻结判据，尚未上机；先经本轮 stock 对照再测 CNTFRQ/CNTPCT。完成报告不证明 timebase 校准、单调性或 timer 中断可用（见上「当前可继续的工作」第 2 条）。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 37 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 38 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
