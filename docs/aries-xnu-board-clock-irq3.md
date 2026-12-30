@@ -152,3 +152,47 @@ transport/ro.serialno/boot serial均433a63de、原kernel及完整cmdline、boot_
 
 后续先离线核查该GIC版本和访问视图中SGI14/15的enable/priority可见性契约；
 并独立推进原XNU自然启动日志的可达性，不以三条ARIES状态信息替代。
+
+## irq4前置离线审查：仅设计一次raw DSCR观察
+
+本节是未实现的观察设计，没有新镜像、固定PC或设备结果，不是上机判据冻结。
+当前证据仍不足以解释SGI14/15的访问属性，irq3全部guard保持。
+
+固定installed Linux Image SHA-256为
+`5a50c3142acde06b576b05ba8bf5df2cbfb4a9e973192a32b97a5d80060c18db`。
+五处A32指令确为 `MRC p14,0,Rt,c0,c1,0`：
+`C010F21C/C010F278/C010F2CC/C010F88C/C0F050D4`，属于硬件断点路径，
+使用bit14/15或MOE字段，没有用bit18判断安全状态。
+指令存在不证明其在本机执行过，也不证明XNU交接时具有同样访问条件。
+
+公开[Linux GIC源码](https://github.com/XKYMKXY/android_kernel_xiaomi_msm8960/blob/lineage-18.1/arch/arm/common/gic.c)
+blob=`9dd434700a9350045052fe931c9267bf4d03785b`，文件SHA-256=
+`0734fdd1cd203944666e5967a3b509e8f17dabf3d2cffa589289e8ab0fb422be`，
+157–175行仅在 `CONFIG_CPU_V7 && CONFIG_GIC_SECURE` 条件中使用DSCR bit18。
+installed配置未发现 `CONFIG_GIC_SECURE`，其GIC CPU init也没有该读取/分支。
+尚缺匹配Krait debug架构的位语义与有效性依据，因此不能从该参考注释、
+raw=0、bit18或trap直接给当前安全状态分类，更不能据此放行GIC。
+
+可供后续实现的最小单轴设计：
+
+1. 插入在既有TYPER与initial PMR快照已保存之后、第一笔GIC disable写之前。
+   只增加一次CP14读取，不新增GIC读写、IAR读取、SGI发送或控制寄存器写。
+2. 读取返回后先保存完整raw DSCR，再置独立done字段。raw=0只有done=1才表示已采样。
+   不根据bit18分支。既有TYPER=`DATA+430`、PMR_PRE=`DATA+474`只从RAM报告，
+   不把尚未写入的PMR验证槽 `+478` 冒充初始值。
+3. 保留原五字段失败现场、PRE SGI/ENAB/PEND/ACTIVE和全部原比较条件。
+   新指令可能移动guard地址，必须在最终反汇编中重新冻结，不能继续照抄irq3 PC。
+4. MRC前R1/R2携带已采TYPER/PMR，R0置唯一sentinel。若发生本地UNDEF，
+   直接使用既有九行异常报告，要求PC=MRC、EXC LR=PC+4、SPSR为A32/SVC且I屏蔽，
+   FSR/FAR=N/A，并保留原R0/R1/R2；不跳过、重试或合成返回值。
+   不调用会另写IRQ17 mask的board_irq_fail。纯挂起或未进入本地reporter仍无法归因。
+
+TYPER目前同机审计只锚定低五位的bank计数用途，不能用于枚举SGI14/15；
+SecurityExtn位的解释仍需匹配GIC版本依据。PMR快照也不能单独判定全局有效优先级。
+irq3照片没有显示这两个已有RAM槽，后续新读数不能倒填为irq3真机事实。
+
+实施前仍须审计完整scratch/栈布局、编译与固定MRC地址，对raw0/bit18置位/任意值
+比较全部原MMIO trace及九种原读回失败，另模拟精确UNDEF并核对无setup GIC写。
+之后才可冻结镜像/报告判据，完成同轮stock与候选；本节不授权省略这些步骤。
+详细离线审查仅留 `out/boot-probe/irq4-observation-design-review.json`。
+本步无设备操作、无新增RAM boot，累计仍约51次；用户要求保留本地，未push。

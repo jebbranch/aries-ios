@@ -196,3 +196,13 @@ conslog `80031161`。已修正early_log注释/manifest的过宽来源描述，�
 本步无设备操作，无新增镜像dispatch；累计仍约51次RAM boot。
 最近恢复boot ID仍为已归档的 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，
 本步未重新live核验，不把旧恢复记录当本轮采集。用户选择保留本地、继续研究；未push。
+
+## irq4前置审查：一次raw DSCR观察设计收敛，尚未实现
+
+独立核对固定installed Linux的五处DSCR MRC与公开GIC条件代码后，
+未找到能把bit18直接作为当前Krait安全状态分类或GIC放行条件的充分证据。
+下一候选可仅在既有TYPER/PMR采样后、首笔GIC写之前读一次raw DSCR，
+以raw+done区分零与未采样，保持全部原guard和GIC MMIO；本地UNDEF应由原reporter
+保留准确PC/LR/SPSR/R0-R2，不跳过/重试。详见[irq3后续设计](aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)。
+尚无irq4实现、镜像SHA、冻结PC或设备dispatch；没有新增RAM boot，累计仍约51次。
+最近恢复boot ID仍仅引用已归档 `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，本步未live采集。未push。

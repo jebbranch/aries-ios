@@ -132,7 +132,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。下一步核清原console callback与OS-log依赖，再冻结最小目标；本轮不等于正常启动滚屏。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
+2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。下一步核清原console callback与OS-log依赖，再冻结最小目标；本轮不等于正常启动滚屏。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
