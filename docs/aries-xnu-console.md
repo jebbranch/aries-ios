@@ -87,4 +87,4 @@ v4 两次 ARM STATE 是当时的真机边界。后续未追加逐调用屏幕停
 
 exc2 用户手动恢复 Android 后，boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`aries` / `433a63de` 及启动完成均已核验；这是手动恢复，不是候选自行返回。当前累计约 34 次 RAM boot。下一轮先观测 panic frame 中的原始 timebase 实参，再决定 clock/ADT 适配；完整静态输入链与下一轮判据见 exception 文档。
 
-后续离线阶段已完成 `aries.xnu_exception=und3` / `aries.xnu_exception=exc3`：原 reporter 增加保存的 R0/R1/R2 三行，真实路径不改 timebase 输入及 guard，也不增加逐调用停点。und3 九行冻结判据、两镜像 SHA 和上机顺序见 [exception 文档](aries-xnu-exception.md)。候选尚未上机；本轮没有新的 ARM_INIT/console/timebase 硬件执行结论，累计仍约 34 次 RAM boot。
+后续离线阶段已完成 `aries.xnu_exception=und3` / `aries.xnu_exception=exc3`：原 reporter 增加保存的 R0/R1/R2 三行，真实路径不改 timebase 输入及 guard，也不增加逐调用停点。und3 九行冻结判据、两镜像 SHA 和上机顺序见 [exception 文档](aries-xnu-exception.md)。后续本轮 stock 对照与 und3 九行自测已通过（PRE/CPSR 均 `80000193`，三组原始寄存器符合冻结值），用户正在手动恢复、待核验新 boot ID；exc3 未启动。该 UDF 自测不增加真实 ARM_INIT/timebase 执行边界，累计约 36 次 RAM boot。

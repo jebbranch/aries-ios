@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已经本轮 stock 对照后启动，九行读数待确认；exc3 尚未启动**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 36 次 RAM boot，异常候选已发起 4 次。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户正在手动恢复 Android，身份/新 boot ID 待核验；exc3 尚未启动**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 36 次 RAM boot，异常候选已发起 4 次。
 
 ## und3/exc3 下一轮候选与九行冻结判据
 
@@ -254,7 +254,7 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
 
 
-## und3/exc3 上机轮：stock 对照通过，und3 九行待确认
+## und3/exc3 上机轮：stock 与 und3 九行自测通过，恢复待核验
 
 用户确认“现在可以看屏幕”后，仅用 `adb -s 433a63de` 核对初始 Android：`aries`、两种 serial 均 `433a63de`、boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。该初始 ID 与上轮手动恢复一致，未把它当作本轮 stock 新 ID。初始证据 `out/boot-probe/exception-v3-round-initial-android.json`。
 
@@ -265,4 +265,25 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 
 在上述 stock 对照通过后，再次核验同一设备身份、启动完成与 stock boot ID，并复核 und3 SHA-256 `60e48bd61e98738a07b70d87367224c2c10038d446150480df130948beeb836e` 和完整输入 marker `aries.xnu_exception=und3`。通过 `adb -s 433a63de reboot bootloader` 与 wrapper 的 `MSM8960` guard 后，执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und3.img`，Sending/Booting 均 OKAY。日志 `out/boot-probe/exception-v3-round-und3-fastboot.log`，dispatch 摘要 `out/boot-probe/exception-v3-round-und3-dispatch.json`；累计约 36 次 RAM boot。
 
-**当前只确认 ABOOT 接受 und3，等待实际九行读数；不判定自测通过，不启动 exc3，不自动重启。** 已请用户保留画面并抄录 UDF PRE、PC、EXC LR、CPSR、FSR、FAR、R0、R1、R2。判据仍为本文开头已提交的完整九行，未因启动结果调整。
+该阶段只确认 ABOOT 接受 und3，随后实际九行及判定另记下文；未凭 OKAY 直接运行 exc3。 已请用户保留画面并抄录 UDF PRE、PC、EXC LR、CPSR、FSR、FAR、R0、R1、R2。判据仍为本文开头已提交的完整九行，未因启动结果调整。
+
+
+### und3 九行真机判据完整通过
+
+用户按要求顺序抄录原文：`80000193,8400058C，lr84000590,sr80000193,na,na,r0:01234567,89ABCDEF,13579BDF`。对应九行：
+
+```text
+UDF PRE: 80000193
+PC: 8400058C
+EXC LR: 84000590
+CPSR: 80000193
+FSR: N/A
+FAR: N/A
+R0: 01234567
+R1: 89ABCDEF
+R2: 13579BDF
+```
+
+**全部九行符合本轮上机前已提交的冻结判据，und3 自测通过。** PRE 与独立捕获 SPSR 逐位一致，三组不同原始寄存器值的保存/格式化/显示均符合预期；没有更改判据。该结论限定于本次故意 A32 UDF 路径，不将合成值当作真实 panic 实参，也不推翻 und1 固定 CPSR 判据未通过的历史结论。原始抄录与字段保存在 `out/boot-probe/exception-v3-round-und3-observation.json`。
+
+已请用户长按电源手动恢复 Android，用户答复“正在重启，稍等”；当前身份、新 boot ID 和 `sys.boot_completed=1` 待核验，exc3 未启动。此次手动恢复不增加 RAM boot 次数，也不作为 und3 自行返回 Android 的证据。累计仍约 36 次 RAM boot。
