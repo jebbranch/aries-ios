@@ -170,3 +170,10 @@ boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，serial433a63de/product MSM8960�
 无本轮iOS侧boot ID、屏幕结果或恢复证据，不能据此判日志成功；
 下一步先收完整画面，再手动恢复核验，详见[plg1专题](aries-xnu-panic-log.md)。
 无自动重发、提权、flash/erase或其他分区写命令，未push。
+
+## plg1真机固定panic文本通过，用户手动恢复Android已核验
+
+- 沿用唯一候选dispatch，镜像SHA-256 `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，累计约51次RAM boot。本次仅采集照片和只读恢复报告，未新增boot或请求重启。
+- 原照片SHA-256 `57b5c9ed4206e86d2303cfdf9ccffbbe23a04403d8a3cd1edb46936685ec8bf3`；九行PANIC的PC/LR/CPSR=`80026D80/800DE88B/800000B3`、FSR/FAR=N/A、R0/R1/R2=`80399293/0/1`全部清楚；下方前置标签、原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 及formatter返回标签完整。root与独立审阅逐字段核对，冻结九行+三行判据全部通过，见[plg1专题](aries-xnu-panic-log.md)。照片/observation仅留out。
+- 用户报告设备已重启；只读 `recovery-report` 核验新boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1全部匹配。该证据为手动恢复，不是候选自行返回。
+- 新结论仅为固定真实panic的原format/捕获实参→原formatter→screen sink真机闭环，不证明正常启动滚屏、完整printf/arm_init或IRQ。照片不直接读取STATE内部状态与计数。vm1的功能边界仍为800D8710，irq3原guard保持；后续离线核查原生正常日志调用点。无提权/分区写，未push。

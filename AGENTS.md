@@ -24,7 +24,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
+当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。plg1 已真机通过固定timebase panic的原XNU formatter文本显示与手动恢复验收；正常启动滚屏尚未验证。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -138,6 +138,7 @@ fastboot -s 433a63de boot <out.img>
 - **显示与时钟前置事实**：面板为 `mipi dsi cmd panel`（32 bpp / stride 2944，命令屏需刷新触发）；installed Linux 未启用 `CONFIG_ARM_ARCH_TIMER`，ABOOT 跳入 kernel 前关闭并清理 DGT；这些 Linux 事实不证明 ABOOT handoff。见 [docs/aries-display-handoff.md](docs/aries-display-handoff.md)、[docs/aries-timer-handoff.md](docs/aries-timer-handoff.md)。
 - **ABOOT 显示与 console**：ABOOT 的 `0x89100000` / 720×1280 RGB888 路径在 stock 对照中真机显示并经用户确认。console v1–v4 均真机出画；v4 到达 `0x800d63e2` 后无输出、无 panic，画面在续行前生成，不证明续行。见 [docs/aries-aboot-display.md](docs/aries-aboot-display.md)、[docs/aries-xnu-console.md](docs/aries-xnu-console.md)。
 - **异常自报与 timebase**：und2 / und3 分别通过六行 / 九行冻结自测；无注入 exc2 / exc3 走真实路径捕获同一 PANIC（PC `80026D80` / caller LR `800DE88B` / CPSR `800000B3`），exc3 显示原始 `R0/R1/R2=80399293/0/1`，确认真实 timebase 实参为 `0/1`（`0x800de7d0` helper 的 invalid constant 分支）。und1 因 FIQ mask 差 `0x40` 未通过原判据。详见 [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md)、[docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)。
+- **真实panic屏幕文本**：`aries.xnu_log=plg1` 真机完整通过原PANIC九行和下方三行冻结判据，显示原format/捕获0与1实参经原XNU formatter产生的 `"rtclock timebase_callback: invalid constant 0 / 1"` 及formatter返回标签；用户手动恢复Android已核验。只证明该固定诊断路径，不证明完整printf/kprintf、正常启动滚屏、完整arm_init或IRQ；照片不直接读取STATE内部计数。不得泛化解码任意panic varargs，原SP已在capture切栈时丢失。见 [plg1专题](docs/aries-xnu-panic-log.md)。
 - **离线审计结论**：零 DeviceTree 模型复现「`PE_init_platform` 返回但 timebase 分子为零 → `0/1` panic」；`arm_init` bounded CFG 列出六处直接 panic 条件（不进入 callees、不排除完整启动失败）。合成频率通过校验不证明真实计时源，不能据此写 MMIO。见 [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md)。
 - **架构计数器只读能力**：`aries.xnu_timer=cnt1` 九行真机完成判据通过（主动 UDF PC/LR `840003C0/840003C4`，PRE=CPSR=`60000193`）；CNTFRQ 原始值 `FF75AD8F`，两次 CNTPCT 模差为零。只证明本次读取指令到达主动报告点，未证明计数变化、真实频率、架构时钟或中断可用；两份原始样本未保存。不得直接把该原始值或软件 fallback 写成 Hz。见 [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md)。
 - **受限 DGT clock provider**：`aries.xnu_timer=dgt1` 真机通过上机前冻结的完整功能判据，证明 local 配置/读回、global COUNT 变化、private u64 / raw×4 单位、CPUData clockread、原 timebase helper 返回与微秒消费者闭环。只覆盖 CPU0 的早期窗口，未校准独立频率，未验证长期单调性、FIQ、中断/decrementer、SMP 或休眠；后续不能直接放行原 CNTV enable 路径。见 [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md)。

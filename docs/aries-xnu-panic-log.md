@@ -5,7 +5,7 @@
 真实timebase panic，以原格式及原实参验收屏幕输出链路。
 这不是正常启动滚屏，不验证完整 `_printf`/OS log/msgbuf，也不续行panic。
 
-当前状态：同轮stock已通过，plg1仅dispatch一次、ABOOT接受；真机完整画面与手动恢复待核。
+当前状态：同轮stock通过后，plg1仅RAM boot一次；照片完整满足冻结九行+三行判据，真实panic文本显示通过，用户手动重启后的Android身份与启动状态也已只读核验通过。
 
 ## 固定来源与执行边界
 
@@ -76,8 +76,8 @@ root独占设备；ADB显式绑定经核验serial，fastboot固定433a63de并先
 恢复路径为长按电源，必要时Vol Down+Power或扣电池；先留照片，再手动恢复并核验。
 全程RAM-only，不提权、不写分区、不push。
 
-本页准备时累计约49次RAM boot，最近手动恢复boot ID
-`a46619c3-7297-4dc6-b432-dabc08fb6a0d`。尚未执行plg1设备轮次。
+离线准备时累计约49次RAM boot，最近手动恢复boot ID
+`a46619c3-7297-4dc6-b432-dabc08fb6a0d`。当时尚未执行plg1设备轮次。
 
 ## 本地冻结验证
 
@@ -113,7 +113,7 @@ python3 tools/audit_xnu_panic_log.py \
 
 这是主机软件集成验证：MPIDR模拟为CPU0，原显示等待循环被加速，
 没有模拟真实MMU/cache权限和显示总线。自然可达性依据仍是此前exc3真机捕获，
-本次最终镜像是否在硬件产生完整文本，须由独立设备轮次核验。
+本节主机验证不能代替真机判据；本轮硬件结果见后文照片与恢复核验。
 
 ## 同轮stock正对照通过
 
@@ -126,7 +126,7 @@ transport/ro.serialno/boot serial均433a63de，原kernel/完整cmdline及boot_co
 证据 `plg1-round-{initial-android,stock-dispatch,stock-android}.json`及product/fastboot日志仅在out。
 累计约50次RAM boot；本条plg1候选未dispatch，无提权或分区写，未push。
 
-## plg1已单次dispatch，画面待核
+## plg1单次dispatch记录（当时画面待核）
 
 同轮stock自报通过并提交 `08c93b0` 后，root重新核对设备身份、
 完整原cmdline和stock boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，
@@ -136,8 +136,57 @@ transport/ro.serialno/boot serial均433a63de，原kernel/完整cmdline及boot_co
 SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，
 Sending/Booting OKAY（0.855/0.057秒）；累计约51次RAM boot。
 
-这只证明ABOOT接受镜像并开始执行，尚无本轮屏幕证据，不能判定日志成功。
+本条dispatch归档时只证明ABOOT接受镜像并开始执行，当时尚无屏幕证据；照片验收见下一节。
 本轮无iOS侧boot ID；`5d2b0be0-6f2a-4260-ac29-044640341f53`为dispatch前Android身份。
 `plg1-round-candidate-dispatch.json`及绑定product/fastboot日志只留out。
 不自动重发/重启；下一步先采集完整画面，对照冻结九行+三行判据，再手动恢复并核验Android。
 没有提权、flash/erase或其他分区写命令，未push。
+
+## 真机照片与手动恢复：冻结判据全部通过
+
+用户提供照片并报告设备已重启。root归档原图，顺时针旋转90度阅读，
+独立只读审阅也逐项确认以下内容，没有需要猜填的模糊字段：
+
+```text
+PANIC
+PC: 80026D80
+LR: 800DE88B
+CPSR: 800000B3
+FSR: N/A
+FAR: N/A
+R0: 80399293
+R1: 00000000
+R2: 00000001
+
+ARIES: captured XNU panic text follows
+"rtclock timebase_callback: invalid constant 0 / 1"
+ARIES: panic formatter returned
+```
+
+原文本首尾双引号、`timebase_callback` 下划线、`0 / 1` 和完成标签均完整可见。
+它与冻结提交 `e711fcc` 的九行+三行判据全部一致；结合提交 `88729a5`
+已绑定的单次dispatch，判定 **plg1真机固定panic文本显示通过**。
+镜像SHA-256仍为 `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，
+原照片SHA-256为 `57b5c9ed4206e86d2303cfdf9ccffbbe23a04403d8a3cd1edb46936685ec8bf3`。
+原照片、便于阅读的旋转预览及逐字段observation只留out：
+`plg1-round-screen.jpg`、`plg1-round-screen-upright.png`、`plg1-round-observation.json`。
+
+随后仅运行既有脚本的只读 `recovery-report`，没有请求设备再次重启或RAM boot。
+新Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`，
+不同于同轮stock的 `5d2b0be0-6f2a-4260-ac29-044640341f53`；
+aries/msm8960/MI 2S、transport/ro.serialno/boot serial均433a63de，
+原kernel `3.4.113-perf-gd0a163f`、完整原cmdline及boot_completed=1全符。
+`plg1-round-recovery-android.json`证明用户手动恢复，不能记为候选自行返回。
+累计仍约51次RAM boot；本次照片归档/恢复核验新增0次。
+
+### 本轮新增的结论与边界
+
+本轮在真实硬件证明：自然timebase失败调用被capture，保存的原format/0与1实参
+经原XNU formatter和已有screen sink形成可读文本，并达到formatter返回后的完成标签；
+原九行异常报告也完整显示。它推进的是诊断输出能力，没有推进vm1的初始化验收地址。
+
+照片不能直接读取私有STATE状态/计数或iOS侧boot ID；123字节、内部status3及刷新计数
+仍是本节之前主机重放的验证项，不把它们当作本轮直接采样。
+完整 `_printf`/kprintf callback、正常启动日志/滚屏、完整arm_init、GIC/IRQ、驱动和用户态
+仍未验证。后续先离线找出已达路径上的原生正常日志调用点及其依赖，保留irq3原guard。
+全程无提权、自动重发或分区写命令，未push。
