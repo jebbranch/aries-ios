@@ -76,6 +76,10 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 
 stock 后 USB 以历史占位 serial `0123456789ABCDEF` 枚举为 `mk_aries/MI_2S/aries`。未向占位 serial 发送 shell 或 reboot；本轮新 boot ID/启动完成 gate 尚未通过，vm1 未启动。已请用户确认 Android 并拔插 USB；不重发 stock。日志 `out/boot-probe/vm1-round-stock-fastboot.log`、`vm1-round-stock-dispatch.json`、`vm1-round-stock-usb-pending.json`。
 
+用户确认 Android 并重新拔插后，USB 恢复目标 serial。普通只读 ADB 已核验 `aries/MI 2S`、两种 serial=`433a63de`、新 boot ID `5a6610bf-71f4-4af6-9b0f-2f2ecf49e331`、`sys.boot_completed=1`、原 kernel 与完整原 cmdline；**本轮 stock gate 已通过**，累计仍约 42 次。证据 `out/boot-probe/vm1-round-stock-android.json`。
+
+最终 vm1 的报告路径亦从相同 SHA 镜像提取代码执行通过：原 formatter/renderer 各 21 次，完整 integration 字段与独立 pattern 两组的 21 行字符串/逐行栅格逐字节正确，像素写入仅文本区域，其他 framebuffer 保留；只产生两次预期显示刷新写，无代码页写入。证据 `out/boot-probe/vm1-report-render-verification.json`；只缩短固定显示延时，未替换 formatter/renderer，不证明真实面板刷新。
+
 ## 结论边界
 
 本候选终点早于 `8746..8766` 对 clockread 的后续覆盖与 `8782` 的架构 timer enable 调用；后续必须先适配 clock/decrementer 接口。主机模型对 CP14/CP15、地址翻译与 Unicorn IT 状态的替换须在审计输出中明确列出，不能把主机到点当作真实 Krait MMU/cache 已通过。即使本轮真机通过，也不证明完整 `arm_init`、Aries ADT、GIC/中断、驱动、rootfs 或用户态可用。
