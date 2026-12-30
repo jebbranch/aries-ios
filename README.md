@@ -154,8 +154,8 @@
 
 **边界**：独立频率精度、长期时钟服务、FIQ/中断/decrementer、完整 `arm_init`、Aries ADT、驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：vm1 在同轮 stock 对照后仅 RAM boot 一次，照片 21 行全部通过：`VM1=0/STATE=8/PC=800D8710`，双页 PTE=`853F4612/853F5612`，`AVAIL=85445000`、`CLOCK=813F4700`；完整转录见专题。用户手动恢复后的新 boot ID `0515e53d-6cdb-4faf-b915-5563dfb20fc2`、身份、原 kernel/cmdline 和启动完成已核验。累计约 43 次 RAM boot。
+**本轮现场**：irq1代码和判据已本地提交 `bbb9a69`；身份核验后仅RAM boot一次同轮stock，新boot ID `a94fa5a6-3d0b-49b0-a957-7fa6d2320c4e`、boot_completed=1、原kernel/cmdline及serial全部通过。累计约44次 RAM boot；irq1尚未启动，当前已证真机边界仍是vm1。
 
-**进行中**：[irq1 功能候选](docs/aries-xnu-board-clock.md) 的原 callback 安装、decrementer、受限 GIC IRQ17 和原格式化器日志已通过整镜离线验收。最终 SHA `95b4f141b869a7a5a73c8f4b03d08df3ed363bf7d908d3f1347a003197d00a55`，终点为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。模拟IRQ不等于实际投递；本轮尚未操作设备，累计仍约43次 RAM boot。完整 `arm_init`、驱动与用户态仍待完成。
+**进行中**：[irq1 功能候选](docs/aries-xnu-board-clock.md) 的原 callback 安装、decrementer、受限 GIC IRQ17 和原格式化器日志已通过整镜离线验收。最终 SHA `95b4f141b869a7a5a73c8f4b03d08df3ed363bf7d908d3f1347a003197d00a55`，终点为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。模拟IRQ不等于实际投递；同轮stock已通过，接下来仅启动一次irq1。完整 `arm_init`、驱动与用户态仍待完成。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 43 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约44次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

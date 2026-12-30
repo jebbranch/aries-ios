@@ -3,7 +3,7 @@
 本步承接已真机通过的 `vm1`（`800D8710`），目标是在 `800D8786` 的
 EntropyData 消费者调用前完成 CPU0 callback 安装、原 deadline consumer、
 两次分别重装的 DGT PPI17 IRQ，以及持续早期屏幕日志的集中验收。
-**候选已生成，本节尚无真机结论；累计 RAM boot 仍约 43 次。**
+**同轮stock已通过；irq1尚未启动，累计约44次 RAM boot。**
 
 唯一输入 marker：`aries.xnu_clock=irq1`。最终镜像
 `out/boot-probe/aries-xnu-board-irq1.img`，27,887,616 bytes，SHA-256：
@@ -183,6 +183,16 @@ idle omission、原installer和consumer三项负向字节护栏均拒绝篡改�
 均14/14检查通过：实际高向量formatter/renderer各21次，完整RGB888栅格、
 全部字模（含新增Q）、top400清屏、数据/栈哨兵和两次刷新均匹配，
 证据 `irq1-report-render-verification.json` 绑定同一SHA。
+
+## 本轮设备记录
+
+实现和判据先本地提交 `bbb9a69`。普通只读ADB核验目标aries/msm8960/MI 2S、
+transport/ro.serialno/硬件serial均433a63de，初始boot ID为
+`0515e53d-6cdb-4faf-b915-5563dfb20fc2`。wrapper核product=MSM8960后，
+仅RAM boot一次固定SHA stock；Android新boot ID
+`a94fa5a6-3d0b-49b0-a957-7fa6d2320c4e`、boot_completed=1、原kernel/完整cmdline
+及身份均通过。证据 `irq1-round-{initial-android,stock-dispatch,stock-android}.json`、
+`irq1-round-stock-{product,fastboot}.log`。累计约44次，irq1尚未启动。
 
 完整 `arm_init`、idle/sleep/SMP reset-vector、EntropyData、kernel allocator/bootstrap、scheduler IRQ、Aries ADT、
 独立频率校准、SMP、休眠、驱动与 userland 均不属于本步已验证事实。
