@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户正在手动恢复 Android，身份/新 boot ID 待核验；exc3 尚未启动**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 36 次 RAM boot，异常候选已发起 4 次。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户手动恢复后的身份、新 boot ID 和启动完成均已核验；exc3 尚未启动**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 36 次 RAM boot，异常候选已发起 4 次。
 
 ## und3/exc3 下一轮候选与九行冻结判据
 
@@ -254,7 +254,7 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
 
 
-## und3/exc3 上机轮：stock 与 und3 九行自测通过，恢复待核验
+## und3/exc3 上机轮：stock、und3 与手动恢复核验已完成，exc3 待启动
 
 用户确认“现在可以看屏幕”后，仅用 `adb -s 433a63de` 核对初始 Android：`aries`、两种 serial 均 `433a63de`、boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。该初始 ID 与上轮手动恢复一致，未把它当作本轮 stock 新 ID。初始证据 `out/boot-probe/exception-v3-round-initial-android.json`。
 
@@ -286,4 +286,7 @@ R2: 13579BDF
 
 **全部九行符合本轮上机前已提交的冻结判据，und3 自测通过。** PRE 与独立捕获 SPSR 逐位一致，三组不同原始寄存器值的保存/格式化/显示均符合预期；没有更改判据。该结论限定于本次故意 A32 UDF 路径，不将合成值当作真实 panic 实参，也不推翻 und1 固定 CPSR 判据未通过的历史结论。原始抄录与字段保存在 `out/boot-probe/exception-v3-round-und3-observation.json`。
 
-已请用户长按电源手动恢复 Android，用户答复“正在重启，稍等”；当前身份、新 boot ID 和 `sys.boot_completed=1` 待核验，exc3 未启动。此次手动恢复不增加 RAM boot 次数，也不作为 und3 自行返回 Android 的证据。累计仍约 36 次 RAM boot。
+已请用户长按电源手动恢复 Android，用户答复“正在重启，稍等”；当时身份、新 boot ID 和 `sys.boot_completed=1` 待核验，exc3 未启动；随后的核验结果见下文。此次手动恢复不增加 RAM boot 次数，也不作为 und3 自行返回 Android 的证据。累计仍约 36 次 RAM boot。
+
+
+仅用 `adb -s 433a63de` 核验用户手动恢复后的 `aries`、两种 serial 均 `433a63de`、新 boot ID `c7626d1c-b6e1-4af8-9ddc-a4d8cf090ee1`、`sys.boot_completed=1`、原内核版本及带 serial 的 cmdline，完整证据 `out/boot-probe/exception-v3-round-und3-recovery.json`。该 ID 与本轮 stock 和上轮恢复 ID 均不同；这是用户手动恢复，不是 und3 自行返回。至此满足本轮从 und3 转入 exc3 的 gate，exc3 尚未启动。累计仍约 36 次 RAM boot。
