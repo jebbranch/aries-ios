@@ -112,3 +112,49 @@ Sending/Booting OKAY（0.214/0.016秒）；新boot ID `ff15961c-84a6-4320-aeec-3
 绑定本轮候选SHA的单次runner重核243单测、18产物、三变体与41边界证据及9个源文件hash，
 dispatch intent先落盘，不自动重复发送。证据 `fw1-round-*.json/log` 仅存out。
 累计约60次RAM boot；本条候选尚未dispatch，无提权/分区写，不push。
+
+## 候选单次上机：23行RETURN判据全部通过，恢复待核验
+
+同轮stock已通过并提交 `ee844ff` 后，重新核验同一Android boot ID/身份及完整cmdline，
+重核候选SHA与全部绑定预检，显式ADB进入fastboot，wrapper核product=MSM8960，
+仅发送一次候选RAM boot。Sending/Booting OKAY（0.977/0.057秒），累计约61次。
+镜像SHA仍为 `e1e5b095000807bdce21497f8ab07ccc11f105116e6710f0f3ba449efd66cf28`。
+
+用户本轮完整照片SHA-256 `2d2a41df4b9332202d3e9ecf87dd5b31ecf5f70bcfc01c329b6c8ecfe5f67e1c`；
+原图及转正副本仅留本地out，不提交。root与独立只读核对的23行转录完全相同：
+
+```text
+FW1 RETURN
+VM1:     00000000
+VMSTATE: 00000008
+PC:      800D8710
+STAGE:   00000002
+PRE:     60000193
+SP:      803E6F00
+E CPSR:  60000193
+MPIDR:   FFFFFFFF
+E MAGIC: 32474944
+CPSR:    00000000
+SPSR:    00000000
+LR:      00000000
+R0:      00000000
+R1:      00000000
+R2:      00000000
+COOKIE:  31574641
+GATE:    00000000
+CAN A:   A55A3CC3
+CAN B:   5AA5C33C
+ERROR:   00000000
+STATE:   00000004
+COMMIT:  31574652
+```
+
+标题完整、无失败条纹；PRE与E CPSR逐bit相同，A32 SVC/I1/F0，
+SP八字节对齐且等于上机前冻结的803E6F00；六raw、gate、双canary及完成关系全部符合。
+据此本次 **fw1有界RETURN功能通过**。这仅覆盖本次早期窗口，不证明没有硬件FIQ、
+硬件投递/屏蔽语义、首次事件或长期异步安全，不放宽printf F guard，不继续arm_init。
+本次新增有效证据是实际arm/原F0拒绝子路径/finish及报告链完成；不是完整XNU启动。
+
+设备dispatch/照片转录记录为 `fw1-round-{candidate-dispatch,photo}.json`
+及fastboot/product日志，仅存out；本条仍待用户手动恢复及新Android身份/boot ID核验。
+没有追加RAM boot、提权或分区写，所有提交保留本地，不push。

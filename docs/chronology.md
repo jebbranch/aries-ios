@@ -583,3 +583,16 @@ Sending/Booting OKAY（0.214/0.016秒）；新boot ID `ff15961c-84a6-4320-aeec-3
 三种serial433a63de、硬件身份、原kernel/完整cmdline与boot_completed=1全部通过。
 累计约60次；fw1候选未dispatch，详见[fw1专题](aries-xnu-fiq-window-device.md)。
 证据仅在out，无提权/分区写，保持本地不push。
+
+## fw1单次候选：真机23行RETURN全部通过
+
+同轮stock记录 `ee844ff` 后，重核身份/stock boot ID/完整cmdline与全部预检，
+经MSM8960 product guard仅RAM boot一次候选，Sending/Booting OKAY（0.977/0.057秒）。
+SHA `e1e5b095000807bdce21497f8ab07ccc11f105116e6710f0f3ba449efd66cf28`，累计约61次。
+用户完整照片SHA `2d2a41df4b9332202d3e9ecf87dd5b31ecf5f70bcfc01c329b6c8ecfe5f67e1c`，
+照片及转录仅在out。23行全部通过：[fw1专题](aries-xnu-fiq-window-device.md)保留完整转录；
+VM1/VMSTATE/PC=0/8/800D8710，stage2，PRE=E CPSR=60000193，SP803E6F00，
+MPIDR/E MAGIC=FFFFFFFF/32474944，六raw0，COOKIE31574641/GATE0，
+CAN A/B=A55A3CC3/5AA5C33C，ERROR0/STATE4/COMMIT31574652。
+root与独立核对相符，本次有界RETURN功能通过；不证明无FIQ/硬件投递或printf可放行。
+用户手动恢复及新Android核验尚待，不记作候选自行返回。无提权/分区写，不push。
