@@ -409,3 +409,15 @@ printf未调用。SCTLR30C5787D/S MAGIC334C5443通过冻结raw TE/EE/V/TRE检查
 这次用户手动恢复Android核验通过：新boot ID `2112e360-78f4-4735-8db9-b223c1690969`，
 三种serial433a63de、aries/msm8960/MI 2S、原kernel/完整cmdline与boot_completed=1全符。
 不是候选自行返回；恢复等待/照片均未新增RAM boot，累计仍约57次，未重发，不push。
+
+
+## prl3 后续离线：FIQ 首 callee 有界核清，独立捕获仍在设计
+
+基线 `5d44174` 后只读比较固定源与最终prl3：80007754..779C的76字节完全一致，
+19条leaf只保存FPSCR与D0..D31；八字节对齐SVC SP下保存区几何容纳于0x168（360）字节帧，
+不证明真实异步栈可写/独占。审计停于返回地址80005C30，后续FPSCR/TTBR0/CONTEXTIDR
+及完整返回仍未认证。下一步独立FIQ终止捕获需另审banked现场、私有record/栈、嵌套失败和字形；
+当前guard保持，尚未实现或构建新候选，合成入口也不证明真实投递。
+详见[prl3后续审查](aries-xnu-printf-sctlr.md#后续离线收口原-fiq-首-callee-与独立捕获的设计边界)。
+无设备操作，最近已核Android boot ID仍为2112e360-78f4-4735-8db9-b223c1690969，
+累计仍约57次RAM boot；文档核对通过，原始审计证据仅在out，不push。

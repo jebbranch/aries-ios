@@ -228,3 +228,40 @@ aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、完整cmdline和boot_c
 这是用户手动恢复，不是候选自行返回；未重发候选、未发自动重启命令，累计仍约57次。
 恢复证据 `prl3-round-recovery-android.json` 与上述等待/观察记录仅在out。
 本轮结论为诊断完成、printf功能未通过、手动恢复已核验；不push。
+
+## 后续离线收口：原 FIQ 首 callee 与独立捕获的设计边界
+
+恢复核验后，继续只读审计原先停下的 `80007754`，没有构建新候选或新增设备操作。
+固定源与最终 prl3 的 `80007754..8000779C`（末端不含 `800077A0`）76 字节逐字节一致，
+共 19 条 A32 指令：读取 FPSCR，先写到输入 P+0x100，再用十六条 VST1.64 将 D0..D31
+写到 P..P+0xFF，最后 BX LR。正常返回时 r0=P+0x100、r1=原 FPSCR，SP/LR 不变；
+没有 BL、自有栈帧、CP15 或 CPS，FPEXC 未保存。
+
+这些是目标地址相对写；只有 P 是有效、16 字节对齐、Normal 可写保存区且 VFP/NEON
+访问成功，才可视作栈写，不能由没有绝对 MMIO 常量推断任意输入都不会写 MMIO。
+令 S 为原 SVC SP、N=S-0x168、P=align_down(N+0x50,16)+0x10；若 S 八字节对齐，
+P 为 N+0x58 或 N+0x60，含 FPSCR 的写入末端（不含）为 N+0x15C 或 N+0x164，
+均容纳于 0x168（360）字节帧。这只证明布局几何，不证明本机异步入口栈的映射、独占或可恢复性。
+
+本步审计在正常返回地址 `80005C30` 停止。其后 `5C34` 改 FPSCR，`5C38/40` 读写 TTBR0，
+`5C44/4C` 读写 CONTEXTIDR，后跟 DSB/ISB；完整 handler/异常返回仍未认证。
+固定字节/逐条反汇编及两种栈对齐计算见 out 中
+`prl3-fiq-first-callee-review.json`，后续设计依据见 `prl3-fiq-next-step-review.md`。
+
+下一步优先设计独立、只终止不返回的高向量 FIQ 捕获，再决定是否实现；当前 printf guard 保持。
+最小记录应明确区分 raw SPSR_FIQ/LR_FIQ、入口 CPSR 和共享 r0-r2；FIQ 下 r8-r12 是 banked 值，
+不能直接复用现有异常保存帧并声称捕获了被打断 SVC 的完整寄存器。
+候选需独立 record/栈，不追 CPUData、不调用 printf/OS-log、不写 GIC/timer，
+先完成 raw 记录再做有限显示，重复/嵌套/缺 cookie/部分记录均不能判成功。
+普通 LDR/STR latch 和 CPSID 请求没有建立原子首次记录或嵌套安全证明。
+
+当前末 framebuffer 页 D00..1000 是 UND/ABT/panic 三份栈预留，不能因零填充便当第四栈；
+原 64 字节入口帧、40 字节 renderer 栈再加独立 64 字节 record 共需 168 字节，
+超过所审的 C60..D00 连续 160 字节区间，必须另审更小 terminal 帧或新存储的映射/生命周期。
+prl3 字体也没有可用的 Q map/glyph，直接复用标签 FIQ 会丢 Q，须独立验字形。
+这里没有指定新 SP、marker、镜像或上机判据，也没有把零区认定为可直接使用的地址。
+
+人工构造 banked 入口的未来自测只能验证捕获代码/有限写集，不能证明真实 FIQ 投递或路由；
+即使自测通过，也不能单独授权 F0 日志，仍须另列运行窗口、vector/PTE 存活、私有内存独占，
+以及任何捕获令功能试验无效的条件。显示总线挂起、二次异常、纯 HANG 仍无独立 watchdog。
+本步仅有界静态审查和设计收口，累计仍约 57 次 RAM boot，当前 Android 恢复事实保持，不 push。
