@@ -77,7 +77,8 @@
 - [docs/aries-xnu-panic-log.md](docs/aries-xnu-panic-log.md) — 捕获真实timebase panic，通过原XNU formatter显示诊断文字
 - [docs/aries-xnu-printf-entry.md](docs/aries-xnu-printf-entry.md) — prl2原始入口CPSR/MPIDR与拒绝阶段诊断，不放宽guard
 - [docs/aries-xnu-printf-sctlr.md](docs/aries-xnu-printf-sctlr.md) — prl3保存既有post-MMU SCTLR，26行独立诊断，原guard保持
-- [docs/aries-xnu-fiq-capture-model.md](docs/aries-xnu-fiq-capture-model.md) — host1独立无栈raw捕获模型、合成重入及首次事件反例，未接入真机
+- [docs/aries-xnu-fiq-capture-model.md](docs/aries-xnu-fiq-capture-model.md) — host1独立无栈raw捕获模型、合成重入及首次事件反例
+- [docs/aries-xnu-fiq-selftest.md](docs/aries-xnu-fiq-selftest.md) — fiq1合成FIQ向量、raw记录与有限显示，独立终止自测
 - [docs/aries-xnu-printf-log.md](docs/aries-xnu-printf-log.md) — 适配层主动调用原printf显示固定version，独立screen候选与冻结判据
 - [docs/aries-xnu-natural-log.md](docs/aries-xnu-natural-log.md) — 固定14G61的日志入口观测、正常输出可达性与callback边界
 - [docs/aries-timer-handoff.md](docs/aries-timer-handoff.md) — 同机 timer 与 ABOOT 交接审计
@@ -135,9 +136,9 @@
 
 ## 当前可继续的工作
 
-本轮最新离线结果见 [host1](docs/aries-xnu-fiq-capture-model.md)：独立无栈/无显示raw捕获核心，
-15项专项和全量200项测试通过；主机可核对FIQ银行、原始字段及精确写集，普通latch不能保证首次事件的反例保持。
-下一步先冻结真机私有record的映射/生命周期和高向量接入，再设计有限显示自测；未生成新boot候选，printf F guard保持。
+本轮由 [host1](docs/aries-xnu-fiq-capture-model.md)收敛为独立 [fiq1合成入口自测](docs/aries-xnu-fiq-selftest.md)：
+冻结私有record/行缓冲/绘图栈、高向量接入与17行判据；216项单测、10项联合正向/8项负向及37项产物检查通过，下一步同轮stock和一次候选。
+它主动构造FIQ mode/SPSR/LR，不测试硬件投递；printf F guard保持，功能边界仍是vm1。
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
 2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过。后续[prl3](docs/aries-xnu-printf-sctlr.md)已完成F前提有界审查及既有post-MMU SCTLR采样候选，185项单测、36项联合正向/四项负向和30项产物检查通过；冻结26行诊断，原guard保持；同轮stock已通过，候选仅RAM boot一次；真机26行诊断自洽，post-MMU raw SCTLR=30C5787D、本次NMFI bit27=0，入口仍F0/stage2、printf未调用。用户手动恢复Android已核验通过。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
@@ -176,7 +177,7 @@
 | Darwin/iOS用户态启动 | 尚未进入验证；还需rootfs访问、存储与相应驱动/系统接口 |
 
 当前仍属早期内核适配，剩余主线包含尚未验证的机制，无法据探针次数给出可靠完成百分比或工期。
-最新 [host1](docs/aries-xnu-fiq-capture-model.md)只推进了FIQ诊断代码的离线证据，没有推进上述真机功能边界。
+最新 [fiq1](docs/aries-xnu-fiq-selftest.md)已离线冻结合成FIQ向量/捕获/显示候选，216项单测、10项联合正向/8项负向和37项产物检查通过，尚未推进上述真机功能边界。
 
 **irq3已归档现场**：[irq3](docs/aries-xnu-board-clock-irq3.md)同轮stock通过后仅RAM boot一次（SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`）。照片 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段确认 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`。SGI12/13可见值A0→F0，14/15两次均00；这些异时样本不证明安全分类、永久不可写或真实内部优先级，不放宽guard。IRQ17 priority/config/PMR及真实deadline/IRQ仍未测试。
 
@@ -192,4 +193,4 @@ prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-b
 
 [prl2入口诊断](docs/aries-xnu-printf-entry.md)同轮stock通过后仅RAM boot一次：E CPSR=60000193、MPIDR=FFFFFFFF、STAGE=2、E MAGIC=32474944，符合冻结判读，确认本轮首guard因F=0拒绝，未读MPIDR、未调用printf。VM报告仍为0/8/800D8710，正文未显示；入口诊断完成，printf功能未通过。用户手动恢复后新Android boot ID `58cb60cc-64fe-44e6-94bf-940fba7097e4`、身份/原kernel/完整cmdline与boot_completed=1全符，累计约55次。178项单测、30项联合正向/四项负向及21项产物检查为上机前依据；不推断SCR/NMFI或FIQ安全性，原guard保持。
 
-[prl3独立SCTLR诊断](docs/aries-xnu-printf-sctlr.md)已离线完成并冻结：仅保存既有84000520读取值，无新增CP访问，追加raw/cookie两行；原controller指令和28个功能guard保持。SHA `361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`，185项单测、36项联合正向/四项负向和30项产物检查通过，prl1/prl2整像SHA不变。离线确认最后SCTLR写为读改写且保留bit27，原FIQ链在首次未审callee前已写当前SVC栈，不能放宽F前提；合成NMFI输入不模拟硬件F写限制。26行判读已冻结。实现提交 `a4653a0` 后，同轮stock正对照已通过：新Android boot ID `ee3c1295-56b8-48be-8fcd-98698e808f4a`，身份/原kernel/完整cmdline与boot_completed=1全符，累计约56次。随后仅一次prl3 RAM boot，Sending/Booting OKAY（0.855/0.058秒），累计约57次；照片26行与冻结诊断判据全符：SCTLR=30C5787D/S MAGIC=334C5443，本次既有post-MMU读取所见NMFI bit27=0；E CPSR=60000193/MPIDR=FFFFFFFF/STAGE=2/E MAGIC=32474944，原首guard因F0拒绝、printf未调用。诊断完成，printf功能未通过；不推SCR.FW/F0原因或FIQ安全性，guard保持。用户澄清此前忘了重启后完成手动恢复，新Android boot ID `2112e360-78f4-4735-8db9-b223c1690969`、三种serial/身份/原kernel/完整cmdline与boot_completed=1全符，未重发。后续有界离线审查已核原FIQ首callee为VFP保存leaf，正常返回后的TTBR0/CONTEXTIDR访问仍未审；现有reporter有banked现场、私有存储/嵌套和字形缺口。独立FIQ真机接入仍为设计；[host1 raw捕获模型](docs/aries-xnu-fiq-capture-model.md)已离线实现并验证，尚无新boot候选，不据此放宽F前提。
+[prl3独立SCTLR诊断](docs/aries-xnu-printf-sctlr.md)已离线完成并冻结：仅保存既有84000520读取值，无新增CP访问，追加raw/cookie两行；原controller指令和28个功能guard保持。SHA `361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`，185项单测、36项联合正向/四项负向和30项产物检查通过，prl1/prl2整像SHA不变。离线确认最后SCTLR写为读改写且保留bit27，原FIQ链在首次未审callee前已写当前SVC栈，不能放宽F前提；合成NMFI输入不模拟硬件F写限制。26行判读已冻结。实现提交 `a4653a0` 后，同轮stock正对照已通过：新Android boot ID `ee3c1295-56b8-48be-8fcd-98698e808f4a`，身份/原kernel/完整cmdline与boot_completed=1全符，累计约56次。随后仅一次prl3 RAM boot，Sending/Booting OKAY（0.855/0.058秒），累计约57次；照片26行与冻结诊断判据全符：SCTLR=30C5787D/S MAGIC=334C5443，本次既有post-MMU读取所见NMFI bit27=0；E CPSR=60000193/MPIDR=FFFFFFFF/STAGE=2/E MAGIC=32474944，原首guard因F0拒绝、printf未调用。诊断完成，printf功能未通过；不推SCR.FW/F0原因或FIQ安全性，guard保持。用户澄清此前忘了重启后完成手动恢复，新Android boot ID `2112e360-78f4-4735-8db9-b223c1690969`、三种serial/身份/原kernel/完整cmdline与boot_completed=1全符，未重发。后续有界离线审查已核原FIQ首callee为VFP保存leaf，正常返回后的TTBR0/CONTEXTIDR访问仍未审；现有reporter有banked现场、私有存储/嵌套和字形缺口。独立[fiq1合成自测](docs/aries-xnu-fiq-selftest.md)已接入builder并冻结17行判据；[host1 raw捕获模型](docs/aries-xnu-fiq-capture-model.md)保持独立，不能据此放宽F前提。

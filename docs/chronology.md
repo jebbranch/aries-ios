@@ -438,3 +438,21 @@ Python/bash语法、Krait C交叉编译、模型反汇编/无relocation和固定
 没有设备命令、boot镜像SHA或新boot ID；累计仍约57次，最近已核Android boot ID仍为
 `2112e360-78f4-4735-8db9-b223c1690969`（本轮未重新采集）。
 测试/反汇编/摘要仅在out，结论见[host1专题](aries-xnu-fiq-capture-model.md)，提交保留本地，不push。
+
+## fiq1 离线冻结：合成 FIQ 向量/raw/有限显示，等待本轮对照
+
+基线 `ef7c65d` 后新增独立 `aries.xnu_fiq=fiq1`，不调用printf、不推进arm_init，
+不写DGT/GIC/SCR，不请求F mask。injector主动切FIQ mode并构造SPSR/LR，再跳真实高向量+1C。
+单页VA813F4000/PA853F4000，私有+C60..D00为64B record/32B行缓冲/64B绘图栈；
+不使用原64B入口帧，draw后检查低24B栈及双record canary。
+冻结完整17行及全字段关系，详见[fiq1专题](aries-xnu-fiq-selftest.md)。
+
+镜像 SHA-256 `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`，
+27,858,944 B；模块页SHA `9d8f90a4c89ee488a9f9553a8332074a1a3880453936042dcede28b3432ab287`。
+12项模块/4项接入专项、全量216项单测、精确镜像10项联合正向/8项负向及37项产物检查通过；
+独立像素参考、六raw STR漏写、最终draw后canary损坏的敏感性检查通过。
+Python/bash语法、Krait编译、反汇编/无relocation、固定kernelcache审计与inspect通过；
+原prl3整像SHA不变，prefix CP访问序列27项不变。
+
+尚未发本轮stock/candidate设备命令，无新boot ID；累计仍约57次。
+合成入口不证明硬件FIQ投递、首次事件、嵌套或异步安全，printf F guard保持；提交保留本地，不push。

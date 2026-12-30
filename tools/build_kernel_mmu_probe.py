@@ -151,7 +151,10 @@ def console_input_marker(
     printf_log: bool = False,
     printf_entry_diagnostics: bool = False,
     printf_sctlr_diagnostics: bool = False,
+    fiq_self_test: bool = False,
 ) -> str:
+    if fiq_self_test:
+        return "aries.xnu_fiq=fiq1"
     if printf_sctlr_diagnostics:
         return PRINTF_SCTLR_MARKER
     if printf_entry_diagnostics:
@@ -226,7 +229,10 @@ def patch_flat(
     arm_init_cpu_state: bool = False, exception_report: bool = False,
     exception_self_test: bool = False, exception_page: bytes | None = None,
     board_clock: bool = False,
+    fiq_self_test: bool = False,
 ) -> tuple[bytes, tuple[dict, ...]]:
+    if fiq_self_test and not exception_report:
+        raise ValueError("FIQ self-test requires the exception vector page")
     if board_clock and not exception_report:
         raise ValueError("board clock requires the exception vector page")
     if exception_report and not console:
@@ -268,6 +274,8 @@ def patch_flat(
             raise ValueError("high-vector exception code cave is not zero-filled")
         vector_slots = XNU_VECTOR_SLOTS + (((0x18, bytes.fromhex("60f08fe2"), "irq"),)
                                          if board_clock else ())
+        if fiq_self_test:
+            vector_slots += ((0x1C, bytes.fromhex("6cf08fe2"), "fiq"),)
         for slot, expected, name in vector_slots:
             observed = bytes(result[vector_offset + slot:vector_offset + slot + 4])
             if observed != expected:
@@ -281,7 +289,7 @@ def patch_flat(
                 "kind": f"guarded high-vector {name} branch to standalone reporter",
                 "runtime_vector_vm_address": hex(0xFFFF0000 + slot),
                 "handler_vector_page_offset": hex({0x04: 0x200, 0x0C: 0x230, 0x10: 0x260,
-                                                   0x18: 0x1C0}[slot]),
+                                                   0x18: 0x1C0, 0x1C: 0x1C0}[slot]),
             })
         result[vector_offset + XNU_VECTOR_CAVE_OFFSET:vector_offset + PAGE] = exception_page[XNU_VECTOR_CAVE_OFFSET:]
         extended_plan.append({
@@ -448,7 +456,15 @@ def build(
     printf_log: bool = False,
     printf_entry_diagnostics: bool = False,
     printf_sctlr_diagnostics: bool = False,
+    fiq_self_test: bool = False,
 ) -> tuple[bytes, dict]:
+    if fiq_self_test:
+        if not (console and exception_report and exception_registers):
+            raise ValueError("FIQ self-test requires --xnu-console, --xnu-exception-report and --exception-registers")
+        if any((board_clock, vm_bootstrap, dgt_clock_provider, generic_timer_probe,
+                exception_self_test, arm_init_progress, arm_init_cpu_state,
+                panic_log, printf_log, printf_entry_diagnostics, printf_sctlr_diagnostics)):
+            raise ValueError("FIQ self-test cannot combine with another diagnostic/progress mode")
     if printf_sctlr_diagnostics and not printf_entry_diagnostics:
         raise ValueError("printf SCTLR diagnostics requires --printf-entry-diagnostics")
     if printf_entry_diagnostics and not printf_log:
@@ -517,6 +533,7 @@ def build(
                     **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
                     **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
                     **({"XNU_PANIC_LOG": 1} if panic_log else {}),
+                    **({"XNU_FIQ_SELF_TEST": 1} if fiq_self_test else {}),
                     **({"XNU_PRINTF_LOG": 1} if printf_log else {})},
             EXCEPTION_SOURCE, section=b".text.aries_xnu_exception",
         )
@@ -525,7 +542,16 @@ def build(
         arm_init_cpu_state=arm_init_cpu_state, exception_report=exception_report,
         exception_self_test=exception_self_test, exception_page=exception_page,
         board_clock=board_clock,
+        fiq_self_test=fiq_self_test,
     )
+    fiq_manifest = None
+    if fiq_self_test:
+        import fiq_selftest as fiq
+        fiq_page = fiq.build(clang)
+        if len(payload) != fiq.VA - (VIRT_BASE + PAGE) or len(fiq_page) != PAGE:
+            raise ValueError("FIQ self-test page must follow the pinned flat image")
+        payload += fiq_page
+        fiq_manifest = fiq.manifest(fiq_page)
     dgt_page = None
     if dgt_clock_provider:
         dgt_defs = {"XNU_VM_BOOTSTRAP": 1} if vm_bootstrap else {}
@@ -735,6 +761,8 @@ def build(
                 definitions["XNU_EXCEPTION_SELF_TEST"] = 1
             if exception_registers:
                 definitions["XNU_EXCEPTION_REGISTERS"] = 1
+            if fiq_self_test:
+                definitions["XNU_FIQ_SELF_TEST"] = 1
             if printf_sctlr_diagnostics:
                 definitions["XNU_PRINTF_SCTLR_DIAGNOSTICS"] = 1
             if generic_timer_probe:
@@ -834,6 +862,13 @@ def build(
                 "entry replaced by the screen sink; original gate=0 OS-log path returns before the terminal report; "
                 "this is not a naturally reached startup log or continuation into later arm_init/GIC/IRQ setup"
             )
+        if fiq_self_test:
+            screen_lines = ["FIQ TEST", "Raw synthetic FIQ capture, fixture checks and terminal report"]
+            screen_meaning = (
+                "after post-MMU console, explicitly switch SVC to FIQ mode, construct SPSR/LR and "
+                "jump through the real high-vector FIQ slot; capture raw fields and draw a bounded report; "
+                "no hardware FIQ delivery, DGT/GIC, printf or arm_init continuation"
+            )
         screen_report = {
             "screen_progress": {
                 **screen.report(),
@@ -849,6 +884,7 @@ def build(
                     "vm_bootstrap": vm_bootstrap,
                     "board_clock": board_clock,
                     **({"printf_log": True} if printf_log else {}),
+                    **({"fiq_self_test": True} if fiq_self_test else {}),
                 } if console else {
                     "checker": "shim copied XNU and is about to enter",
                     "horizontal": "XNU reached the existing initial-table callback",
@@ -905,6 +941,7 @@ def build(
             printf_log,
             printf_entry_diagnostics,
             printf_sctlr_diagnostics,
+            fiq_self_test,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -925,6 +962,7 @@ def build(
         printf_log,
         printf_entry_diagnostics,
         printf_sctlr_diagnostics,
+        fiq_self_test,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -975,6 +1013,7 @@ def build(
             "early_log": log_manifest,
             "panic_log": panic_log_manifest,
             **({"printf_log": printf_log_manifest} if printf_log else {}),
+            **({"fiq_self_test": fiq_manifest} if fiq_self_test else {}),
             "exception_abt_stack_top_va": hex(EXCEPTION_ABT_STACK_TOP) if exception_report else None,
             "exception_und_stack_top_va": hex(EXCEPTION_UND_STACK_TOP) if exception_report else None,
             "exception_panic_stack_top_va": hex(EXCEPTION_PANIC_STACK_TOP) if exception_report else None,
@@ -1044,6 +1083,8 @@ def main() -> None:
                         help="record raw controller entry and early rejection on its private stack; requires --printf-log")
     parser.add_argument("--printf-sctlr-diagnostics", action="store_true",
                         help="save the existing post-MMU SCTLR read without a new CP access; requires --printf-entry-diagnostics")
+    parser.add_argument("--fiq-self-test", action="store_true",
+                        help="synthetic FIQ vector/capture/display terminal self-test; requires console and register rows")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -1065,6 +1106,7 @@ def main() -> None:
             printf_log=args.printf_log,
             printf_entry_diagnostics=args.printf_entry_diagnostics,
             printf_sctlr_diagnostics=args.printf_sctlr_diagnostics,
+            fiq_self_test=args.fiq_self_test,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

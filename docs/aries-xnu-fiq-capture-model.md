@@ -100,3 +100,6 @@ python3 -m unittest discover -s tests -p test_xnu_fiq_capture_model.py -v
 本轮没有设备命令、新镜像SHA或新boot ID，累计仍约57次RAM boot。
 最近一次已核验Android boot ID仍是 `2112e360-78f4-4735-8db9-b223c1690969`，
 这里引用历史核验，不声称本轮重新采集设备状态。所有提交保留本地，不push。
+
+后续已单独收敛为[fiq1合成入口自测](aries-xnu-fiq-selftest.md)：
+新模块接入真实高向量与有限显示，host1本身保持纯离线；两者均不证明硬件FIQ投递或首次事件所有权。

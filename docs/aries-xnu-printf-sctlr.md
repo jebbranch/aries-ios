@@ -270,3 +270,6 @@ prl3 字体也没有可用的 Q map/glyph，直接复用标签 FIQ 会丢 Q，�
 无栈/无显示、不接入builder，15项专项与全量200项测试通过。
 它只验证合成FIQ入口的寄存器银行、原始字段与有限写集；普通latch不能保留首次事件的反例也已固定。
 真机私有存储、高向量接入和显示仍待设计；没有新boot候选或设备操作，F前提保持。
+
+后续已冻结独立[fiq1合成入口/有限显示候选](aries-xnu-fiq-selftest.md)，
+显式构造FIQ mode/SPSR/LR，不继续printf，也不放宽其F guard；host1仍单独保留。

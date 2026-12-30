@@ -333,6 +333,14 @@ mmu_checkpoint:
         cmp     r6, r7
         bne     fail_map
 #endif
+#ifdef XNU_FIQ_SELF_TEST
+        @ The standalone page must retain the original executable RAM section.
+        load32  r4, TABLE_VA + 0x2000
+        ldr     r6, [r4, #0x4c]
+        load32  r7, 0x85310402
+        cmp     r6, r7
+        bne     fail_map
+#endif
 #ifdef XNU_EXCEPTION_REPORT
         @ Standalone handlers set their own SP on entry. Require high vectors,
         @ A32 exceptions, LE data and the pinned TEX-remap interpretation.
@@ -371,6 +379,10 @@ mmu_checkpoint:
         b       console_boot
 .Lconsole_boot_return:
         pop     {r3, lr}
+#ifdef XNU_FIQ_SELF_TEST
+        load32  r12, 0x813f4200
+        bx      r12
+#endif
 #ifdef XNU_GENERIC_TIMER_PROBE
         b       generic_timer_probe
 #endif
