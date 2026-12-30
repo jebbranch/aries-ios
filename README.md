@@ -131,7 +131,7 @@
 ## 当前可继续的工作
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)独立回到exc3已捕获的真实timebase panic，使用原format和capture中的实参调用原XNU formatter，验收屏幕诊断文字；本地153项测试与最终镜像helper重放22项检查通过，同轮stock正对照已通过，尚待一次候选的真机画面。它不启用GIC/DGT/VM续行，不等于正常启动滚屏。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；继续离线核查访问视图。功能验收仍以vm1的 `800D8710` 为已通过边界；真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
+2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)独立回到exc3已捕获的真实timebase panic，使用原format和capture中的实参调用原XNU formatter，验收屏幕诊断文字；本地153项测试与最终镜像helper重放22项检查通过，同轮stock正对照已通过，候选仅RAM boot一次、ABOOT接受，完整画面待核。它不启用GIC/DGT/VM续行，不等于正常启动滚屏。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；继续离线核查访问视图。功能验收仍以vm1的 `800D8710` 为已通过边界；真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -157,8 +157,8 @@
 
 **边界**：独立频率精度、长期时钟服务、FIQ/中断/decrementer、完整 `arm_init`、Aries ADT、驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：[irq3](docs/aries-xnu-board-clock-irq3.md)同轮stock通过后仅RAM boot一次（SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`）。照片 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段确认 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`。SGI12/13可见值A0→F0，14/15两次均00；这些异时样本不证明安全分类、永久不可写或真实内部优先级，不放宽guard。IRQ17 priority/config/PMR及真实deadline/IRQ仍未测试。
+**irq3已归档现场**：[irq3](docs/aries-xnu-board-clock-irq3.md)同轮stock通过后仅RAM boot一次（SHA `e62f43c42c69efd0bdd5e4f8d15ebf4f509d15da869c056909a95100d2942f9e`）。照片 `IRQ1=4/STATE=0/IRQS=EOIS=0`，五字段确认 `FAIL AT=813F7140/MMIO=0200040C/GOT=0000F0F0/EXPECT=F0F0F0F0/MASK=FFFFFFFF`，新增 `PRE SGI=0000A0A0/ENAB=00023FFF/PEND=80040000/ACTIVE=0`。SGI12/13可见值A0→F0，14/15两次均00；这些异时样本不证明安全分类、永久不可写或真实内部优先级，不放宽guard。IRQ17 priority/config/PMR及真实deadline/IRQ仍未测试。
 
-**恢复与下一步**：用户手动重启后，新boot ID `a46619c3-7297-4dc6-b432-dabc08fb6a0d`、aries/msm8960/MI 2S及三种serial433a63de、原kernel/完整cmdline和boot_completed=1全符；这是手动恢复，不是候选自行返回。累计约49次RAM boot，无自动重发/重启。[plg1](docs/aries-xnu-panic-log.md)已完成本地153项测试、原helper到原formatter及九行报告的最终镜像22项重放检查；原panic文本为 `"rtclock timebase_callback: invalid constant 0 / 1"`，真机判据已写入专题；同轮stock已自报通过，新boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，累计约50次RAM boot，候选尚未dispatch。该重放从合成0/1输入开始，不证明完整arm_init、面板或正常启动日志。本次交接没有重复启动irq3。
+**当前plg1现场与下一步**：[plg1](docs/aries-xnu-panic-log.md)已完成153项测试、22项最终镜像helper重放及27项独立产物检查；软件路径从合成0/1输入开始，经原panic调用和原formatter，123字节/完整可见像素及原九行报告通过。同轮stock已自报通过，新Android boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`。候选随后仅RAM boot一次（SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`），ABOOT Sending/Booting OKAY，累计约51次；完整画面和手动恢复待核，不以接受镜像判日志成功。本候选应显示原PANIC九行及下方原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 和两个适配层标签；先按冻结判据收图，再恢复Android。当前仍不证明完整arm_init、正常滚屏或IRQ投递，没有重复启动irq3。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约50次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约51次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

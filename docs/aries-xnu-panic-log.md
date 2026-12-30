@@ -5,6 +5,8 @@
 真实timebase panic，以原格式及原实参验收屏幕输出链路。
 这不是正常启动滚屏，不验证完整 `_printf`/OS log/msgbuf，也不续行panic。
 
+当前状态：同轮stock已通过，plg1仅dispatch一次、ABOOT接受；真机完整画面与手动恢复待核。
+
 ## 固定来源与执行边界
 
 - kernelcache为iPhone5,1 / 14G61，SHA-256
@@ -123,3 +125,19 @@ SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。Sending
 transport/ro.serialno/boot serial均433a63de，原kernel/完整cmdline及boot_completed=1全符。
 证据 `plg1-round-{initial-android,stock-dispatch,stock-android}.json`及product/fastboot日志仅在out。
 累计约50次RAM boot；本条plg1候选未dispatch，无提权或分区写，未push。
+
+## plg1已单次dispatch，画面待核
+
+同轮stock自报通过并提交 `08c93b0` 后，root重新核对设备身份、
+完整原cmdline和stock boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，
+确认冻结镜像和三份本地preflight/replay/artifact报告绑定同一SHA。
+显式ADB进fastboot，wrapper核MSM8960，仅执行一次
+`fastboot -s 433a63de boot out/boot-probe/aries-xnu-panic-plg1.img`。
+SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，
+Sending/Booting OKAY（0.855/0.057秒）；累计约51次RAM boot。
+
+这只证明ABOOT接受镜像并开始执行，尚无本轮屏幕证据，不能判定日志成功。
+本轮无iOS侧boot ID；`5d2b0be0-6f2a-4260-ac29-044640341f53`为dispatch前Android身份。
+`plg1-round-candidate-dispatch.json`及绑定product/fastboot日志只留out。
+不自动重发/重启；下一步先采集完整画面，对照冻结九行+三行判据，再手动恢复并核验Android。
+没有提权、flash/erase或其他分区写命令，未push。

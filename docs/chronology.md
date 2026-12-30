@@ -160,3 +160,13 @@ SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`；Sending
 新boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，设备身份/三种serial、
 原kernel/完整cmdline及boot_completed=1全符，累计约50次RAM boot。
 plg1候选尚未dispatch，见[专题](aries-xnu-panic-log.md)。无提权/分区写/推送。
+
+## plg1单次RAM dispatch：ABOOT接受，真实文本画面待核
+
+同轮stock通过并提交 `08c93b0` 后，root重新核验身份及dispatch前Android
+boot ID `5d2b0be0-6f2a-4260-ac29-044640341f53`，serial433a63de/product MSM8960。
+候选SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，
+仅RAM boot一次，Sending/Booting OKAY（0.855/0.057秒），累计约51次RAM boot。
+无本轮iOS侧boot ID、屏幕结果或恢复证据，不能据此判日志成功；
+下一步先收完整画面，再手动恢复核验，详见[plg1专题](aries-xnu-panic-log.md)。
+无自动重发、提权、flash/erase或其他分区写命令，未push。
