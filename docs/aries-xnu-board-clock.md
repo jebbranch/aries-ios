@@ -3,7 +3,7 @@
 本步承接已真机通过的 `vm1`（`800D8710`），目标是在 `800D8786` 的
 EntropyData 消费者调用前完成 CPU0 callback 安装、原 deadline consumer、
 两次分别重装的 DGT PPI17 IRQ，以及持续早期屏幕日志的集中验收。
-**同轮stock已通过；irq1尚未启动，累计约44次 RAM boot。**
+**同轮 stock 已通过；irq1 已单次 RAM boot，ABOOT 接受，屏幕报告和恢复待核验，累计约45次 RAM boot。**
 
 唯一输入 marker：`aries.xnu_clock=irq1`。最终镜像
 `out/boot-probe/aries-xnu-board-irq1.img`，27,887,616 bytes，SHA-256：
@@ -193,6 +193,16 @@ transport/ro.serialno/硬件serial均433a63de，初始boot ID为
 `a94fa5a6-3d0b-49b0-a957-7fa6d2320c4e`、boot_completed=1、原kernel/完整cmdline
 及身份均通过。证据 `irq1-round-{initial-android,stock-dispatch,stock-android}.json`、
 `irq1-round-stock-{product,fastboot}.log`。累计约44次，irq1尚未启动。
+
+随后提交 stock 记录 `2509e04`，candidate helper 重新核对同一 stock boot ID/cmdline、
+最终镜像 SHA 及三份通过的最终离线报告。ADB 显式绑定已核验目标，进入 fastboot 后
+固定 `-s 433a63de`，wrapper 核对 product=MSM8960；仅执行一次
+`fastboot -s 433a63de boot out/boot-probe/aries-xnu-board-irq1.img`。
+Sending/Booting 均 OKAY（0.856/0.058秒），累计约45次 RAM boot。
+证据 `irq1-round-candidate-dispatch.json`、`irq1-round-candidate-{product,fastboot}.log`。
+**当前仅确认 ABOOT 接受，尚未收到本轮屏幕报告；未判定 CPU0 IRQ/日志功能通过，
+未取得候选后的 Android 恢复 boot ID。** 保留当前画面，不自动重发或重启；
+先按上述冻结21行判据核对照片，再由用户手动恢复并核验 Android。
 
 完整 `arm_init`、idle/sleep/SMP reset-vector、EntropyData、kernel allocator/bootstrap、scheduler IRQ、Aries ADT、
 独立频率校准、SMP、休眠、驱动与 userland 均不属于本步已验证事实。
