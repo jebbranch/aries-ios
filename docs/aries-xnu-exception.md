@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，尚未上机**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮已启动一次 stock RAM 正对照，ABOOT 接受，Android 自报待核验；累计约 35 次 RAM boot，异常候选仍已发起 3 次，und3/exc3 尚未启动。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3/exc3 已完成离线验证，尚未上机**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成；累计约 35 次 RAM boot，异常候选仍已发起 3 次，und3/exc3 尚未启动。
 
 ## und3/exc3 下一轮候选与九行冻结判据
 
@@ -254,10 +254,10 @@ FSR/FAR 由补充回复 `na,正在重启` 确认。PC 是已接管的 `_panic` �
 用户手动恢复后，仅用 `adb -s 433a63de` 核验 `aries`、两种 serial 均 `433a63de`、新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。证据 `out/boot-probe/exception-v2-resume-exc2-recovery.json`。本轮结束于正常 Android；累计约 34 次 RAM boot，没有新增候选、没有分区写入，也未自动 push。
 
 
-## und3/exc3 上机轮：stock 已接受，Android 自报待核验
+## und3/exc3 上机轮：stock 对照通过，und3 待启动
 
 用户确认“现在可以看屏幕”后，仅用 `adb -s 433a63de` 核对初始 Android：`aries`、两种 serial 均 `433a63de`、boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`sys.boot_completed=1` 和原内核版本。该初始 ID 与上轮手动恢复一致，未把它当作本轮 stock 新 ID。初始证据 `out/boot-probe/exception-v3-round-initial-android.json`。
 
 本地 60 项 preflight、两镜像 hash/逐字节审计和九行冻结判据已完成并提交；远端 `230f1d4` 的 CI 也已 success。再次 inspect stock 并核对 SHA-256 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` 后，执行 `adb -s 433a63de reboot bootloader`，由 `bash tools/fastboot-aries-getvar.sh product` 核验 `MSM8960`，仅执行一次 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`；Sending/Booting 均 OKAY。日志 `out/boot-probe/exception-v3-round-stock-fastboot.log`，dispatch 摘要 `out/boot-probe/exception-v3-round-stock-dispatch.json`。累计约 35 次 RAM boot。
 
-当前仅确认 ABOOT 接受 stock，Android 新 boot ID、身份及启动完成待核验；不启动 und3/exc3，不以屏幕或 OKAY 替代 stock 自报。恢复方式仍为长按电源、音量下＋电源进 fastboot、音量上＋电源进 recovery，必要时扣电池；本轮无提权或分区写入命令。
+该阶段仅确认 ABOOT 接受 stock，未据此启动 und3/exc3。随后取得本轮设备自报：`aries`、两种 serial 均 `433a63de`、新 boot ID `39bb36fb-c322-49c8-b330-809ed5f3113b`、`sys.boot_completed=1`、内核 `3.4.113-perf-gd0a163f` 和含 serial 的 cmdline；与初始 ID 不同。本轮 stock 正对照通过，原始证据 `out/boot-probe/exception-v3-round-stock-android.json`。und3/exc3 尚未启动。恢复方式仍为长按电源、音量下＋电源进 fastboot、音量上＋电源进 recovery，必要时扣电池；本轮无提权或分区写入命令。

@@ -121,7 +121,7 @@
 
 ## 当前状态
 
-und3/exc3 上机轮已开始：用户确认可以看屏幕后，核验初始 Android 身份并启动独立 stock RAM 正对照，ABOOT Sending/Booting 均 OKAY，Android 新 boot ID/启动完成仍待核验。累计约 35 次 RAM boot；und3/exc3 尚未启动。下一步必须先通过该 stock 对照，见 [本轮记录](docs/aries-xnu-exception.md)。
+und3/exc3 上机轮 stock 正对照已通过：新 boot ID `39bb36fb-c322-49c8-b330-809ed5f3113b`、`aries` / 两种 serial `433a63de` 及 `sys.boot_completed=1` 已核验。累计约 35 次 RAM boot；und3/exc3 尚未启动，下一步按冻结判据验证 und3 九行，见 [本轮记录](docs/aries-xnu-exception.md)。
 
 当前 **P2 已在无注入 exc2 上捕获 timebase constant 校验失败的真实软件 panic**：PC `80026D80`、caller LR `800DE88B`、CPSR `800000B3`、FSR/FAR N/A。同版 `0x800de886` 的 Thumb BL 与 LR 精确对应，错误字符串为 `rtclock timebase_callback: invalid constant %ld / %ld`。这证明 exc2 沿用的 v4 hook 已续行并执行 `0x800d6420` 调用，进入 `0x800de7d0` helper；尚未证明 helper 返回、boot-argument parser 或完整 `arm_init`。原 v4 两次仅见 ARM STATE 的历史边界保留在 [console 记录](docs/aries-xnu-console.md)。
 
