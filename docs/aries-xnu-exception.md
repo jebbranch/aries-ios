@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：两个 RAM-only 候选已完成离线验证；**und1 已发起 RAM boot，等待用户读取屏幕，尚无真机异常报告阳性**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 31 次 RAM boot，异常候选已发起 1 次。
+状态：两个 RAM-only 候选已完成离线验证；**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，尚未通过完整自测**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 31 次 RAM boot，异常候选已发起 1 次。
 
 ## 候选与冻结判据
 
@@ -92,7 +92,7 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 `py_compile`、两个 shell 脚本 `bash -n`、Krait clang smoke、reporter ELF 无 relocation/反汇编、pinned kernelcache 审计、两镜像 inspect 均通过。Unicorn 已加入 `requirements-ci.txt`；本机隔离安装到 gitignored `out/exception-emulator`，使用 `PYTHONPATH=out/exception-emulator python3 -m unittest discover -s tests -v`。stock zImage、padding、ramdisk 与 trailer 逐字节保留；载荷变化均在声明的补丁范围内。没有候选真机结果，不能标记目标完成。
 
 
-## 本轮设备证据（UDF 已发起，等待读数）
+## und1 本轮设备证据与判据差异
 
 本地验证完成并提交 `5db06a6` 后核验 Android：`aries`、两种 serial 均 `433a63de`、原 boot ID `204acb7e-402a-4c63-865f-cdc5acd1d4f4`、`sys.boot_completed=1`。只读 getvar wrapper 的 inventory 调用补上显式 `-s`，提交 `f27996c`。
 
@@ -100,4 +100,10 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 
 用户确认“可以看”后，重新核对 und1 SHA-256 为 `7e4062cd0b789e232025aa796b9100e1a5bf38052fe55d87b0415b357f58fd05`，执行 `adb -s 433a63de reboot bootloader`；`bash tools/fastboot-aries-getvar.sh product` 再次返回 `MSM8960`。随后执行 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und1.img`，Sending / Booting 均 OKAY；日志 `out/boot-probe/exception-und1-fastboot.log`。累计约 31 次 RAM boot。
 
-**当前候选已启动，等待用户抄录六行现场；尚不认定进入报告器或自测通过。未启动 exc1，不自动重启设备。**
+用户抄录 PC `84000560`、EXC LR `84000564`、CPSR `80000193`，FSR/FAR 均 N/A，另确认第一行 UDF。这证明有可读的注入异常现场，但冻结判据要求 CPSR `800001D3`，实测 XOR `0x40`（FIQ mask），因此 **und1 未通过完整冻结自测**，不事后改判据为通过。原始结构化记录 `out/boot-probe/exception-und1-observation.json`。
+
+最终镜像中的 `0x84000550` 确为 `cpsid aif`，`0x84000558` 为仅写 APSR flags 的 MSR；reporter 原样读取/保存 SPSR 并格式化，独立模拟输入 `80000193` 与 `800001D3` 能分别输出，字体 9/D 也有不同点阵。当前没有发现软件路径清除 F 位的证据；本机 F 位改写受何控制尚不能确认，不能从一位差异推定具体安全寄存器值。
+
+用户手动恢复 Android；仅以 `adb -s 433a63de` 读取验证 `aries`、两种 serial 均 `433a63de`，boot ID `462c769d-9b8d-4666-80f0-82f3fb8cd3f7`，`sys.boot_completed=1`，内核 `3.4.113-perf-gd0a163f`。这是手动恢复，不是候选返回 Android。累计约 31 次 RAM boot，exc1 尚未启动。
+
+下一版将 UDF 紧前的实际 CPSR 快照与捕获的 SPSR 同时显示，预先冻结两者逐位一致的判据，不假设 F 位一定能置一。完成后再安排上机。
