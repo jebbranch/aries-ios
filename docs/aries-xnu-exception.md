@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，尚未上机**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 32 次 RAM boot，异常候选已发起 1 次。
+状态：**und1 已取得可读注入现场，但 CPSR 与冻结全值判据不符，未通过完整自测；und2/exc2 已通过 45 项离线测试，und2 已发起 RAM boot 等待读数，exc2 未启动**。目标是先让故意异常自证可读，再运行真实路径，取得故障记录；不再逐调用追加静态屏幕停点。当前累计约 33 次 RAM boot，异常候选已发起 2 次。
 
 ## und2/exc2 当前候选与冻结判据
 
@@ -28,7 +28,7 @@ FAR: N/A
 
 完整 und2 自测通过且用户手动恢复 Android、核对身份/新 boot ID 后，才运行无注入 exc2。其真实故障验收仍需读取完整现场；纯 HANG 无异常输出不能认作完成。候选均停在报告后等待手动恢复，不自动返回 Android。
 
-V2 本地验证为 45 项全部通过，包含 `193/193`、`1D3/1D3`、`193/1D3`、`1D3/193` 四种快照/SPSR 组合；不匹配组合原样显示两份不同数值。实际 callback 从非零 framebuffer 开始，先检查清零，再执行真正 MRS 与存储并验证快照等于 UDF 前 CPSR。两份状态的保存/绘字、readonly vector page、全部 framebuffer 输出字节、MMIO 顺序与最大 104-byte 栈均已检查。`py_compile`、shell 语法、Krait 交叉编译、ELF 无 relocation、同版 kernelcache 审计、镜像 inspect 与逐字节载荷审计通过。原 MMU v3 / console v4 的历史 SHA 未变。**这些仍是离线证据，V2 尚无真机读数。**
+V2 本地验证为 45 项全部通过，包含 `193/193`、`1D3/1D3`、`193/1D3`、`1D3/193` 四种快照/SPSR 组合；不匹配组合原样显示两份不同数值。实际 callback 从非零 framebuffer 开始，先检查清零，再执行真正 MRS 与存储并验证快照等于 UDF 前 CPSR。两份状态的保存/绘字、readonly vector page、全部 framebuffer 输出字节、MMIO 顺序与最大 104-byte 栈均已检查。`py_compile`、shell 语法、Krait 交叉编译、ELF 无 relocation、同版 kernelcache 审计、镜像 inspect 与逐字节载荷审计通过。原 MMU v3 / console v4 的历史 SHA 未变。**这些仍是离线证据；und2 现已发起 RAM boot，尚无真机读数。**
 
 ## und1/exc1 历史候选与冻结判据（保留，不追改）
 
@@ -144,7 +144,7 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 这否定“CPSID aif 必然使 F=1”的通用前提，但本机具体 SCR/NMFI 状态未知，不能据此判定实际原因。V2 直接比较实际快照与 SPSR，既保留 und1 未通过冻结判据的结论，也避免把架构条件当作本机事实。
 
 
-## und2 续接轮：stock 已通过，候选待启动
+## und2 续接轮：stock 已通过，候选已发起、等待读数
 
 从上一会话的 fastboot 状态续接，原第二版候选尚未启动。再次完成 45 项单测、Python/shell 语法、Krait 交叉编译、同版 kernelcache 审计、两份镜像 inspect 和三个输入/候选 SHA 核对；独立离线复核确认 und2 的 MRS/STR/UDF 地址、PRE 与 SPSR 的独立来源及 exc2 无注入，与冻结判据一致。没有修改候选字节。
 
@@ -153,3 +153,6 @@ post-MMU 检查原五项页表、显示描述符、`SCTLR.V=1 / TE=0 / EE=0 / TR
 有界轮询未取得 `433a63de` 的 Android 自报；用户确认手机显示 Android 开机动画或系统界面。以显式绑定序列号的 `adb -s 433a63de devices -l` 只读清单可见 `product:mk_aries model:MI_2S device:aries` 当前使用占位序列号 `0123456789ABCDEF`。没有向该占位序列号发送 shell/reboot 命令，没有改用另一台设备，也没有重发 RAM boot。历史入口 v2 记录过拔插 USB 后恢复序列号的同类现象，见 [入口探针记录](aries-xnu-entry-probe.md)。
 
 用户确认重新插拔 Mi 2S USB 后，`adb -s 433a63de` 恢复；设备自报 `aries`、两种 serial 均 `433a63de`、新 boot ID `49368d25-6659-484f-962f-3953d855c36e`、`sys.boot_completed=1`、内核 `3.4.113-perf-gd0a163f`，cmdline 含 `androidboot.serialno=433a63de`。结构化证据为 `out/boot-probe/exception-v2-resume-stock-android.json`。这次未重启、未重发镜像，只恢复 USB 连接。**本轮 stock 对照通过；用户已确认可观察 und2，候选待启动。exc2 未启动。**
+
+
+随后再次核对 und2 SHA-256、同一 stock boot ID 与设备身份，通过 `adb -s 433a63de reboot bootloader` 进入 fastboot，再用只读 wrapper 确认 `MSM8960`，执行 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-exception-und2.img`。Sending/Booting 均 OKAY，日志 `out/boot-probe/exception-v2-resume-und2-fastboot.log`；累计约 33 次 RAM boot。**当前仅证明 ABOOT 接受候选；等待用户抄录六行，不判定自测通过，不启动 exc2，不自动重启。**
