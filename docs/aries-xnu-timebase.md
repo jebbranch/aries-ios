@@ -113,7 +113,7 @@ Aries 公开板级参考中的 DGT/GPT `6,750,000 / 32,768 Hz`、timer `0x0200a0
 
 ## cnt1：只读计时器能力探针的冻结判据
 
-**状态：cnt1 的九行完成判据全部通过；原始 CNTFRQ=`FF75AD8F`，两份 CNTPCT 的模差为零，没有取得计数变化证据。用户正在手动恢复 Android，恢复身份/新 boot ID/启动完成待核验。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
+**状态：cnt1 的九行完成判据全部通过；原始 CNTFRQ=`FF75AD8F`，两份 CNTPCT 的模差为零，没有取得计数变化证据。用户手动恢复后的身份、新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904` 与启动完成均已核验。** 独立输入 marker 为完整字符串 `aries.xnu_timer=cnt1`，不是执行输出。唯一主动 UDF 是本模式的完成报告，不沿用 `und3` 自测或 `exc3` 真实 panic 的语义。输入 DeviceTree、timebase helper 和频率字段未修改；探针在 guarded post-MMU console 后执行，不进入 `arm_init`。
 
 构建命令（仅主机离线打包）：
 
@@ -184,3 +184,10 @@ R2: 00000000
 **九行全部符合上机前冻结的完成判据。** PC/LR 是主动 UDF 位置，不是三个读取指令的先行 Undefined；PRE 与捕获 SPSR 逐位相同。它证明本次路径从三条读取指令走到了主动报告点，捕获的 CNTFRQ 原始值为 `0xFF75AD8F`（u32 `4285902223`），两次 CNTPCT 的模 2^64 差为 `0`。不能把该原始值当作真实 Hz，也不能从一次有限窗口零差宣称计数器永久停机、硬件不存在或默认 timebase 已可用。本模式未保存两份原始 64 位样本，下一步需要先区分样本值、实现特征与访问/交接状态，再讨论时钟适配。
 
 原始抄录和判定保存在 `out/boot-probe/cnt1-round-observation.json`；stock、候选 SHA 和 dispatch 分别与本轮日志配对。没有修改 timebase 输入、启动 timer、执行 `arm_init` 或添加新的 timer MMIO。用户已被请长按电源恢复 Android，答复“正在重启，稍等”；恢复证据另行核验，不能把手动恢复当作候选自行返回。累计约 **39 次 RAM boot**。
+
+
+### cnt1 收尾与下一功能步的范围
+
+用户手动重启后，仅以 `adb -s 433a63de` 核验 `aries/MI 2S`、两种 serial `433a63de`、新 boot ID `3fa96138-2659-4242-b944-de40ca4a9904`、`sys.boot_completed=1`、原 kernel 和完整 cmdline。记录 `out/boot-probe/cnt1-round-recovery-android.json`；这是手动恢复，不是 cnt1 自行返回；累计仍约 39 次 RAM boot。独立复核实际镜像和真实报告器未发现 R0 污染或非零差值被人为清零：MRC 后 R0 未被修改、样本寄存器未被 PRE/loop 覆盖，SUBS/SBC 与原始 frame 捕获一致。
+
+本轮局限是仅报告差值、未保留 raw 样本和实现特征，但若下一实现不依赖 generic timer，不应默认再拆一轮只为补齐这些元数据。后续改为以“最小 clock provider 的功能闭环”为一轮语义轴：优先离线收敛已审计的 MSM timer 映射/初始化、匹配的计数与频率单位、CPUData 安装时序及失败退出；候选应在有界范围内证明计数变化、换算及 timebase helper 真实返回，仍未具备完整中断服务时在依赖它之前终止。必要原始状态和异常放在同一份报告，不再逐函数增设屏幕停点。若存在会改变实现路线且无法离线消除的硬件未知，才单独设计区分性实验；不以任意频率绕过 guard。
