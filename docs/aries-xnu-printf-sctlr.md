@@ -276,3 +276,8 @@ prl3 字体也没有可用的 Q map/glyph，直接复用标签 FIQ 会丢 Q，�
 
 fiq1后续真机17行及手动恢复验收已全部通过（PRE60000093/CPSR60000091）；
 这只补齐早期合成入口/raw/有限显示证据，不能直接把固定fixture用于prl3或放宽printf F guard。
+
+后续[原F0最小窗口审计](aries-xnu-fiq-window.md)已绑定本页prl3镜像，
+从VM成功后到controller拒绝返回共32条动态指令、25次精确栈写，17项审计检查通过。
+各边界另接host1做raw/拒绝重入与反例检查；API CPSR和原MRS的主机观察差异分别保留。
+未接入新向量/代码页或执行printf，原guard保持；该离线步无新增RAM boot。

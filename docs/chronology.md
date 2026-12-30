@@ -520,3 +520,31 @@ C60..D00静态写集未见必然冲突，但异步arm后生命周期、部分初
 详见[fiq1后续审查](aries-xnu-fiq-selftest.md#后续只读收口不能直接拼入-prl3)。
 无代码/镜像变更、无新boot命令，累计仍约59次，最近已核恢复Android boot ID
 c8d4ec0d-4a6b-4759-970e-0a968d567b85；不push。
+
+
+## prl3 F0窗口与独立raw输入联结完成（纯离线，仍约59次）
+
+基线 `015bbf5`。新增两个主机审计工具及16项专项测试，不修改builder、
+设备汇编、原F guard或已有镜像。固定prl3 SHA
+`361290fabf8e74eadbdc91132d52ec1324d714b4e42a0301aab512f8ae9c905e`，
+由原joint replay到达VM成功点后，在813F57D0明确提供synthetic F0，
+观察至813F57F4（exclusive；尚未copy诊断或恢复VM帧）。
+32条动态指令、25次精确caller-stack写、16次读；controller完整上下文保持，
+17项检查全过。该路径不进入printf/logger INIT，无CP15、页表或高向量数据访问，
+候选私有区C60..D00无写；实际boot-table/high-vector模型字节前后一致。
+
+32个API快照输入独立host1 fixture，160组raw输入、1216处逐capture边界的
+合成FIQ重入拒绝、192处六STR漏写及32处preclaim第二SVC写入者反例均满足判据。
+字段初值逐项取反，不能用完成cookie替代完整字段和写集；普通latch不能保护首次事件。
+无联合向量/MMU/renderer、设备代码页分配或generation/arm/disarm生命周期证明。
+26个窗口API CPSR含非零ITSTATE，原MRS却不含；两种观察原样保留，
+独立Unicorn2.1.4最小主机复现确认可出现这种差异，尚未追到原replay首个产生点，
+不推断Krait硬件状态或FIQ安全。
+
+全量232项单测、16项最终专项、Python/bash语法、Krait交叉编译与Mach-O V7检查、
+固定kernelcache审计、prl3镜像inspect通过；原prl3、fiq1及kernelcache SHA均复核不变。
+window JSON SHA `aa6f2f015c405053d15afcd94ef3c6b6c20feebc0f82ceca0dd21b7c525d6364`；
+capture JSON SHA `713eb57a6a7682609f202a781b749aa73386cbb80b29773a5e0bf0d4b36b4e08`，
+彼此来源绑定核验通过；完整结果仅在out，元数据及复现入口见[窗口专题](aries-xnu-fiq-window.md)。
+本轮无设备命令、新boot ID、恢复采集或RAM boot，累计仍约59次；
+最近恢复事实引用上节，未冒充本轮重新核验。保持本地，不push。

@@ -106,3 +106,9 @@ python3 -m unittest discover -s tests -p test_xnu_fiq_capture_model.py -v
 
 fiq1后续已真机通过冻结17行及用户手动恢复验收，细节见上述专题；host1仍仅主机模型，
 不能将fiq1结果倒填为host1硬件投递/首次事件证据。
+
+后续[prl3最小窗口](aries-xnu-fiq-window.md)已把32条实际模型指令边界的数据输入本模块的独立fixture，
+完成raw/精确写集、每capture边界拒绝重入及漏写/首次事件反例检查。
+host1汇编字节和本页协议保持；没有接入prl3向量、MMU或renderer，
+也未增加generation/初始化/结束disarm契约。原API CPSR中的ITSTATE位保留为模型输入，
+不得称硬件FIQ SPSR。该步无新增RAM boot，累计仍约59次，详见窗口专题。
