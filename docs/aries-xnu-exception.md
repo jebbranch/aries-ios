@@ -1,6 +1,6 @@
 # Aries XNU early-stop report
 
-状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户手动恢复后的身份、新 boot ID 和启动完成均已核验；随后 exc3 已取得 PANIC 九行并确认 timebase 实参 `0/1`，用户手动恢复待核验**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 37 次 RAM boot，异常候选已发起 5 次。
+状态：**und2 六行真机自测通过，exc2 捕获 timebase constant 校验失败的真实 PANIC；新增原始 R0/R1/R2 行的 und3 已通过本轮九行冻结自测，用户手动恢复后的身份、新 boot ID 和启动完成均已核验；随后 exc3 已取得 PANIC 九行并确认 timebase 实参 `0/1`，用户手动恢复后的身份和启动完成已核验**。und1 的完整固定 CPSR 判据仍未通过。目标是先让故意异常自证可读，再运行真实路径取得故障记录；不逐调用追加静态屏幕停点。离线准备后用户确认可以看屏幕，本轮独立 stock RAM 正对照已核验身份、新 boot ID 和启动完成，随后 und3 经相同 serial/product guard RAM boot；累计约 37 次 RAM boot，异常候选已发起 5 次。
 
 ## und3/exc3 本轮候选与上机前九行冻结判据
 
@@ -319,4 +319,4 @@ R2: 00000001
 
 该结果与本轮同版 null-tree 模型一致，确认当前路径缺少有效 timebase 分子；不证明已确定 Aries 计时源、helper 已返回、完整 arm_init 或硬件时钟适配成功。真实实参只归属于 exc3；不把它倒填成 exc2 当时已显示的字段。后续先离线核对 PE/ADT 初始化与实际计数器读取契约，不写入仅能通过 guard 的任意频率。
 
-已请用户长按电源手动恢复 Android；身份、新 boot ID 与启动完成待核验。不自动重启、不再发起候选，累计仍约 37 次 RAM boot。
+用户确认“已回到 Android”；仅通过 `adb -s 433a63de` 核验 `aries`、两种 serial `433a63de`、新 boot ID `e295ebe6-6757-4b48-bb43-bbc0a70c6472`、`sys.boot_completed=1`、原内核版本及带 serial 的 cmdline。恢复证据 `out/boot-probe/exception-v3-round-exc3-recovery.json`；这是用户手动恢复，不是 exc3 自行返回。不自动重启、不再发起候选，累计仍约 37 次 RAM boot。
