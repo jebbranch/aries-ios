@@ -27,7 +27,7 @@ R2: 13579BDF
 
 两处 `XXXXXXXX` 必须是完整八位十六进制且逐位相同，不预设 F 位。R0/R1/R2 是 UDF 前用不改 flags 的 MOVW/MOVT 写入的三组不同值；PRE 快照与异常 SPSR 仍走独立保存路径。所有九行必须被实际覆盖绘制且可读；任一缺失、旧画面或数值不同均不通过，不能因 PC 相对 und2 移动而使用旧判据。
 
-本轮完整离线 preflight 为 55 项测试通过、无 skip，包含所有异常入口的原始寄存器保存、三个不同数值组合、完整九行 framebuffer、只读向量页、MMIO 顺序和最大 104-byte 栈检查；另实际执行 guarded callback，确认清 lock/PRE、写三组值、MRS/STR 与 UDF 地址。Python/shell 语法、Krait 交叉编译、reporter ELF 无 relocation/反汇编、固定 kernelcache 审计均通过。独立复建两镜像逐字节相同：每份 image 27,854,848 字节，kernel 26,099,712 字节；page 2048、kernel `0x80208000`、ramdisk `0x82200000`、tags `0x80200100`、ID 正确，原 cmdline 参数和 stock zImage、padding、ramdisk/trailer 保留。核验摘要 `out/boot-probe/exception-v3-image-validation.json`。
+本轮完整离线 preflight 为 60 项测试通过、无 skip，包含所有异常入口的原始寄存器保存、三个不同数值组合、完整九行 framebuffer、只读向量页、MMIO 顺序和最大 104-byte 栈检查；另实际执行 guarded callback，确认清 lock/PRE、写三组值、MRS/STR 与 UDF 地址。Python/shell 语法、Krait 交叉编译、reporter ELF 无 relocation/反汇编、固定 kernelcache 审计均通过。新增启动输入 CFG 的九项边界测试也纳入这 60 项；同版零树重放和六处后续直接 panic 条件见 [启动输入审计](aries-xnu-boot-inputs.md)。独立复建两镜像逐字节相同：每份 image 27,854,848 字节，kernel 26,099,712 字节；page 2048、kernel `0x80208000`、ramdisk `0x82200000`、tags `0x80200100`、ID 正确，原 cmdline 参数和 stock zImage、padding、ramdisk/trailer 保留。核验摘要 `out/boot-probe/exception-v3-image-validation.json`。
 
 und3/exc3 的 patched XNU payload 完全相同。exc3 的 4 KiB loader prefix 与已上机 exc2 逐字节相同，无故意 UDF；两者 kernel 内的 900 个差异字节全部位于 vector/reporter page（kernel offset `[0x4f4000,0x4f5000)`），其余不变。未加新开关时，und2/exc2 reporter 字节及历史模式保持不变。
 

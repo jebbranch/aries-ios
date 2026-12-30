@@ -11,6 +11,11 @@ on:
       - "tools/build_kernel*"
       - "tools/apply_kernel_patches*"
       - "tools/patch_aries_kernelcache.py"
+      - "tools/audit_xnu_boot_inputs.py"
+      - "tests/test_xnu_boot_inputs.py"
+      - "tests/test_xnu_exception*.py"
+      - "shim/aries_ios_mmu_probe.S"
+      - "shim/aries_xnu_exception_report.S"
   pull_request:
     paths:
       - "kernel/**"
@@ -20,6 +25,11 @@ on:
       - "tools/build_kernel*"
       - "tools/apply_kernel_patches*"
       - "tools/patch_aries_kernelcache.py"
+      - "tools/audit_xnu_boot_inputs.py"
+      - "tests/test_xnu_boot_inputs.py"
+      - "tests/test_xnu_exception*.py"
+      - "shim/aries_ios_mmu_probe.S"
+      - "shim/aries_xnu_exception_report.S"
   workflow_dispatch:
 
 permissions:
@@ -69,13 +79,15 @@ jobs:
         run: |
           bash -n tools/fastboot-aries-getvar.sh
           bash -n tools/aries_device_inventory.sh
-          python3 -m py_compile tools/adt.py tools/fdt_dump.py tools/aries_bootimg.py tools/aries_chainprobe.py tools/aries_staging_probe.py tools/build_kernel_entry_probe.py tools/build_kernel_display_probe.py tools/build_kernel_mmu_probe.py tools/flatten_iphone_kernelcache.py tools/patch_aries_kernelcache.py tools/extract_iphone_kernelcache.py tools/extract_aries_linux.py tools/inspect_kernelcache.py tools/audit_arm_kernelcache.py tools/audit_aries_aboot_display.py
+          python3 -m py_compile tools/*.py
 
       - name: Audit a supplied local kernelcache when available
         run: |
           if [ -f firmware/extracted/kernelcache.iphone5.macho ]; then
             python3 tools/audit_arm_kernelcache.py firmware/extracted/kernelcache.iphone5.macho > "$RUNNER_TEMP/kernelcache-audit.json"
             cat "$RUNNER_TEMP/kernelcache-audit.json"
+            python3 tools/audit_xnu_boot_inputs.py firmware/extracted/kernelcache.iphone5.macho > "$RUNNER_TEMP/xnu-boot-inputs-audit.json"
+            cat "$RUNNER_TEMP/xnu-boot-inputs-audit.json"
           else
             echo "No Apple firmware is checked into CI; local kernelcache audit remains local-only."
           fi

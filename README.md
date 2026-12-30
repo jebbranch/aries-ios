@@ -59,6 +59,7 @@
 - [docs/aries-display-handoff.md](docs/aries-display-handoff.md) — installed Linux extraction, live command-panel evidence and ABOOT refresh gate
 - [docs/aries-aboot-display.md](docs/aries-aboot-display.md) — installed ABOOT display audit and visually verified stock command-panel control
 - [docs/aries-xnu-exception.md](docs/aries-xnu-exception.md) — early-stop capture, injected UDF gate, mappings and panic coverage
+- [docs/aries-xnu-boot-inputs.md](docs/aries-xnu-boot-inputs.md) — pinned null-tree/timebase replay and six later direct panic conditions
 - [docs/aries-xnu-console.md](docs/aries-xnu-console.md) — offline XNU command-panel text candidate, mapping assumptions, `arm_init` hook and device gate
 - [docs/display-notes.md](docs/display-notes.md) — display path comparison with the Aries shim and Marble XNU
 - [docs/aries-uart-notes.md](docs/aries-uart-notes.md) — Mi-Two schematic / GSBI7 / headset UART candidate and Mi 2S validation limits
@@ -124,9 +125,9 @@
 
 本轮先通过 stock 对照，再通过 und2 的六行冻结自测：PRE/CPSR 均 `80000193`、PC `84000574`、EXC LR `84000578`、FSR/FAR N/A。随后用户手动恢复 Android 并核验身份/新 boot ID，再启动无注入 exc2。取得 panic 后，用户手动恢复到 Android；最新 boot ID `a21d112b-a9aa-4830-9864-7e2f7da824bb`、`aries` / `433a63de` 及 `sys.boot_completed=1` 均已核验。累计约 34 次 RAM boot；本轮没有写分区或提权。六行现场与恢复证据见 [exception 记录](docs/aries-xnu-exception.md)。
 
-新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并确定下一轮九行判据，尚未上机**。55 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。下一轮先 stock 正对照、und3 自测与手动恢复核验，再由 exc3 读取失败分子/分母。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
+新增原始 R0/R1/R2 行的 **und3/exc3 已通过离线验证并确定下一轮九行判据，尚未上机**。60 项测试实际执行通过、无 skip，复建镜像字节一致；exc3 的 loader prefix 与 exc2 相同，kernel 变化仅在报告页，timebase 输入/guard 未改。下一轮先 stock 正对照、und3 自测与手动恢复核验，再由 exc3 读取失败分子/分母。具体 SHA、九行内容和观测顺序见 [exception 记录](docs/aries-xnu-exception.md)。
 
-调用点静态准备分母 1、从 `0x80456aa4` 读取分子，但真机尚无实参读数。零 DeviceTree 输入在同版离线模型中留下零频率并以 `0/1` 触发同一 panic；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。本轮未新增 RAM boot，累计仍约 34 次。
+调用点静态准备分母 1、从 `0x80456aa4` 读取分子，但真机尚无实参读数。新增可重放的 [启动输入审计](docs/aries-xnu-boot-inputs.md) 确认零 DeviceTree 在同版离线模型中留下零频率，以 `0/1` 触发同一 panic；另列出后续六处直接 panic 条件。CFG 保留条件路径、IT 续行和未解析出口，不进入 callees；该模型不验证 Krait 时钟/MMU/cache，也不能把任意可通过检查的频率当作 Aries 适配。完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储、rootfs 和 iOS 用户态仍未验证。本轮未新增 RAM boot，累计仍约 34 次。
 
 本地仓库已按授权迁为 SHA-256，原有成果已 fast-forward push；旧 `.git`、完整 74 提交归档及 ID 映射已保留，见 [迁移记录](docs/git-sha256-migration.md)。
 
