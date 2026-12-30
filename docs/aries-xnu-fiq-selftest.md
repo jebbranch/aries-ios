@@ -107,3 +107,13 @@ Python/bash语法、Krait交叉编译、汇编反汇编/无relocation、固定ke
 及 `fiq1-full-tests.log`，不提交二进制/设备私有数据。
 
 离线结果不改变真机功能边界。设备前计数仍约57次，尚未执行本轮stock或候选。
+
+
+## 上机前连接检查：目标未枚举，未发送启动
+
+实现提交 `d03708e` 后，最终host-only dispatch验证通过。
+首次只读ADB枚举仅有非目标marble；`adb -s 433a63de get-state`返回目标不存在，
+`fastboot -s 433a63de devices`为空，未取得本轮Android身份/boot ID。
+因此停在初始身份门，未发送reboot/boot，未生成stock或candidate dispatch记录；
+本轮新增RAM boot为0，累计仍约57次。待目标USB连接并进入Android后继续同轮stock对照。
+这不是候选运行失败，也不推翻历史恢复核验。未触碰另一台设备；无需当前拍屏。

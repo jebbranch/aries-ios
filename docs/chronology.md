@@ -456,3 +456,12 @@ Python/bash语法、Krait编译、反汇编/无relocation、固定kernelcache审
 
 尚未发本轮stock/candidate设备命令，无新boot ID；累计仍约57次。
 合成入口不证明硬件FIQ投递、首次事件、嵌套或异步安全，printf F guard保持；提交保留本地，不push。
+
+
+## fiq1 上机前身份门：Mi 2S 未枚举，本轮零启动
+
+离线实现已本地提交 `d03708e`，最终host-only validation通过。
+首次只读枚举仅见非目标marble；目标433a63de的ADB get-state失败、fastboot devices为空。
+未采得新Android boot ID，未发reboot/boot，也未产生stock/candidate dispatch。
+本轮新增0次RAM boot，累计仍约57次；等待Mi 2S连接/进入Android后再继续。
+本次只是连接门阻塞，不是fiq1执行结果；最近历史恢复boot ID保持，不当作本轮新采样。
