@@ -14,6 +14,10 @@ import early_log as elog
 SOURCE = Path(__file__).resolve().parents[1] / "shim" / "aries_xnu_printf_log.S"
 SECTION = b".text.aries_xnu_printf_log"
 MARKER = "aries.xnu_log=prl1"
+ENTRY_DIAGNOSTICS_MARKER = "aries.xnu_log=prl2"
+ENTRY_DIAGNOSTICS_COOKIE = 0x32474944
+ENTRY_DIAGNOSTICS_BYTES = 16
+ENTRY_DIAGNOSTICS_STACK_OFFSET = 80
 VA, PA, ENTRY = 0x813F6000, 0x853F6000, 0x813F6000
 STATE, MAGIC = elog.DATA + 0x40, 0x314C5250
 HOOK = 0x8003111C
@@ -79,7 +83,7 @@ def patch_sink(payload: bytes) -> tuple[bytes, list[dict]]:
                             "kind": "fixed printf callback replacement; original wrapper, gate and OS-log retained"}]
 
 
-def manifest(page: bytes) -> dict:
+def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
     if len(page) != 0x1000:
         raise ValueError("printf log controller must be exactly 4 KiB")
     expected = (MAGIC, VA, PA, STATE, VM_DATA, PRINTF, VERSION, HOOK,
@@ -87,11 +91,17 @@ def manifest(page: bytes) -> dict:
                 GATE, CONSOLE_LOCK, OSLOG_LOCK, 103, 1, 2, 0, 1, 31, 0x80, 1)
     if struct.unpack_from("<24I", page, 0xF00) != expected:
         raise ValueError("printf log ABI metadata changed")
-    marker = MARKER.encode("ascii") + b"\0"
+    marker_text = ENTRY_DIAGNOSTICS_MARKER if entry_diagnostics else MARKER
+    marker = marker_text.encode("ascii") + b"\0"
     if page[0xC00:0xC00 + len(marker)] != marker:
         raise ValueError("printf log marker changed")
-    return {
-        "marker": MARKER, "code_va": hex(VA), "code_pa": hex(PA),
+    if entry_diagnostics and struct.unpack_from("<9I", page, 0xF60) != (
+        ENTRY_DIAGNOSTICS_COOKIE, ENTRY_DIAGNOSTICS_BYTES,
+        ENTRY_DIAGNOSTICS_STACK_OFFSET, 344, 0xFFFFFFFF, 1, 2, 3, 4,
+    ):
+        raise ValueError("printf entry diagnostics ABI metadata changed")
+    result = {
+        "marker": marker_text, "code_va": hex(VA), "code_pa": hex(PA),
         "entry_va": hex(ENTRY), "code_page_sha256": hashlib.sha256(page).hexdigest(),
         "state_va": hex(STATE), "state_size": 0x80,
         "state_fields": [{"name": n, "offset": hex(o)} for n, o in STATE_FIELDS],
@@ -99,7 +109,7 @@ def manifest(page: bytes) -> dict:
         "source_frame_layout": {"0": "veneer-normalized A32 CPSR, T=0; prebranch Thumb T bit was not captured",
                                 "4": "padding", "8..56": "r0..r12", "60": "LR"},
         "preservation": "controller entry GPRs, full CPSR, SP, LR, D0..D31, FPSCR and FPEXC; independent of printf R9 changes",
-        "controller_stack_bytes": 328,
+        "controller_stack_bytes": 344 if entry_diagnostics else 328,
         "stack_guard": {"alignment": 8, "entry_sp_min": hex(STACK_MIN), "entry_sp_max": hex(STACK_MAX),
                         "scope": "bounded address/alignment guard; downstream stack mapping remains a VM precondition"},
         "printf_va": hex(PRINTF), "literal_va": hex(VERSION),
@@ -123,3 +133,21 @@ def manifest(page: bytes) -> dict:
                           "hardware display by host tests", "asynchronous calls, IRQ/FIQ output or SMP",
                           "complete arm_init, later timer setup, drivers or userland"],
     }
+    if entry_diagnostics:
+        result["entry_diagnostics"] = {
+            "stack_record_bytes": ENTRY_DIAGNOSTICS_BYTES,
+            "record_below_controller_entry_sp": ENTRY_DIAGNOSTICS_STACK_OFFSET,
+            "fields": [{"name": name, "offset": offset} for name, offset in (
+                ("entry_cpsr", 0), ("raw_mpidr", 4), ("early", 8), ("cookie", 12),
+            )],
+            "cookie": hex(ENTRY_DIAGNOSTICS_COOKIE),
+            "mpidr_unread": "0xffffffff",
+            "early_reasons": {"1": "entry recorded; guard result not recorded",
+                              "2": "original CPSR DF/D3 guard rejected",
+                              "3": "original MPIDR low-byte CPU0 guard rejected",
+                              "4": "both original entry guards passed"},
+            "privileged_accesses": "unchanged; full MPIDR retained at its original read, skipped after CPSR rejection",
+            "storage": "private caller stack only; no shared STATE writes before both entry guards pass",
+            "lifetime": "record remains below restored SP; VM must collect before reusing that stack memory",
+        }
+    return result

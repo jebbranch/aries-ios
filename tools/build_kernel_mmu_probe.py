@@ -94,6 +94,7 @@ CONSOLE_INPUT_MARKER = "aries.xnu_console=con2"
 BOARD_CLOCK_MARKER = "aries.xnu_clock=irq3"
 PANIC_LOG_MARKER = "aries.xnu_log=plg1"
 PRINTF_LOG_MARKER = "aries.xnu_log=prl1"
+PRINTF_ENTRY_MARKER = "aries.xnu_log=prl2"
 CONSOLE_PROGRESS_INPUT_MARKER = "aries.xnu_console=con3"
 CONSOLE_CPU_STATE_INPUT_MARKER = "aries.xnu_console=con4"
 CONSOLE_TABLE_ENTRIES = {
@@ -147,7 +148,10 @@ def console_input_marker(
     board_clock: bool = False,
     panic_log: bool = False,
     printf_log: bool = False,
+    printf_entry_diagnostics: bool = False,
 ) -> str:
+    if printf_entry_diagnostics:
+        return PRINTF_ENTRY_MARKER
     if printf_log:
         return PRINTF_LOG_MARKER
     if panic_log:
@@ -438,7 +442,11 @@ def build(
     board_clock: bool = False,
     panic_log: bool = False,
     printf_log: bool = False,
+    printf_entry_diagnostics: bool = False,
 ) -> tuple[bytes, dict]:
+    if printf_entry_diagnostics and not printf_log:
+        raise ValueError("printf entry diagnostics requires --printf-log")
+    printf_marker = PRINTF_ENTRY_MARKER if printf_entry_diagnostics else PRINTF_LOG_MARKER
     if printf_log:
         if not (console and exception_report and exception_registers
                 and vm_bootstrap and dgt_clock_provider):
@@ -530,6 +538,8 @@ def build(
         if printf_log:
             vm_defs = {"XNU_PRINTF_LOG": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}
+            if printf_entry_diagnostics:
+                vm_defs["XNU_PRINTF_ENTRY_DIAGNOSTICS"] = 1
         vm_page = assemble(clang, vm_defs, vm.SOURCE, section=vm.SECTION)
         payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
         if printf_log:
@@ -546,8 +556,9 @@ def build(
     if printf_log:
         import printf_log as prlog
         import printf_report as prep
-        control_page = assemble(clang, {}, prlog.SOURCE, section=prlog.SECTION)
-        report_page = assemble(clang, {}, prep.SOURCE, section=prep.SECTION)
+        entry_defs = {"XNU_PRINTF_ENTRY_DIAGNOSTICS": 1} if printf_entry_diagnostics else {}
+        control_page = assemble(clang, entry_defs, prlog.SOURCE, section=prlog.SECTION)
+        report_page = assemble(clang, entry_defs, prep.SOURCE, section=prep.SECTION)
         log_page = assemble(clang, {"XNU_PRINTF_LOG": 1}, elog.SOURCE, section=elog.SECTION)
         if (len(payload) != prlog.VA - (VIRT_BASE + PAGE)
                 or prep.VA != prlog.VA + PAGE or elog.VA != prep.VA + PAGE
@@ -556,9 +567,13 @@ def build(
         payload, log_patches = prlog.patch_sink(payload)
         payload += control_page + report_page + log_page + bytes(0x3000)
         patches = (*patches, *log_patches)
-        printf_log_manifest = prlog.manifest(control_page)
+        printf_log_manifest = prlog.manifest(control_page, entry_diagnostics=printf_entry_diagnostics)
         printf_log_manifest.update({
-            "report": prep.manifest(report_page),
+            "report": prep.manifest(report_page, entry_diagnostics=printf_entry_diagnostics),
+            **({"entry_diagnostics_enabled": True, "entry_diagnostic_mailbox_va": "0x902a20c4",
+                "entry_diagnostic_words": ["raw CPSR", "raw MPIDR or ffffffff if unread",
+                                            "early stage 0=not entered,2=CPSR reject,3=CPU reject,4=guards passed",
+                                            "cookie 32474944"]} if printf_entry_diagnostics else {}),
             "code_rox_va": ["0x813f4000", "0x813fa000"],
             "data_rwnx_va": ["0x813fa000", "0x813fc000"],
             "reserved_end_pa": "0x853fc000",
@@ -616,7 +631,7 @@ def build(
     clock_manifest = dgt.manifest(dgt_page) if dgt_page is not None else None
     if vm_bootstrap:
         clock_manifest.update({
-            "marker": PRINTF_LOG_MARKER if printf_log else (BOARD_CLOCK_MARKER if board_clock else vm.MARKER),
+            "marker": printf_marker if printf_log else (BOARD_CLOCK_MARKER if board_clock else vm.MARKER),
             "continues_after_helper_validation": True,
             "success_scope": "intermediate STATE=6/READS=3 at helper validation; later VM code may call clockread again",
         })
@@ -630,7 +645,7 @@ def build(
                             "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before board initialization"})
     if printf_log:
         vm_manifest.update({
-            "marker": PRINTF_LOG_MARKER,
+            "marker": printf_marker,
             "endpoint": "0x800d8710 checked, then bounded active literal _printf and terminal report",
             "continues_after_vm_checks": True,
             "continues_arm_init": False,
@@ -868,6 +883,7 @@ def build(
             board_clock,
             panic_log,
             printf_log,
+            printf_entry_diagnostics,
         )
         cmdline = original_cmdline + b" " + input_marker.encode("ascii")
         if len(cmdline) >= boot.CMDLINE_SIZE:
@@ -886,6 +902,7 @@ def build(
         board_clock,
         panic_log,
         printf_log,
+        printf_entry_diagnostics,
     )
     expected_cmdline = original["cmdline"] + " " + input_marker if console else original["cmdline"]
     if (inspected["cmdline"], inspected["ramdisk_sha256"]) != (
@@ -1001,6 +1018,8 @@ def main() -> None:
                         help="render the captured fixed timebase panic through original __doprnt_log; requires register rows")
     parser.add_argument("--printf-log", action="store_true",
                         help="after fixed-input VM checks, actively call original _printf with a literal and halt; requires VM/DGT and register rows")
+    parser.add_argument("--printf-entry-diagnostics", action="store_true",
+                        help="record raw controller entry and early rejection on its private stack; requires --printf-log")
     args = parser.parse_args()
     inputs = [args.stock, args.macho] + ([args.screen_profile] if args.screen_profile else [])
     if args.output.resolve() in (path.resolve() for path in inputs):
@@ -1020,6 +1039,7 @@ def main() -> None:
             board_clock=args.board_clock,
             panic_log=args.panic_log,
             printf_log=args.printf_log,
+            printf_entry_diagnostics=args.printf_entry_diagnostics,
         )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_bytes(image)

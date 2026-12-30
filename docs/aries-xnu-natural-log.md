@@ -6,8 +6,10 @@
 真机功能已通过边界仍是vm1的 `800D8710`。
 
 后续 [prl1 独立候选](aries-xnu-printf-log.md) 已将适配层主动调用原 printf、实际 screen
-callback 与原 gate=0 OS-log 在同一最终镜像实例中联合验收；27 项正向及两项禁用负向通过。
-该候选有明确来源标签和终止报告，尚未真机验收，不改变本页“自然调用点尚未证明”的结论。
+callback 与原 gate=0 OS-log 在同一最终镜像实例中联合离线验收；27 项正向及两项禁用负向通过。
+该候选随后真机未通过：VM 验收到 `800D8710`，但 controller 状态全零、版本正文未显示；
+手动恢复已核验。后续 [prl2 入口诊断](aries-xnu-printf-entry.md) 仅离线通过、尚未 dispatch；
+自然调用点仍未证明。
 
 ## 固定输入与直接入口观测
 
@@ -250,7 +252,10 @@ python3 tools/audit_xnu_printf_literal.py \
 `printf-literal-{tracked-replay,cli-protection,kernelcache-audit}.json`。
 新工具只生成主机报告，不生成镜像、不访问设备。
 
-## 后续screen接入设计：独立保留、固定窗口、来源自报
+## screen接入的prl1实现前设计记录：独立保留、固定窗口、来源自报
+
+本节保留 prl1 实现前的设计；实现、最终 SHA、真机失败与恢复见
+[prl1](aries-xnu-printf-log.md)，当前入口诊断候选见 [prl2](aries-xnu-printf-entry.md)。
 
 最小接入应在 `8003111C` 以固定8字节guard替换真实printf/vprintf共用callback，
 复用现有Thumb→A32 PUTC的interworking。现有conslog hook不会自动覆盖此入口。
@@ -267,5 +272,5 @@ INIT沿用plg1的framebuffer末页保护，避免清掉vm1状态/私有栈。
 实际callback、transcript与像素输出一致；103字符在72列下为两行，若无额外正文字符，
 预期row=1/column=31、自动换行1、显式flush后刷新2、scrolls=0；
 完整现场、栈canary、末页与代码不变；失败/空callback/错误映射无法给出成功标签。
-这些仅为设计，尚无新probe、镜像SHA、冻结设备PC或dispatch。
-下一步先完成独立screen-only布局和最终路径重放，再决定真机目标；irq3原guard保持。
+上述设计已落实为 prl1，完成离线验收后真机未通过，手动恢复已核验。
+下一步按 prl2 冻结判据采集入口证据；prl2 尚未 dispatch，irq3 原 guard 保持。

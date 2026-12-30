@@ -87,7 +87,9 @@ def replay(flat, image, manifest, result, fault=None):
     if manifest["image_sha256"] != image_sha:
         raise ValueError("image SHA-256 differs from its manifest")
     inspected = boot.inspect(image)
-    if plog.MARKER not in inspected["cmdline"].split():
+    entry_diagnostics = manifest.get("console", {}).get("printf_log", {}).get("entry_diagnostics_enabled", False)
+    marker = "aries.xnu_log=prl2" if entry_diagnostics else plog.MARKER
+    if marker not in inspected["cmdline"].split():
         raise ValueError("image is not the bounded printf screen candidate")
     kernel = image[boot.PAGE_SIZE:boot.PAGE_SIZE + inspected["kernel_size"]]
     offset = int(manifest["ios_kernel_source_pa"], 16) - 0x80208000
@@ -97,8 +99,17 @@ def replay(flat, image, manifest, result, fault=None):
     control_page = payload[plog.VA-BASE:plog.VA-BASE+0x1000]
     report_page = payload[prep.VA-BASE:prep.VA-BASE+0x1000]
     log_page = payload[elog.VA-BASE:elog.VA-BASE+0x1000]
-    controller_meta = plog.manifest(control_page)
-    prep.manifest(report_page)
+    diagnostic_copy_pc = None
+    if entry_diagnostics:
+        vm_page = payload[vm.VA-BASE:vm.VA-BASE+0x1000]
+        copy_bytes = bytes.fromhex("0f008ce8")  # STMIA r12, {r0-r3}, no writeback
+        if vm_page.count(copy_bytes) != 1:
+            raise ValueError("entry diagnostic copy instruction is not unique")
+        diagnostic_copy_pc = vm.VA + vm_page.index(copy_bytes)
+    controller_meta = plog.manifest(control_page, entry_diagnostics=entry_diagnostics)
+    prep.manifest(report_page, entry_diagnostics=entry_diagnostics)
+    report_fields = prep.fields(entry_diagnostics)
+    result["endpoint"] = "terminal " + ("prl2" if entry_diagnostics else "prl1") + " raw report after guarded adapter printf attempt"
     elog.manifest(log_page)
     hook_bytes = bytes.fromhex("dff800f0") + struct.pack("<I", elog.PUTC)
     if payload[plog.HOOK-BASE:plog.HOOK-BASE+8] != hook_bytes:
@@ -196,6 +207,7 @@ def replay(flat, image, manifest, result, fault=None):
     counts = Counter()
     cp_trace, calls, mmio, page_writes, delays, stops, checkpoints = [], [], [], [], [], [], []
     high_writes, unexpected_mmio = [], []
+    diagnostic_copy_writes = []
     transparent_snapshots = {}
     transparent_checks = []
     log_entries = {address + alias: name for name, address in LOG_ENTRIES.items()
@@ -217,6 +229,7 @@ def replay(flat, image, manifest, result, fault=None):
     protected_scratch = None
     scratch_before_init = None
     scratch_preserved = None
+    precontroller_pixels = None
     canary_word = None
 
     def snapshot():
@@ -245,6 +258,7 @@ def replay(flat, image, manifest, result, fault=None):
         nonlocal normalized_snapshot, controller_snapshot, restored_snapshot, controller_after
         nonlocal controller_return_pc, minimum_stack, stack_canary_address
         nonlocal protected_scratch, scratch_before_init, scratch_preserved, canary_word
+        nonlocal precontroller_pixels
         if stopped:
             rejected_fetches.append(hex(address))
             machine.reg_write(regs["pc"], 0x82FFF100)
@@ -262,6 +276,11 @@ def replay(flat, image, manifest, result, fault=None):
             machine.mem_write(stack_canary_address, stack_canary)
             canary_word = u32(0x80456000)
         if address == plog.ENTRY:
+            if fault == "entry F0":
+                # Host sensitivity input at controller boundary only. It is
+                # not a device observation or a global F-write model.
+                machine.reg_write(arm.UC_ARM_REG_CPSR, machine.reg_read(arm.UC_ARM_REG_CPSR) & ~0x40)
+            precontroller_pixels = bytes(machine.mem_read(0x90000000, 0x2A2000))
             printf_window = True
             controller_snapshot = snapshot()
             controller_return_pc = controller_snapshot["lr"] & ~1
@@ -390,8 +409,12 @@ def replay(flat, image, manifest, result, fault=None):
                 if key not in cpvalues:
                     stop("unmodeled CP register", address, instruction=line)
                     return
-                machine.reg_write(regs[op[2]], cpvalues[key])
-            cp_trace.append({"instruction": line, "value": hex(cpvalues[key])})
+                cp_read_value = cpvalues[key]
+                if (fault == "entry CPU1" and plog.VA <= address < plog.VA+0xC00
+                        and key == ("p15", "0", "c0", "c0", "5")):
+                    cp_read_value = 1
+                machine.reg_write(regs[op[2]], cp_read_value)
+            cp_trace.append({"instruction": line, "value": hex(machine.reg_read(regs[op[2]]) if item.mnemonic == "mrc" else cpvalues[key])})
         # Initial console's two fixed waits have no memory/call side effects.
         # Derive loop PCs from the actual prefix rather than fixed addresses.
         if not thumb and 0x84000C70 <= address < 0x84000D00 and item.mnemonic == "subs" and item.op_str == "r3, r3, #1":
@@ -471,6 +494,10 @@ def replay(flat, image, manifest, result, fault=None):
                 (literal.BUFFER, literal.BUFFER+literal.BUFFER_SIZE),
                 (0x0510000C, 0x05100010), (0x04700090, 0x04700094),
             ))
+            if (entry_diagnostics and pc == diagnostic_copy_pc and size == 4
+                    and vm.DATA+0xC4 <= address < vm.DATA+0xD4):
+                diagnostic_copy_writes.append({"address": address, "value": value})
+                allowed = True
             if not allowed:
                 stop("unverified printf/controller write", pc, address=hex(address), size=size)
 
@@ -522,7 +549,7 @@ def replay(flat, image, manifest, result, fault=None):
     display_writes = [(int(x["address"], 16), int(x["value"], 16)) for x in mmio if x["kind"] == "display refresh write"]
     result["mmio_contract"] = {
         "dgt_write_sequence_exact": timer_writes == list(EXPECTED_DGT_WRITES),
-        "display_write_sequence_exact": display_writes == list(EXPECTED_DISPLAY_WRITES)*4,
+        "display_write_sequence_exact": display_writes == list(EXPECTED_DISPLAY_WRITES)*(2 if fault in ("entry F0", "entry CPU1", "controller disabled", "callback disabled") else 4),
         "unexpected_accesses": unexpected_mmio,
         "expected_dgt_writes": [{"address": hex(a), "value": hex(v)} for a, v in EXPECTED_DGT_WRITES],
     }
@@ -542,7 +569,7 @@ def replay(flat, image, manifest, result, fault=None):
     expected_transcript = body[:72]+b"\0"+body[72:]+bytes(73-31)+bytes((elog.ROWS-2)*elog.STRIDE)
     # Independent pixel reference from the pinned font bytes, not a second
     # execution of the renderer. Start with INIT's cleared visible region.
-    reference = bytearray(0x2A2000)
+    reference = bytearray(0x2A2000) if scratch_before_init is not None else bytearray(precontroller_pixels or bytes(0x2A2000))
     def draw_text(text, x, y, font, font_map=None, double=False):
         for ch in text:
             index = ch-32
@@ -559,11 +586,12 @@ def replay(flat, image, manifest, result, fault=None):
                             offset = ((y+gy*2+yy)*720+x+gx*(2 if double else 1)+xx)*3
                             reference[offset:offset+3] = pixel
             x += 18 if double else 10
-    draw_text(body[:72], 0, 32, log_page[0xC00:0xEF8])
-    draw_text(body[72:], 0, 56, log_page[0xC00:0xEF8])
+    if scratch_before_init is not None:
+        draw_text(body[:72], 0, 32, log_page[0xC00:0xEF8])
+        draw_text(body[72:], 0, 56, log_page[0xC00:0xEF8])
     high = payload[0x3000:0x4000]
     draw_text(prep.LABEL.encode("ascii"), 16, 0, high[0x840:], high[0x800:0x840], True)
-    for i, (name, address, _) in enumerate(prep.FIELDS):
+    for i, (name, address, _) in enumerate(report_fields):
         line = (name+":").ljust(8)+f"{u32(address):08X}"+" "*15
         draw_text(line.encode("ascii"), 16, prep.FIRST_Y+i*prep.LINE_HEIGHT,
                   high[0x840:], high[0x800:0x840], True)
@@ -600,6 +628,22 @@ def replay(flat, image, manifest, result, fault=None):
         "all_modeled_timer_samples_consumed": all(not queue for queue in queues.values()),
         "no_later_platform_timer_or_panic": not result["forbidden_entries_executed"] and not counts[0x800D8714] and not counts[0x800D8786],
     }
+    diagnostic_values = [u32(vm.DATA+0xC4+i*4) for i in range(4)] if entry_diagnostics else None
+    if entry_diagnostics:
+        expected_raw = controller_snapshot["cpsr"] if controller_snapshot else None
+        expected_mpidr = 0xFFFFFFFF if fault == "entry F0" else (1 if fault == "entry CPU1" else 0)
+        expected_stage = 2 if fault == "entry F0" else (3 if fault == "entry CPU1" else 4)
+        expected_diagnostic = ([0, 0, 0, 0] if fault == "controller disabled" else
+                               [expected_raw, expected_mpidr, expected_stage, 0x32474944])
+        checks["entry_diagnostic_exact"] = diagnostic_values == expected_diagnostic
+        checks["entry_diagnostic_copy_exact_four_words"] = diagnostic_copy_writes == [
+            {"address": vm.DATA+0xC4+i*4, "value": value} for i, value in enumerate(diagnostic_values)]
+        checks["entry_diagnostic_private_slots_match_mailbox"] = (controller_snapshot is not None and
+            diagnostic_values == list(struct.unpack("<4I", uc.mem_read(controller_snapshot["sp"]-80,16))))
+        result["entry_diagnostic"] = {"raw_words": [hex(x) for x in diagnostic_values],
+            "expected_words": [hex(x) if x is not None else None for x in expected_diagnostic],
+            "model_input": "controller F-bit boundary injection" if fault == "entry F0" else
+                           ("controller MPIDR boundary input" if fault == "entry CPU1" else "ordinary host model")}
     result.update(synthetic_fault=fault, checks=checks, passed=all(checks.values()),
                   controller_state={k:hex(v) for k,v in state.items()},
                   callback_characters=bytes(callback_chars).decode("ascii", "backslashreplace"),
@@ -631,12 +675,29 @@ def main():
     macho, image = args.macho.read_bytes(), args.image.read_bytes()
     manifest = json.loads(manifest_path.read_text())
     positive = audit(macho, image, manifest)
-    negatives = [audit(macho, image, manifest, fault) for fault in
-                 ("callback disabled", "controller disabled")]
+    entry_diagnostics = manifest.get("console", {}).get("printf_log", {}).get("entry_diagnostics_enabled", False)
+    faults = ["callback disabled", "controller disabled"]
+    if entry_diagnostics:
+        faults += ["entry F0", "entry CPU1"]
+    negatives = [audit(macho, image, manifest, fault) for fault in faults]
     negative_checks = {case["synthetic_fault"]:
                        (not case["passed"] and case["report_pass"] == 0 and
                         len(case["stops"]) == 1 and case["stops"][0]["reason"] == "terminal report")
                        for case in negatives}
+    if entry_diagnostics:
+        for case in negatives:
+            f = case["synthetic_fault"]
+            negative_checks[f] = (negative_checks[f] and
+                case["checks"]["entry_diagnostic_exact"] and
+                case["checks"]["entry_diagnostic_copy_exact_four_words"] and
+                case["checks"]["entry_diagnostic_private_slots_match_mailbox"])
+            if f in ("entry F0", "entry CPU1"):
+                negative_checks[f] = (negative_checks[f] and not case["printf_entries"] and
+                    case["controller_state"]["magic"] == "0x0" and
+                    case["checks"]["controller_complete_context_restored"] and
+                    case["checks"]["vm_caller_complete_context_restored"] and
+                    case["checks"]["display_mmio_sequence_exact"] and
+                    case["checks"]["framebuffer_independent_pixel_reference"])
     report = {"scope": "host-only single-instance candidate replay; negative mutations remain in memory",
               "positive": positive, "negative_cases": negatives,
               "negative_checks": negative_checks,

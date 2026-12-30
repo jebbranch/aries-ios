@@ -9,6 +9,11 @@
         .equ CODE, 0x813f7000
         .equ VM, 0x902a2000
         .equ STATE, 0x813fa040
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        .equ REPORT_LINES, 24
+#else
+        .equ REPORT_LINES, 20
+#endif
         .macro load32 reg, value
         movw    \reg, #:lower16:\value
         movt    \reg, #:upper16:\value
@@ -33,14 +38,14 @@ printf_report:
         str     r0, [r4]              @ PASS only after all independent guards.
 2:      load32  r6, CODE + 0xc00
         load32  r7, VM + 0x100
-        mov     r0, #160              @ Twenty fixed 32-byte report lines.
+        mov     r0, #(REPORT_LINES * 8) @ Fixed 32-byte report lines.
 3:      ldr     r1, [r6], #4
         str     r1, [r7], #4
         subs    r0, r0, #1
         bne     3b
         load32  r6, CODE + 0xf00
         load32  r7, VM + 0x108
-        mov     r8, #20
+        mov     r8, #REPORT_LINES
 4:      ldr     r0, [r6], #4
         ldr     r1, [r0]
         mov     r0, r7
@@ -55,7 +60,7 @@ printf_report:
         blx     r12
         load32  r6, VM + 0x100
         load32  r7, 0x9003b130        @ First raw report: y=112, x=16.
-        mov     r8, #20
+        mov     r8, #REPORT_LINES
 5:      mov     r0, r6
         mov     r1, r7
         load32  r12, 0xffff01b0
@@ -99,7 +104,11 @@ printf_report_halt:
         .endm
         .org 0xc00
         line "PASS:   "
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        line "PRL2:   "
+#else
         line "PRL1:   "
+#endif
         line "RETURN: "
         line "CHARS:  "
         line "WRAPS:  "
@@ -118,11 +127,21 @@ printf_report_halt:
         line "IN USE: "
         line "MAGIC:  "
         line "DETAIL: "
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        @ Raw entry evidence only; none of these values adds a PASS guard.
+        line "E CPSR: "
+        line "MPIDR:  "
+        line "STAGE:  "
+        line "E MAGIC:"
+#endif
         .org 0xf00
         .word VM+0xc0, STATE+8, STATE+0x28, STATE+0x30, STATE+0x34
         .word STATE+0x38, STATE+0x3c, STATE+0x78, STATE+0xc, STATE+0x2c
         .word VM+0x60, VM+0x64, VM+0x68, STATE+0x54, STATE+0x58
         .word STATE+0x5c, STATE+0x60, STATE+4, STATE, STATE+0x6c
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        .word VM+0xc4, VM+0xc8, VM+0xcc, VM+0xd0
+#endif
         .org 0xf80
-        .word 0x31525050, CODE, VM, STATE, 20, 112, 24, 0x900
+        .word 0x31525050, CODE, VM, STATE, REPORT_LINES, 112, 24, 0x900
         .org 4096

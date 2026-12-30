@@ -16,6 +16,17 @@ class PrintfLogBuildTests(unittest.TestCase):
         options.update(overrides)
         return options
 
+    def test_entry_diagnostics_require_explicit_printf_mode(self):
+        with self.assertRaisesRegex(ValueError, "entry diagnostics requires"):
+            mmu.build(b"", b"", "clang", printf_entry_diagnostics=True)
+        self.assertEqual(mmu.console_input_marker(
+            False, False, True, False, True, printf_log=True,
+            printf_entry_diagnostics=True), "aries.xnu_log=prl2")
+        self.assertIs(inspect.signature(mmu.build).parameters[
+            "printf_entry_diagnostics"].default, False)
+        with self.assertRaisesRegex(ValueError, "known stock Aries RAM boot image"):
+            mmu.build(b"", b"", "clang", **self.options(printf_entry_diagnostics=True))
+
     def test_capture_clock_and_vm_requirements_fail_before_firmware_parsing(self):
         for missing in ("console", "exception_report", "exception_registers",
                         "dgt_clock_provider", "vm_bootstrap"):

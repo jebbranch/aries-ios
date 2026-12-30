@@ -316,3 +316,11 @@ raw 入口 CPSR/MPIDR 未采样；CPSR F=1 guard 与历史 F=0 是待验证候�
 用户手动恢复新 Android boot ID `520353c2-1c17-4b4e-92da-7c53cdae38a0`，身份、原 kernel/完整 cmdline
 及 boot_completed=1 全通过；首次等待窗口未完成后仅只读复查，未重复 boot。
 累计仍约 53 次；完整判读见 [prl1 专题](aries-xnu-printf-log.md)，证据仅在 out。
+
+## prl2 入口诊断离线通过，原 guard 保持
+
+承接 prl1 全零controller现场，新增可选私栈入口 raw CPSR/MPIDR、拒绝stage和cookie，
+原 DF/D3、CPU0 guard 与28个PASS检查不变，无新增CP访问。候选 SHA
+`c2cbd3b07ca8ddb8fac518f3f4d8dfd581c70e641561dec53e57dd9394e283dc`。
+178项单测、30项联合正向/四项负向及21项产物检查通过；旧prl1整像字节不变。
+尚未设备dispatch，累计约53次；判据见 [prl2专题](aries-xnu-printf-entry.md)，提交本地不push。

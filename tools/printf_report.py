@@ -25,6 +25,11 @@ FIELDS = (
     ("O MUTEX", STATE+0x60, 0), ("IN USE", STATE+4, 0),
     ("MAGIC", STATE, 0x314C5250), ("DETAIL", STATE+0x6C, 0),
 )
+FIELDS24 = (
+    FIELDS[:1] + (("PRL2", STATE+8, 4),) + FIELDS[2:]
+    + (("E CPSR", VM+0xC4, None), ("MPIDR", VM+0xC8, None),
+       ("STAGE", VM+0xCC, 4), ("E MAGIC", VM+0xD0, 0x32474944))
+)
 GUARDS = (
     (STATE, 0x314C5250), (STATE+4, 0), (STATE+8, 4),
     (STATE+0xC, 1), (STATE+0x28, 1), (STATE+0x2C, 0),
@@ -39,21 +44,29 @@ GUARDS = (
 )
 
 
-def manifest(page: bytes) -> dict:
+def fields(entry_diagnostics: bool = False) -> tuple:
+    """Select report rows; raw entry diagnostics do not affect success guards."""
+    return FIELDS24 if entry_diagnostics else FIELDS
+
+
+def manifest(page: bytes, entry_diagnostics: bool = False) -> dict:
+    selected_fields = fields(entry_diagnostics)
     if len(page) != 0x1000:
         raise ValueError("printf report must occupy exactly one page")
     if struct.unpack_from("<8I", page, 0xF80) != (
-        0x31525050, VA, VM, STATE, len(FIELDS), FIRST_Y, LINE_HEIGHT, LABEL_OFFSET,
+        0x31525050, VA, VM, STATE, len(selected_fields), FIRST_Y, LINE_HEIGHT, LABEL_OFFSET,
     ):
         raise ValueError("printf report ABI metadata changed")
     guards = tuple(x for pair in GUARDS for x in pair)
     if struct.unpack_from(f"<{len(guards)}I", page, 0xA00) != guards:
         raise ValueError("printf report success guards changed")
-    if struct.unpack_from(f"<{len(FIELDS)}I", page, 0xF00) != tuple(a for _, a, _ in FIELDS):
+    if struct.unpack_from(f"<{len(selected_fields)}I", page, 0xF00) != tuple(
+        a for _, a, _ in selected_fields
+    ):
         raise ValueError("printf report fields changed")
     if page[LABEL_OFFSET:LABEL_OFFSET+len(LABEL)+1] != LABEL.encode("ascii") + b"\0":
         raise ValueError("printf report source label changed")
-    for i, (label, _, _) in enumerate(FIELDS):
+    for i, (label, _, _) in enumerate(selected_fields):
         expected = (label+":").ljust(8).encode("ascii") + b"00000000               \0"
         if page[0xC00+i*32:0xC00+(i+1)*32] != expected:
             raise ValueError("printf report template changed")
@@ -62,8 +75,9 @@ def manifest(page: bytes) -> dict:
         "page_sha256": hashlib.sha256(page).hexdigest(),
         "source_label": LABEL, "label_y": 0,
         "first_report_y": FIRST_Y, "line_height": LINE_HEIGHT,
-        "fields": [{"label": label, "address": hex(a), "expected": hex(v)}
-                   for label, a, v in FIELDS],
+        "fields": [{"label": label, "address": hex(a),
+                    "expected": None if v is None else hex(v)}
+                   for label, a, v in selected_fields],
         "success_guards": [{"address": hex(a), "expected": hex(v)} for a, v in GUARDS],
         "pass_word_va": hex(VM+0xC0),
         "completion": "terminal report only; no later arm_init continuation",

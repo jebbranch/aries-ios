@@ -31,15 +31,44 @@ printf_log_entry:
         push    {r0-r12, lr}
         mrs     r12, cpsr
         push    {r12, lr}
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        /* Private caller-stack record survives INIT without shared-state writes.
+         * VM reads these words at its controller-call SP minus 80 after return. */
+        sub     sp, sp, #16
+        str     r12, [sp]
+        mvn     r1, #0
+        str     r1, [sp, #4]          /* MPIDR remains unread on CPSR rejection. */
+        mov     r1, #1
+        str     r1, [sp, #8]
+        load32  r1, 0x32474944
+        str     r1, [sp, #12]
+#endif
         and     r1, r12, #0xdf
         cmp     r1, #0xd3            /* CPU0 SVC, I/F already masked. */
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        bne     .Ldiag_cpsr_rejected
+#else
         bne     .Lreturn
+#endif
         mrc     p15, 0, r1, c0, c0, 5
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        str     r1, [sp, #4]          /* Preserve the full existing read. */
+#endif
         ubfx    r1, r1, #0, #8
         cmp     r1, #0
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        bne     .Ldiag_cpu_rejected
+        mov     r1, #4
+        str     r1, [sp, #8]
+#else
         bne     .Lreturn
+#endif
         mov     r8, r0
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        add     r7, sp, #80
+#else
         add     r7, sp, #64
+#endif
         load32  r4, STATE
         ldr     r1, [r4]
         load32  r2, MAGIC
@@ -261,6 +290,9 @@ printf_log_entry:
         vmsr    fpscr, r1
         vmsr    fpexc, r0
 .Lreturn:
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        add     sp, sp, #16
+#endif
         pop     {r12, lr}
         msr     cpsr_cxsf, r12
         pop     {r0-r12, lr}
@@ -323,12 +355,32 @@ printf_log_entry:
         str     r0, [r4, #0x60]
         bx      lr
 
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        .org 0xb00
+.Ldiag_cpsr_rejected:
+        mov     r1, #2
+        str     r1, [sp, #8]
+        b       .Lreturn
+.Ldiag_cpu_rejected:
+        mov     r1, #3
+        str     r1, [sp, #8]
+        b       .Lreturn
+#endif
+
         .org 0xc00
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        .asciz "aries.xnu_log=prl2"
+#else
         .asciz "aries.xnu_log=prl1"
+#endif
         .org 0xf00
         .word MAGIC, 0x813f6000, 0x853f6000, STATE
         .word VM, 0x800310b3, 0x8039142c, 0x8003111c
         .word 0x813f8000, 0x813f8100, 0x813f8400
         .word 0x80005000, 0x82ffe000, 0x80402e70, 0x80436950, 0x80407ba4
         .word 103, 1, 2, 0, 1, 31, 0x80, 1
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        .org 0xf60
+        .word 0x32474944, 16, 80, 344, 0xffffffff, 1, 2, 3, 4
+#endif
         .org 0x1000

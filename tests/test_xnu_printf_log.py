@@ -5,6 +5,7 @@ behavior rather than the native wrapper, raster output or hardware refresh.
 One case executes real INIT to verify the live final framebuffer page guard.
 """
 from pathlib import Path
+import hashlib
 import struct
 import sys
 import unittest
@@ -33,9 +34,12 @@ class PrintfLogControllerTests(unittest.TestCase):
         if not clang:
             raise unittest.SkipTest("Clang is not installed")
         cls.page = assemble(clang, {}, plog.SOURCE, section=plog.SECTION)
+        cls.diagnostic_page = assemble(clang, {"XNU_PRINTF_ENTRY_DIAGNOSTICS": 1},
+                                       plog.SOURCE, section=plog.SECTION)
         cls.logger = assemble(clang, {"XNU_PRINTF_LOG": 1}, elog.SOURCE, section=elog.SECTION)
         decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM)
         cls.instructions = list(decoder.disasm(cls.page[:0xC00], plog.VA))
+        cls.diagnostic_instructions = list(decoder.disasm(cls.diagnostic_page[:0xC00], plog.VA))
         cls.log_instructions = list(decoder.disasm(cls.logger[:0x980], elog.VA))
 
     def word(self, machine, address):
@@ -51,11 +55,12 @@ class PrintfLogControllerTests(unittest.TestCase):
         for name, value in fields.items():
             self.put(machine, elog.DATA + dict(elog.STATE_FIELDS)[name], value)
 
-    def machine(self, cpu=0, thread=THREAD, fail=None, real_init=False):
+    def machine(self, cpu=0, thread=THREAD, fail=None, real_init=False,
+                entry_diagnostics=False, cp_reads=None):
         machine = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         machine.mem_map(0x80000000, 0x3000000)
         machine.mem_map(FB, 0x300000)
-        machine.mem_write(plog.VA, self.page)
+        machine.mem_write(plog.VA, self.diagnostic_page if entry_diagnostics else self.page)
         machine.mem_write(elog.VA, self.logger)
         machine.mem_write(FB, bytes([0x5A]) * FB_BYTES)
         machine.mem_write(STACK, struct.pack("<16I", 0x600001D3, 0xAABBCCDD,
@@ -66,7 +71,8 @@ class PrintfLogControllerTests(unittest.TestCase):
         self.put(machine, plog.VM_DATA + 0x64, 8)
         machine.mem_write(plog.HOOK, bytes.fromhex("dff800f0") + struct.pack("<I", elog.PUTC))
         calls, writes, native = [], [], []
-        for ins in self.instructions + self.log_instructions:
+        instructions = self.diagnostic_instructions if entry_diagnostics else self.instructions
+        for ins in instructions + self.log_instructions:
             if ins.mnemonic != "mrc":
                 continue
             parts = [part.strip() for part in ins.op_str.split(",")]
@@ -75,6 +81,8 @@ class PrintfLogControllerTests(unittest.TestCase):
 
             def cp(uc, address, size, data):
                 target, result = data
+                if cp_reads is not None:
+                    cp_reads.append(address)
                 uc.reg_write(target, result)
                 uc.reg_write(UC_ARM_REG_PC, address + size)
             machine.hook_add(UC_HOOK_CODE, cp, (register, value), begin=ins.address, end=ins.address)
@@ -95,7 +103,7 @@ class PrintfLogControllerTests(unittest.TestCase):
         def printf(uc, address, size, data):
             calls.append("original printf")
             self.assertEqual(uc.reg_read(UC_ARM_REG_R0), plog.VERSION)
-            self.assertEqual(uc.reg_read(UC_ARM_REG_SP), STACK - 328)
+            self.assertEqual(uc.reg_read(UC_ARM_REG_SP), STACK - (344 if entry_diagnostics else 328))
             self.assertEqual(uc.reg_read(UC_ARM_REG_SP) & 7, 0)
             self.assertEqual(self.field(uc, "printf_returned"), 0)
             self.assertEqual(self.field(uc, "printf_call_count"), 1)
@@ -327,6 +335,109 @@ class PrintfLogControllerTests(unittest.TestCase):
         self.assertEqual(bytes(machine.mem_read(FB, 0x2A2000)), bytes(0x2A2000))
         self.assertEqual(bytes(machine.mem_read(0x902A2000, 0x1000)), scratch)
         self.assertEqual(bytes(machine.mem_read(STACK, 64)), frame)
+
+    def diagnostic_record(self, machine, stack=STACK):
+        return struct.unpack("<4I", machine.mem_read(stack - plog.ENTRY_DIAGNOSTICS_STACK_OFFSET,
+                                                    plog.ENTRY_DIAGNOSTICS_BYTES))
+
+    def test_optional_entry_diagnostics_preserve_default_page_and_pin_abi(self):
+        self.assertEqual(hashlib.sha256(self.page).hexdigest(),
+                         "1857e968408619d99020956ae9a689a2322161e0389de5a529f6f8f27920726c")
+        self.assertEqual(len(self.diagnostic_page), 0x1000)
+        legacy = plog.manifest(self.page)
+        self.assertNotIn("entry_diagnostics", legacy)
+        self.assertEqual(legacy["controller_stack_bytes"], 328)
+        meta = plog.manifest(self.diagnostic_page, entry_diagnostics=True)
+        self.assertEqual(meta["marker"], "aries.xnu_log=prl2")
+        self.assertEqual(meta["controller_stack_bytes"], 344)
+        self.assertEqual(meta["entry_diagnostics"]["record_below_controller_entry_sp"], 80)
+        self.assertEqual(meta["entry_diagnostics"]["cookie"], "0x32474944")
+        for page, enabled in ((self.page, True), (self.diagnostic_page, False)):
+            with self.subTest(enabled=enabled), self.assertRaises(ValueError):
+                plog.manifest(page, entry_diagnostics=enabled)
+        for offset in (0xC00, 0xF00, 0xF60):
+            changed = bytearray(self.diagnostic_page)
+            changed[offset] ^= 1
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                plog.manifest(bytes(changed), entry_diagnostics=True)
+        self.assertEqual([i.op_str for i in self.instructions if i.mnemonic == "mrc"],
+                         [i.op_str for i in self.diagnostic_instructions if i.mnemonic == "mrc"])
+
+    def test_entry_diagnostics_rejected_masks_mode_or_cpu_only_write_private_stack(self):
+        cases = ((0xA80F0193, 0x80000100, 2, 0xFFFFFFFF, 0),  # F=0; MPIDR unread.
+                 (0xA80F0153, 0x80000100, 2, 0xFFFFFFFF, 0),  # I=0.
+                 (0xA80F01D2, 0x80000100, 2, 0xFFFFFFFF, 0),  # IRQ mode.
+                 (0xA80F01D3, 0x80000101, 3, 0x80000101, 1))
+        for cpsr, cpu, reason, mpidr, reads in cases:
+            with self.subTest(cpsr=hex(cpsr), cpu=hex(cpu)):
+                cp_reads = []
+                machine, calls, writes, native = self.machine(
+                    cpu=cpu, entry_diagnostics=True, cp_reads=cp_reads)
+                frame = bytes(machine.mem_read(STACK, 64))
+                self.invoke(machine, cpsr=cpsr)
+                self.assertEqual(self.diagnostic_record(machine),
+                                 (cpsr, mpidr, reason, 0x32474944))
+                self.assertEqual([value for address, size, value in writes if address == STACK - 72],
+                                 [1, reason])
+                self.assertEqual(len(cp_reads), reads)
+                self.assertEqual((calls, native), ([], []))
+                self.assertEqual(bytes(machine.mem_read(elog.DATA, 0x1000)), bytes(0x1000))
+                self.assertEqual(bytes(machine.mem_read(STACK, 64)), frame)
+                self.assertTrue(all(STACK - 80 <= address < STACK for address, _, _ in writes))
+
+    def test_entry_diagnostics_f1_full_mpidr_and_real_init_preserve_record_and_context(self):
+        machine, calls, _, native = self.machine(cpu=0x80000100, real_init=True,
+                                                entry_diagnostics=True)
+        frame = bytes(machine.mem_read(STACK, 64))
+        scratch = bytes(machine.mem_read(0x902A2000, 0x1000))
+        self.invoke(machine)
+        self.assertEqual(self.diagnostic_record(machine),
+                         (0xA80F01D3, 0x80000100, 4, 0x32474944))
+        self.assertEqual(calls, ["init", "original printf", "flush"])
+        self.assertEqual(native, [plog.VERSION])
+        self.assertEqual(self.field(machine, "status"), 4)
+        self.assertEqual(self.field(machine, "entry_sp"), STACK)
+        self.assertEqual(self.field(machine, "source_frame"), STACK)
+        self.assertEqual(self.field(machine, "entry_cpsr"), 0xA80F01D3)
+        self.assertEqual(bytes(machine.mem_read(FB, 0x2A2000)), bytes(0x2A2000))
+        self.assertEqual(bytes(machine.mem_read(0x902A2000, 0x1000)), scratch)
+        self.assertEqual(bytes(machine.mem_read(STACK, 64)), frame)
+
+    def test_entry_diagnostics_survive_later_errors_and_one_shot_returns(self):
+        cases = (("init", 0x86), ("init dirty", 0x86), ("pre:refreshes", 0x87),
+                 ("post:row_dirty", 0x88), ("count", 0x89), ("return", 0x8A))
+        for fault, status in cases:
+            with self.subTest(fault=fault):
+                machine, _, _, _ = self.machine(fail=fault, entry_diagnostics=True)
+                self.invoke(machine)
+                self.assertEqual(self.field(machine, "status"), status)
+                self.assertEqual(self.diagnostic_record(machine),
+                                 (0xA80F01D3, 0, 4, 0x32474944))
+        for offset in (4, 0xC):
+            with self.subTest(one_shot_offset=offset):
+                machine, calls, writes, _ = self.machine(entry_diagnostics=True)
+                self.put(machine, plog.STATE, plog.MAGIC)
+                self.put(machine, plog.STATE + offset, 1)
+                state = bytes(machine.mem_read(elog.DATA, 0x1000))
+                self.invoke(machine)
+                self.assertEqual(calls, [])
+                self.assertEqual(bytes(machine.mem_read(elog.DATA, 0x1000)), state)
+                self.assertEqual(self.diagnostic_record(machine),
+                                 (0xA80F01D3, 0, 4, 0x32474944))
+                self.assertTrue(all(STACK - 80 <= address < STACK for address, _, _ in writes))
+        for options, changed, status in ((dict(fpexc=0), None, 0x85),
+                                          ({}, (plog.VM_DATA + 0x64, 7), 0x82),
+                                          ({}, (plog.HOOK, 0), 0x84),
+                                          (dict(frame=STACK + 8), None, 0x81)):
+            with self.subTest(options=options, changed=changed):
+                machine, calls, _, _ = self.machine(entry_diagnostics=True)
+                if changed:
+                    self.put(machine, *changed)
+                self.invoke(machine, **options)
+                self.assertEqual(calls, [])
+                self.assertEqual(self.field(machine, "status"), status)
+                self.assertEqual(self.diagnostic_record(machine),
+                                 (0xA80F01D3, 0, 4, 0x32474944))
 
 
 if __name__ == "__main__":

@@ -232,9 +232,26 @@ vm_complete:
 #elif defined(XNU_PRINTF_LOG)
         @ The original frame was captured before CPSID or a stack change.
         @ The controller invokes one fixed version printf, then returns here.
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        @ Controller owns its future 16-byte diagnostic frame at SP-80.
+        @ Clear without altering flags, so disabled entry is observable as zero.
+        mov     r1, #0
+        str     r1, [sp, #-80]
+        str     r1, [sp, #-76]
+        str     r1, [sp, #-72]
+        str     r1, [sp, #-68]
+#endif
         mov     r0, sp
         load32  r12, 0x813f6000
         blx     r12
+#ifdef XNU_PRINTF_ENTRY_DIAGNOSTICS
+        @ Capture expired private slots before any further stack operation.
+        @ Controller never writes shared diagnostic state before CPU guards.
+        sub     r12, sp, #80
+        ldmia   r12, {r0-r3}
+        load32  r12, DATA + 0xc4
+        stmia   r12, {r0-r3}
+#endif
         pop     {r0, r1}
         msr     cpsr_cxsf, r0
         pop     {r0-r12, lr}
