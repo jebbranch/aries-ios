@@ -103,3 +103,6 @@ python3 -m unittest discover -s tests -p test_xnu_fiq_capture_model.py -v
 
 后续已单独收敛为[fiq1合成入口自测](aries-xnu-fiq-selftest.md)：
 新模块接入真实高向量与有限显示，host1本身保持纯离线；两者均不证明硬件FIQ投递或首次事件所有权。
+
+fiq1后续已真机通过冻结17行及用户手动恢复验收，细节见上述专题；host1仍仅主机模型，
+不能将fiq1结果倒填为host1硬件投递/首次事件证据。

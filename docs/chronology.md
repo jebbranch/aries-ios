@@ -489,3 +489,22 @@ aries/msm8960/MI 2S均符；按占位例外显式绑定。
 前置stock Android boot ID为03d4e2fa-fe5a-4d90-b706-c835ebb94712；累计约59次。
 当前只确认ABOOT接受，17行照片/功能判定及用户手动恢复后的新boot ID均待核；
 未重发、未flash/erase、未push。设备画面保留，不从无ADB枚举推断入口成功。
+
+
+## fiq1 真机17行通过，用户手动恢复Android验收通过（仍约59次）
+
+照片SHA `3c8dfec7ac6fca39efb810d79951f1b46e44e258a20223fb3c33f0243b6bb32d`，
+两次独立人工判读一致。CPSR60000091、SPSR/PRE60000093、LR813F43F0、
+R0/R1/R2=01234567/89ABCDEF/13579BDF、SP803E6FB0；
+ARM31415146/FIX31545346/CAN A=A55A3CC3/CAN B=5AA5C33C，
+ERROR0/STATE2/COMMIT31514946/PASS1，首行FIQ TEST，全部17行符合冻结判据。
+本次A0/F0，PREmode13/T0/I1；不能倒填主机样本60000193。
+镜像仍为唯一候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
+
+用户正在手动重启时只读等待采集，恢复新boot ID
+`c8d4ec0d-4a6b-4759-970e-0a968d567b85`，区别于本轮初始与stock。
+transport/ro.serialno/ro.boot.serialno及cmdline硬件serial均433a63de；
+aries/msm8960/MI 2S、原kernel、完整cmdline与boot_completed=1全符。
+不是候选自返；照片/恢复采集无新boot命令，累计仍约59次。无flash/erase/提权/重发，保留本地不push。
+只证明合成FIQ向量/raw/有限显示，不证明硬件投递、首次事件/嵌套/异步安全或原FIQ链/返回，
+printf F guard保持，完整arm_init/真实IRQ/调度与用户态边界不变。

@@ -273,3 +273,6 @@ prl3 字体也没有可用的 Q map/glyph，直接复用标签 FIQ 会丢 Q，�
 
 后续已冻结独立[fiq1合成入口/有限显示候选](aries-xnu-fiq-selftest.md)，
 显式构造FIQ mode/SPSR/LR，不继续printf，也不放宽其F guard；host1仍单独保留。
+
+fiq1后续真机17行及手动恢复验收已全部通过（PRE60000093/CPSR60000091）；
+这只补齐早期合成入口/raw/有限显示证据，不能直接把固定fixture用于prl3或放宽printf F guard。

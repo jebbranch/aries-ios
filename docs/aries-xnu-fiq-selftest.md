@@ -143,3 +143,49 @@ Sending/Booting均OKAY（0.854/0.058秒），总0.921秒，累计约59次RAM boo
 这只证明ABOOT接受镜像，不证明合成FIQ入口、capture、绘图或17行功能判据通过。
 当前等待本轮完整屏幕照片；先保留现场，不重发。照片验收后再由用户手动恢复Android并核验。
 尚无本轮候选后Android boot ID，也没有把stock boot ID当作候选输出。
+
+
+## 真机结论：17行全部通过，手动恢复已核验
+
+本轮照片SHA-256：
+`3c8dfec7ac6fca39efb810d79951f1b46e44e258a20223fb3c33f0243b6bb32d`。
+仅旋转本地副本用于判读，未将照片/二进制提交仓库；两次独立人工读图一致。
+照片对应本轮唯一候选SHA `0d629f2e124d2bf4e554cf9e99dc5de8017f03dc51fd7326736341cf5d24f829`。
+
+```text
+FIQ TEST
+CPSR: 60000091
+SPSR: 60000093
+LR: 813F43F0
+R0: 01234567
+R1: 89ABCDEF
+R2: 13579BDF
+PRE: 60000093
+SP: 803E6FB0
+ARM: 31415146
+FIX: 31545346
+CAN A: A55A3CC3
+CAN B: 5AA5C33C
+ERROR: 00000000
+STATE: 00000002
+COMMIT: 31514946
+PASS: 00000001
+```
+
+PRE为A32 SVC（mode13/T0/I1），本次A=0/F=0；CPSR仅把mode13换为11，
+SPSR与PRE逐bit相同；LR、六项raw、协议字段、双canary和首尾来源/完成标签均符合冻结关系。
+**17行功能判据全部通过。** 本次PRE不是主机样本或prl3的60000193，不按历史补值；
+SP原样记录803E6FB0，它只在injector中读取作数据，不是被打断的真实SVC上下文或FIQ栈。
+照片与合成fixture原始值均已保存到本地 `fiq1-screen-verdict.json`；该JSON是人工读图转录，
+不冒充直接内存采集。
+
+用户说明正在重启后，root只读采集到新Android boot ID
+`c8d4ec0d-4a6b-4759-970e-0a968d567b85`；transport、ro.serialno、ro.boot.serialno及cmdline
+硬件serial均433a63de，aries/msm8960/MI 2S、原kernel `3.4.113-perf-gd0a163f`、
+完整cmdline与本轮初始/stock相同、boot_completed=1全部通过。
+这是用户手动恢复，不是候选自行返回；本轮没有新增boot命令或自动重试。
+照片/恢复采集均不增加RAM boot，累计仍约59次。
+
+结论只覆盖本次post-MMU窗口下主动CPS切mode、真实向量接入、raw记录/读回和有限显示。
+不证明硬件FIQ投递、原始异常入口/返回、首次事件、嵌套或后续VM窗口存活；
+也不解释A/F状态的原因，不放宽printf F guard。后续接入printf窗口须单独审查，不能直接复用此固定fixture。
