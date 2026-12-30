@@ -81,3 +81,15 @@ IRQ17 priority 整字读零三类解释。用户手动恢复 Android 已核验�
 fastboot固定 `-s 433a63de`，wrapper先核product=MSM8960；不提权，不写分区。
 长按电源恢复，必要时Vol Down+Power或扣电池；候选后先保留完整照片，再手动恢复核验。
 本页冻结时尚无irq2设备操作，累计仍约45次RAM boot；不推送。
+
+### 同轮stock正对照通过
+
+冻结实现与判据提交 `8488af6` 后，root核验初始Android boot ID
+`b3b8cad4-85e4-4195-8b00-3cabaf0eed3f`、aries/msm8960/MI 2S、
+transport/ro.serialno/ro.boot.serialno均433a63de、boot_completed=1及原kernel/cmdline。
+显式绑定ADB进入fastboot，wrapper先核product=MSM8960，再仅RAM boot一次固定stock
+SHA `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`，
+Sending/Booting OKAY（0.213/0.016秒）。随后普通只读ADB核验新boot ID
+`119d3189-ed0a-4d81-a4d0-e200f15e4d3a`，身份、原kernel/完整cmdline及boot_completed=1全符。
+累计约46次RAM boot；本条irq2候选尚未dispatch。证据仅本地：
+`irq2-round-initial-android.json`、`irq2-round-stock-{dispatch,android}.json`和product/fastboot日志。

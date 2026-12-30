@@ -157,6 +157,6 @@
 
 **本轮现场**：irq1 同轮 stock 对照通过后仅 RAM boot 一次，照片为 `IRQ1=4/STATE=0/IRQS=EOIS=0`，GIC setup 读回 guard 失败；`CPU CTL=DISTCTL=1/PRIOR=CONFIG=0/READS=3`。现有字段不能区分 enable-bank 隔离、SGI priority 读回或 IRQ17 priority 整字读零，不能据此宣称实际 IRQ 通过。用户手动重启后，新 boot ID `b3b8cad4-85e4-4195-8b00-3cabaf0eed3f`、身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验；累计约45次 RAM boot。
 
-**进行中**：[irq2 失败诊断候选](docs/aries-xnu-board-clock-irq2.md) 已生成，SHA `55cad7217608efe340b5bbed3e421a635a57ffee6c5162e0137ef1cc77c97c76`；只新增error4现场数据与五行条件报告，原handler/COMPLETE及GIC guard不变。预定终点仍为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。irq2尚无真机结果；完整 `arm_init`、真实 IRQ、驱动与用户态仍待完成。
+**进行中**：[irq2 失败诊断候选](docs/aries-xnu-board-clock-irq2.md) 已生成，SHA `55cad7217608efe340b5bbed3e421a635a57ffee6c5162e0137ef1cc77c97c76`；只新增error4现场数据与五行条件报告，原handler/COMPLETE及GIC guard不变。冻结实现提交 `8488af6` 后，本轮 stock 正对照通过：新 boot ID `119d3189-ed0a-4d81-a4d0-e200f15e4d3a`，身份、原 kernel/完整 cmdline、boot_completed=1 均匹配，累计约46次 RAM boot；irq2尚未dispatch。预定终点仍为 `800D8786`（EntropyData 消费之前）；idle/sleep reset-vector setup 被显式省略，CNTV enable 被替换。irq2尚无真机结果；完整 `arm_init`、真实 IRQ、驱动与用户态仍待完成。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约45次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约46次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
