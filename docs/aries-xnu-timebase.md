@@ -198,3 +198,6 @@ R2: 00000000
 已实现 `aries.xnu_timer=dgt1`：使用同机 installed Linux 的 local 控制 / global COUNT、DGT STATUS bit2 和有界稳定读取算法；raw32 扩展为 private u64 epoch，再实际乘四提供 27 MHz 逻辑单位。在 CPUData 运行时清零后安装回调，通过原版 `mach_absolute_time` 两次取样，再保留原 timebase helper 调用并在 `0x800d6424` 返回处验收其输出与原版微秒消费者。集中报告 21 行，错误路径保留阶段及原始状态；不会进入 parser 或架构 timer enable 路径。
 
 完整实现、读写范围、上机前冻结判据和本轮镜像验收集中在 [aries-xnu-dgt-provider.md](aries-xnu-dgt-provider.md)。当前尚未上机，不能把离线重放写成真实硬件返回；cnt1 不采纳为有效时钟的结论保持不变。
+
+
+dgt1 已完成 96 项离线测试和最终镜像原固件链重放，同轮 stock 对照通过后仅 RAM boot 一次；Sending/Booting OKAY，实际屏幕尚待确认。累计约 41 次 RAM boot。仍未据此认定硬件配置、计数变化或 helper 真机返回；现场与后续恢复见 [dgt1 专题](aries-xnu-dgt-provider.md)。

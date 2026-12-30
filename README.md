@@ -149,8 +149,8 @@
 
 **边界**：helper 返回、完整 `arm_init`、Aries ADT、APQ8064 GIC/timer、存储/显示/触摸驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
 
-**本轮现场**：dgt1 的 96 项离线测试、最终镜像重放及可复建核验通过。独立 stock RAM 正对照已核验新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、目标身份、原 kernel/cmdline 和 `sys.boot_completed=1`；累计约 40 次 RAM boot。dgt1 尚未发起，下一步在同一 guard 下仅运行一次。
+**本轮现场**：dgt1 的 96 项离线测试、最终镜像重放及可复建核验通过。独立 stock 新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、身份、原 kernel/cmdline 和启动完成已核验。随后 dgt1 在相同 serial/product guard 下 RAM boot 一次，Sending/Booting OKAY；累计约 41 次 RAM boot。当前等待实际屏幕报告，尚不判定 DGT 或 helper 真机通过。
 
-**下一步**：`aries.xnu_timer=dgt1` 最小 DGT clock provider 已实现，96 项离线测试、最终镜像原固件调用链重放和可复建核验均通过，尚未上机。一次候选验证配置读回、计数变化、64 位单位一致、原版 helper 返回及微秒换算，集中显示 21 行并停在 parser / 中断依赖之前。判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)；既有真机边界不变。
+**下一步**：保留 dgt1 画面，读取集中 21 行；若为自然异常、旧画面或仅启动标签，同样记录原样结果。不自动重发或重启；记录结论后用户手动恢复，再核验 Android 身份、新 boot ID 与启动完成。冻结判据见 [dgt1 专题](docs/aries-xnu-dgt-provider.md)。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 40 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 41 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。

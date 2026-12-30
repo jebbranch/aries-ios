@@ -80,7 +80,7 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 上机前运行完整本地 preflight、真实指令仿真和固件调用链重放、inspect/逐字节保留及可复建检查；最终 hash 随验收记录落本页和 chronology。设备顺序保持：绑定 serial `433a63de` 的 Android 身份核验 → wrapper product=`MSM8960` → 同轮独立 stock RAM boot 与新 boot ID/启动完成核验 → 同一 guard 下 dgt1 一次 → 保存集中报告 → 用户长按电源恢复 Android → 核验新 boot ID 和启动完成。必要时 Vol Down + Power 进 fastboot；不刷写任何分区。
 
 
-## 最终产物与离线验收记录（尚未上机）
+## 最终产物与离线验收记录（上机前）
 
 - dgt1 镜像：`out/boot-probe/aries-xnu-clock-dgt1.img`，27,858,944 bytes；SHA-256 `8d3df2806ab07a1513928881c6c0e7c2c2facc5beeafcda31fe0d991f9b621e3`。
 - 同轮 stock 输入 SHA-256：`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
@@ -100,3 +100,10 @@ PYTHONPATH=out/review-boot-inputs-deps python3 tools/build_kernel_mmu_probe.py \
 ## 本轮 stock 对照已通过
 
 实现与判据已提交 `dc757c5`。用户确认现在可观察后，绑定目标身份、wrapper product=`MSM8960` 启动一次固定 SHA stock；核验新 boot ID `7184f6c1-fa06-49d3-8578-bc5e56029206`、`aries` / 两种 serial `433a63de`、`sys.boot_completed=1` 和原 kernel/cmdline。同轮 stock gate 通过，累计约 40 次 RAM boot；dgt1 尚未启动。证据 `out/boot-probe/dgt1-round-stock-android.json` 与同轮 stock dispatch/fastboot 日志配对。
+
+
+## dgt1 已启动，等待实际屏幕
+
+上述同轮 stock gate 后，再核验 `aries`、两种 serial、stock boot ID 与启动完成；最终镜像 SHA、marker 和固件重放配对无误，经 wrapper product=`MSM8960` 仅 RAM boot 一次 dgt1，Sending/Booting 均 OKAY。累计约 41 次 RAM boot。日志 `out/boot-probe/dgt1-round-candidate-fastboot.log`，摘要 `dgt1-round-candidate-dispatch.json`。
+
+**当前仅确认 ABOOT 接受，尚无实际集中报告，不判定功能闭环或 helper 真机返回。** 保留画面供用户拍照或抄录；自然异常仍按九行原样记录，只有旧画面/启动标签同样不能推断后续执行。未取得观察前不自动重发，不重启。恢复仍由用户长按电源，必要时音量下＋电源进入 fastboot；恢复 boot ID 将另行核验，不作为候选自行返回证据。
