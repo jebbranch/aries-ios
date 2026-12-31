@@ -33,7 +33,7 @@ vm_prebuild:
         mov     r3, #2                @ Same APX=2 as the kernel ROX helper.
         load32  r12, 0x800d8a27
         blx     r12
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG) || defined(XNU_ARM_INIT)
         @ Give scratch/IRQ stack explicit privileged RW, execute-never pages.
         mov     r0, #1
         str     r0, [sp]
@@ -62,13 +62,13 @@ vm_tail_start:
 
         .org 0x400
 vm_complete:
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG) || defined(XNU_ARM_INIT)
         push    {r0-r12, lr}
         mrs     r0, cpsr
         push    {r0, r1}
 #endif
         cpsid   aif
-#if !defined(XNU_BOARD_CLOCK) && !defined(XNU_PRINTF_LOG)
+#if !defined(XNU_BOARD_CLOCK) && !defined(XNU_PRINTF_LOG) && !defined(XNU_ARM_INIT)
         load32  sp, DATA + 0x900
 #endif
         load32  r4, DATA
@@ -121,7 +121,7 @@ vm_complete:
         cmp     r0, r1
         bne     vm_bad_pte
 
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_PRINTF_LOG) || defined(XNU_ARM_INIT)
         @ Six executable pages and two separate writable/XN data pages.
         @ Separate scratch pages were explicitly built writable/XN above.
         .macro extra_pte offset, expected
@@ -219,7 +219,11 @@ vm_complete:
         bne     vm_bad_clock
         mov     r0, #8
         str     r0, [r4, #0x64]
-#ifdef XNU_BOARD_CLOCK
+#ifdef XNU_ARM_INIT
+        @ AI1 checks the copied boot inputs before restoring this 64-byte frame.
+        ldr     pc, [pc, #-4]
+        .word   0x813f7000
+#elif defined(XNU_BOARD_CLOCK)
         load32  r0, 0x813f89c0         @ Mark successful VM checks before restoring caller.
         load32  r12, 0x813f8900
         blx     r12

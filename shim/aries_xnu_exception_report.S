@@ -20,7 +20,11 @@
         b       exception_prefetch_abort
         .org    0x10
         b       exception_data_abort
-#ifdef XNU_BOARD_CLOCK
+#ifdef XNU_ARM_INIT
+        .org    0x18
+        b       ai_interrupt_stop
+        b       ai_interrupt_stop
+#elif defined(XNU_BOARD_CLOCK)
         .org    0x18
         b       board_irq_veneer
 #endif
@@ -52,7 +56,14 @@ fiq_selftest_veneer:
         ldr     pc, [pc, #-4]
         .word   0x813f4000
 #endif
-#ifdef XNU_BOARD_CLOCK
+#ifdef XNU_ARM_INIT
+        .org    0x1c0
+ai_interrupt_stop:
+        @ Unexpected asynchronous entry is terminal. No stack, return or
+        @ access to shared state, no interrupt-controller transaction.
+        cpsid   aif
+1:      b       1b
+#elif defined(XNU_BOARD_CLOCK)
         .org    0x1c0
 board_irq_veneer:
         ldr     pc, [pc, #-4]
@@ -387,7 +398,7 @@ exception_font_map:
 #else
         .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,32
 #endif
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
         .byte   29,36,8,9,10,11,12,35,13,0,0,0,0,0,0,19
 #elif defined(XNU_DGT_PROVIDER)
         .byte   29,0,8,9,10,11,12,35,13,0,0,0,0,0,0,19
@@ -401,7 +412,7 @@ exception_font_data:
         .byte 0x3c,0x42,0x40,0x40,0x40,0x42,0x3c,0x00 @ C
         .byte 0x78,0x44,0x42,0x42,0x42,0x44,0x78,0x00 @ D
         .byte 0x7e,0x40,0x40,0x7c,0x40,0x40,0x7e,0x00 @ E
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
         .byte 0x7e,0x18,0x18,0x18,0x18,0x18,0x7e,0x00 @ I: distinct top bar from 1
 #else
         .byte 0x18,0x18,0x18,0x18,0x18,0x18,0x7e,0x00 @ I
@@ -438,7 +449,7 @@ exception_font_data:
         .byte 0x42,0x44,0x48,0x70,0x48,0x44,0x42,0x00 @ K
         .byte 0x42,0x42,0x42,0x5a,0x5a,0x66,0x42,0x00 @ W
 #endif
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST)
+#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
         .byte 0x3c,0x42,0x42,0x42,0x4a,0x44,0x3a,0x00 @ Q
 #endif
         .org    0x980

@@ -159,6 +159,10 @@ copy_kernel:
         str     r7, [r5], #4
         subs    r6, r6, #1
         bne     copy_kernel
+#ifdef XNU_ARM_INIT
+        b       .Ldiscard_input
+.Ldiscard_return:
+#endif
         dsb     sy
         mcr     p15, 0, r0, c7, c5, 0
         mcr     p15, 0, r0, c7, c5, 6
@@ -511,6 +515,11 @@ marker_map:
         .word   PHYS_BASE
         .word   MEM_SIZE
         .word   TABLE_BASE
+#ifdef XNU_ARM_INIT
+        .org    BOOT_ARGS_OFFSET + 0x30
+        .word   0x813fb000
+        .word   0xd0
+#endif
 #ifdef FB_MARK_ADDRESS
         .org    0x900
 .Ldisplay_marker:
@@ -801,7 +810,13 @@ console_line4:
         .org    0xE80
         ldr.w   pc, [pc, #0]
         .word   0x813f5400
-#ifdef XNU_BOARD_CLOCK
+#ifdef XNU_ARM_INIT
+        .org    0xE90
+        .irp    address, 0x813f7100, 0x813f7180, 0x813f7200, 0x813f7280, 0x813f7300, 0x813f7800
+        ldr.w   pc, [pc, #0]
+        .word   \address
+        .endr
+#elif defined(XNU_BOARD_CLOCK)
         .org    0xE90
         ldr.w   pc, [pc, #0]
         .word   0x813f7000
@@ -811,6 +826,20 @@ console_line4:
 #endif
 #endif
         .arm
+#ifdef XNU_ARM_INIT
+        .org    0xF00
+.Ldiscard_input:
+        @ The only input copy outside the relocated payload is in the RAM
+        @ download buffer. Discard just those 64 bytes while MMU/cache are off.
+        load32  r4, ARM_INIT_SEED_SOURCE
+        mov     r5, #16
+        mov     r6, #0
+.Ldrop_seed:
+        str     r6, [r4], #4
+        subs    r5, r5, #1
+        bne     .Ldrop_seed
+        b       .Ldiscard_return
+#endif
 #endif
 #ifdef ARM_INIT_PROGRESS
         .balign 4

@@ -229,8 +229,10 @@ def patch_flat(
     arm_init_cpu_state: bool = False, exception_report: bool = False,
     exception_self_test: bool = False, exception_page: bytes | None = None,
     board_clock: bool = False,
-    fiq_self_test: bool = False,
+    fiq_self_test: bool = False, arm_init: bool = False,
 ) -> tuple[bytes, tuple[dict, ...]]:
+    if arm_init and (not exception_report or board_clock or fiq_self_test):
+        raise ValueError("arm_init requires exclusive ownership of the IRQ/FIQ vector stops")
     if fiq_self_test and not exception_report:
         raise ValueError("FIQ self-test requires the exception vector page")
     if board_clock and not exception_report:
@@ -274,6 +276,9 @@ def patch_flat(
             raise ValueError("high-vector exception code cave is not zero-filled")
         vector_slots = XNU_VECTOR_SLOTS + (((0x18, bytes.fromhex("60f08fe2"), "irq"),)
                                          if board_clock else ())
+        if arm_init:
+            vector_slots += ((0x18, bytes.fromhex("60f08fe2"), "irq"),
+                             (0x1C, bytes.fromhex("6cf08fe2"), "fiq"))
         if fiq_self_test:
             vector_slots += ((0x1C, bytes.fromhex("6cf08fe2"), "fiq"),)
         for slot, expected, name in vector_slots:
@@ -456,8 +461,17 @@ def build(
     printf_log: bool = False,
     printf_entry_diagnostics: bool = False,
     printf_sctlr_diagnostics: bool = False,
-    fiq_self_test: bool = False,
+    fiq_self_test: bool = False, arm_init_seed: bytes | None = None,
 ) -> tuple[bytes, dict]:
+    arm_init = arm_init_seed is not None
+    if arm_init:
+        import arm_init as ai
+        if not (console and exception_report and vm_bootstrap and dgt_clock_provider and screen):
+            raise ValueError("AI1 requires the console, exception report, DGT, VM and screen profile")
+        if any((board_clock, printf_log, panic_log, fiq_self_test, generic_timer_probe,
+                arm_init_progress, arm_init_cpu_state, exception_self_test, exception_registers)):
+            raise ValueError("AI1 requires exclusive pages and no raw GPR report")
+        ai.tree(arm_init_seed)
     if fiq_self_test:
         if not (console and exception_report and exception_registers):
             raise ValueError("FIQ self-test requires --xnu-console, --xnu-exception-report and --exception-registers")
@@ -490,7 +504,7 @@ def build(
     if vm_bootstrap and not dgt_clock_provider:
         raise ValueError("VM bootstrap requires --dgt-clock-provider")
     if dgt_clock_provider:
-        if not (console and exception_report and exception_registers):
+        if not (console and exception_report and (exception_registers or arm_init)):
             raise ValueError("DGT provider requires --xnu-console, --xnu-exception-report and --exception-registers")
         if generic_timer_probe or exception_self_test or arm_init_progress or arm_init_cpu_state:
             raise ValueError("DGT provider cannot combine with another diagnostic/progress mode")
@@ -532,6 +546,7 @@ def build(
             clang, {**({"XNU_EXCEPTION_REGISTERS": 1} if exception_registers else {}),
                     **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
                     **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
+                    **({"XNU_ARM_INIT": 1} if arm_init else {}),
                     **({"XNU_PANIC_LOG": 1} if panic_log else {}),
                     **({"XNU_FIQ_SELF_TEST": 1} if fiq_self_test else {}),
                     **({"XNU_PRINTF_LOG": 1} if printf_log else {})},
@@ -542,7 +557,7 @@ def build(
         arm_init_cpu_state=arm_init_cpu_state, exception_report=exception_report,
         exception_self_test=exception_self_test, exception_page=exception_page,
         board_clock=board_clock,
-        fiq_self_test=fiq_self_test,
+        fiq_self_test=fiq_self_test, arm_init=arm_init,
     )
     fiq_manifest = None
     if fiq_self_test:
@@ -569,6 +584,9 @@ def build(
     if vm_bootstrap:
         vm_defs = ({"XNU_BOARD_CLOCK": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                     "XNU_SHIM_RESERVED_BYTES": 0x8000} if board_clock else {})
+        if arm_init:
+            vm_defs = {"XNU_ARM_INIT": 1, "XNU_SHIM_CODE_END": ai.SHADOW,
+                       "XNU_SHIM_RESERVED_BYTES": 0x8000}
         if printf_log:
             vm_defs = {"XNU_PRINTF_LOG": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}
@@ -576,16 +594,22 @@ def build(
                 vm_defs["XNU_PRINTF_ENTRY_DIAGNOSTICS"] = 1
         vm_page = assemble(clang, vm_defs, vm.SOURCE, section=vm.SECTION)
         payload, extra_patches = vm.patch_payload(payload, vm_page, thumb_branch_w)
-        if printf_log:
+        if printf_log or arm_init:
             descriptions = {
                 0x800D73F4: "prebuild six appended ROX and two RW/XN pages with the original page-granular helper; replay MOVW",
                 0x800D7AE8: "exclude the eight reserved shim pages from tail RWNX; replay LDR and add 0x8000",
                 0x800D8710: "validate fixed-input VM state, actively call original literal _printf and halt before later arm_init",
             }
+            if arm_init:
+                descriptions[0x800D8710] = "check live VM and boot inputs, restore caller and resume idle setup"
             for item in extra_patches:
                 if item["vm_address"] in descriptions:
                     item["kind"] = descriptions[item["vm_address"]]
         patches = (*patches, *extra_patches)
+    ai_manifest = None
+    if arm_init:
+        payload, edits, ai_manifest = ai.integrate(payload, arm_init_seed, clang, thumb_branch_w)
+        patches = (*patches, *edits)
     board_manifest = log_manifest = panic_log_manifest = printf_log_manifest = None
     if printf_log:
         import printf_log as prlog
@@ -698,6 +722,12 @@ def build(
             "reserved_rwnx_va": ["0x813fa000", "0x813fc000"],
             "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before the active literal printf controller; no later arm_init continuation",
         })
+    if arm_init:
+        clock_manifest.update(marker=ai.MARKER)
+        vm_manifest.update(marker=ai.MARKER, endpoint="0x800d8710 intermediate check and resume",
+                           scope=ai.SCOPE, continues_after_vm_checks=True,
+                           preserved_rox_va=ai_manifest["rox_va"], preserved_rox_pa=["0x853f4000", "0x853fa000"],
+                           reserved_rwnx_va=ai_manifest["data_rwnx_va"])
     kernel_end = PHYS_BASE + PAGE + len(payload)
     image_span = source_offset + len(payload)
     table_end = TABLE_BASE + 0xA000
@@ -773,6 +803,8 @@ def build(
                 definitions["XNU_VM_BOOTSTRAP"] = 1
             if board_clock:
                 definitions["XNU_BOARD_CLOCK"] = 1
+            if arm_init:
+                definitions.update(XNU_ARM_INIT=1, ARM_INIT_SEED_SOURCE=KERNEL_LOAD+source_offset+ai.SEED-ai.BASE)
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -840,6 +872,9 @@ def build(
                 "retain execution only for the two reserved shim pages; verify final page-table and clock "
                 "state in one concentrated report before later platform/timer initialization"
             )
+        if arm_init:
+            screen_lines = [ai.TITLE, *ai.FIELDS]
+            screen_meaning = ai.SCOPE
         if board_clock:
             screen_lines = ["Original-formatter screen transcript, then a concentrated CPU0 IRQ report"]
             screen_meaning = (
@@ -883,6 +918,7 @@ def build(
                     "dgt_clock_provider": dgt_clock_provider,
                     "vm_bootstrap": vm_bootstrap,
                     "board_clock": board_clock,
+                    **({"arm_init": True} if arm_init else {}),
                     **({"printf_log": True} if printf_log else {}),
                     **({"fiq_self_test": True} if fiq_self_test else {}),
                 } if console else {
@@ -930,7 +966,7 @@ def build(
         if any(header[608:1632]):
             raise ValueError("XNU console requires the pinned short stock cmdline")
         original_cmdline = header[64:576].split(b"\0", 1)[0]
-        input_marker = console_input_marker(
+        input_marker = ai.MARKER if arm_init else console_input_marker(
             arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
             exception_registers,
             generic_timer_probe,
@@ -951,7 +987,7 @@ def build(
     header[576:608] = boot.image_id([kernel, ramdisk, b""])
     image = bytes(header) + kernel + bytes(boot.align(len(kernel)) - len(kernel)) + stock[rstart:]
     inspected = boot.inspect(image)
-    input_marker = console_input_marker(
+    input_marker = ai.MARKER if arm_init else console_input_marker(
         arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
         exception_registers,
         generic_timer_probe,
@@ -974,7 +1010,7 @@ def build(
         "image_sha256": hashlib.sha256(image).hexdigest(),
         "stock_image_sha256": STOCK_SHA256,
         "source_kernelcache_sha256": EXPECTED_SOURCE_SHA256,
-        "checkpoint": "after SCTLR.M/C enable and ISB at VM 0x800074b0",
+        "checkpoint": ai.CHECKPOINT if arm_init else "after SCTLR.M/C enable and ISB at VM 0x800074b0",
         "patches": [patch_report(item) for item in patches],
         "ios_entry_pa": hex(PHYS_BASE + 0x7084),
         "ios_kernel_source_pa": hex(KERNEL_LOAD + source_offset),
@@ -1010,6 +1046,7 @@ def build(
             "dgt_clock_provider": clock_manifest,
             "vm_bootstrap": vm_manifest,
             "board_clock": board_manifest,
+            **({"arm_init": ai_manifest} if arm_init else {}),
             "early_log": log_manifest,
             "panic_log": panic_log_manifest,
             **({"printf_log": printf_log_manifest} if printf_log else {}),
