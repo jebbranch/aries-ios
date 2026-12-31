@@ -672,3 +672,12 @@ capture 内部。另在独立日志实例中执行 INIT，记录数据页 1024 �
 若复用 rf1 的地址，gate 和 23 个采样字段都会被覆盖。详见[代码和数据对照](aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)。
 四项新增测试在内的 255 项本地单测全部通过。上机前的 251 项记录不变。
 没有更改镜像或放宽 guard，未操作设备，累计仍约 63 次 RAM boot。
+
+## SL1 前的本地镜像清理
+
+清理前有 51 个 Android 启动镜像。按用户要求移除 48 个旧镜像及 5 个中间文件，保留
+installed Android、rf1 回归输入和 SL1 候选。原始 boot 分区、ABOOT 备份、照片和日志不变。
+移除前用本机差分或原厂内核解包逐项恢复并逐字节比对，原件共 1,387,042,819 字节。
+本地清单在 `out/sl1-image-archive/index.json`。如需重放某份历史记录，可使用
+`python3 out/sl1-image-archive/restore.py <清单内相对out的路径>`，校验 SHA-256 后独占创建文件。
+差分和私有镜像仅留在忽略目录。未操作设备，累计仍约 63 次 RAM boot。
