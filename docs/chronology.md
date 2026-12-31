@@ -780,3 +780,14 @@ Sending 0.855 秒、Booting 0.057 秒均 OKAY，总计 0.921 秒，累计约 67 
 目标重新连接前，使用主机内存副本和独立测试输入，观察到 91 次原早期映射调用与返回，
 以及 vm_mem_bootstrap done 至 clock_init 的标签。补充合成时钟样本后在 80008058 分派前主动停止。
 详见 [后续边界](aries-xnu-arm-init.md#候选以外的主机探索)。未改变已发镜像、判据或真机结论，累计仍约 67 次 RAM boot。
+
+## AI1 真机越过 arm_init 尾段，进入 kernel_bootstrap 前段
+
+冻结判据 3e0cbbf，原厂对照 c445930，修正版发送 ae7c407。
+镜像 SHA-256 为 10a5dac264c6e296f1de41658a3bd2c09899742b2ea0ef07632aab8cbc9b0177。
+同轮原厂 boot ID 1b703852-97f8-4f7a-80b8-10d4302c89b0 与候选发送前记录相符。
+用户照片 SHA-256 为 6553ae0cf779877c97ca8459ca21fbc118952fee11b6627beccb8cf1fe77e60c。
+[32 行报告](aries-xnu-arm-init.md#真机照片判读)标题、27 项固定值及 4 项关系全部通过。
+ERROR=0、STAGE=8，ARM LR=800D87A1、MACH LR=800DBA11，803E6F40−803E6E80=C0，
+LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
+确认受限 CPU0 到 8003CD14，尚未执行该处的标签调用或后续内存启动。本次照片核验未新增启动，累计约 67 次 RAM boot。

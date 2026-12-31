@@ -24,7 +24,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。plg1 已真机通过固定timebase panic的原XNU formatter文本显示与手动恢复验收。SL1 已真机显示原版本串，正常启动滚屏尚未验证。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
+当前处于 **P2 早期启动**。Mi 2S 已执行 iOS 10.3.4 A32 入口、初始页表和受限 post-MMU 路径，dgt1 与 vm1 真机验收通过。AI1 已沿受限 CPU0 的 `arm_init` 尾段和 `machine_startup` 进入 `kernel_bootstrap`，到达 `8003CD14` 的 `vm_mem_bootstrap` 标签调用前。plg1 与 SL1 分别验证固定 panic 文本和独立版本串显示。后续 VM 内存启动、正常滚屏、硬件时钟 IRQ、调度、完整 Aries ADT、驱动与用户态仍未真机验收。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -35,7 +35,7 @@
 | “ARMv7s kernelcache 只能在 A6/Swift 上跑，Krait 一定不行” | Krait 报告 `idiva`/`idivt`/NEON/VFPv4；`SDIV` 探针在两个 target 下一致。subtype 首先是 loader/ABI 选择问题，不是指令集拒绝；真正的风险在 `p15 c15` 等 Apple S5L8950X 启动访问，要逐条审计 |
 | “`fastboot boot` 能用 = bootloader 已解锁，可以顺手刷分区” | ABOOT 只证明接受标准 v0 RAM 镜像；`unlocked`/`secure` 变量为空，任何写入仍禁止 |
 | “Android 内核有 DTS，照抄就行” | 该 3.4 内核走 board files + ATAG 派生的 memory bank，不是 Mi 2S DTS；`0x80000000` 共享映射不是完整 DRAM 图，常量只是参考 |
-| “Android 内核能起来，iOS 用户态就差不多能跑” | 已验证的只有 kernelcache A32 入口、初始页表和受限 post-MMU `mm1`；真实 cache/c15、后续 Thumb `arm_init`、板级初始化、驱动、rootfs 与 userland 仍未验证 |
+| “Android 内核能起来，iOS 用户态就差不多能跑” | AI1 已在 CPU0 进入 `kernel_bootstrap` 前段，仍需验证后续内存管理、真实 IRQ 与调度、驱动、rootfs 和用户态 |
 | “XNU 开源的，拿 `xnu-4903` 编一个就行” | `xnu-3789` / `xnu-3248` 公开树没有 ARM；`xnu-4903` 的 `ARMA7` 路径选 ARMv7k/WatchOS 且无 aries/Krait 配置，只能当代码参考 |
 | “同主机 fastboot 只有一台设备，不带 `-s` 也行” | 主机上出现过另一台 `marble`，并且曾有一次未带 `-s` 的查询/重启。ADB 必须显式绑定经核验的目标 serial（占位 serial 例外见 §1）；fastboot 固定 `433a63de` 并核对 product |
 
@@ -169,6 +169,7 @@ fastboot -s 433a63de boot <out.img>
 
 - **SL1 真机边界**。40 行报告及两行共 103 字节的原版本串显示和回读均通过，用户手动恢复 Android 已核验。观察器在 813F7000，日志在 813F8000，数据独占 813FB000。原 22 项检查通过才直接调用 INIT/PUTC/FLUSH。RETURN、采样成功、两行原版本正文及计数分别验收。DRAWS 是绘制次数，未调用原 printf、formatter 或 OS-log，不证明自然滚屏或真实 FIQ 投递。见 [SL1 专题](docs/aries-xnu-screen-sink.md)。
 
+- **AI1 真机边界**。32 行报告全部通过，两层 LR、栈差 C0 和终点参数共同证明已到 8003CD14。保留原 800D8714 调用，使用 RW/XN 非活动副本、最小 chosen 输入和 DGT 检查。IRQ 屏蔽，未执行后续 VM 内存启动、decrementer 或调度。后续标签和 91 次映射仅属主机探索。见 [AI1 判读](docs/aries-xnu-arm-init.md#真机照片判读)。
 - **高向量与 lowGlo 共享物理页**。14G61 原 VM 在 800D816A/6E 向 800044B4/B8 写静态区地址和大小。AI1 在向量页留出 +480..4FF，异常路径跳过该区。主机重放须保持 FFFF0000、80004000、84004000 的共享关系。历史独立页模型不能证明 VM 后异常捕获仍可用。见 [AI1 专题](docs/aries-xnu-arm-init.md)。
 
 ## 6. 环境与工具

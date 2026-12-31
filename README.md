@@ -18,7 +18,7 @@
 
 - **主路径：iPhone 5 iOS 10 kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**
   ABOOT → `fastboot -s 433a63de boot`（RAM-only）→ shim → kernelcache。
-  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 捕获 timebase helper panic（实参 `0/1`）；dgt1 已真机验证受限时钟闭环，vm1 已续行固定空输入 parser/早期 VM 初始化到 `0x800d8710`，并通过实际页表/内存/callback 验收。完整 `arm_init` 和中断/板级初始化仍未验证。
+  no-console MMU v3 验证了 A32 入口、初始页表和 `mm1`；console v4 画面到达 `0x800d63e2` CPU/TTBR 阶段；exc2/exc3 捕获 timebase helper panic（实参 `0/1`）；dgt1 已真机验证受限时钟闭环，vm1 已续行固定空输入 parser/早期 VM 初始化到 `0x800d8710`，并通过实际页表/内存/callback 验收。[AI1](docs/aries-xnu-arm-init.md#真机照片判读) 已在 CPU0 越过适配后的 `arm_init` 尾段，沿原调用进入 `kernel_bootstrap`，到达 `8003CD14`。完整板级初始化和硬件中断仍未验证。
 - **参考路线**：`m0xnu` 的 kernelcache patch + shim 方法；
   `darwin-on-arm/xnu` 与 `xnu-hd2` 仅作 ARM/Qualcomm 源码参考；
   `ios-sweet`、`iOS16_on_mix2s`、`PortQuarry` 目标或机制不同，只作思路对照。
@@ -46,7 +46,7 @@
 |---|---|---|
 | P0 | 硬件考古 + 工具链 + 静态审计 | 设备事实表、kernelcache 审计、v0 boot image、CI 通过 |
 | P1 | RAM 链式探针 | 已达成：正对照与 4 KiB A32 探针均通过 `fastboot boot` 启动原 Android |
-| P2 | iOS kernelcache early entry | dgt1 时钟闭环与 vm1 固定空输入早期 VM 边界已真机通过，到达 `800D8710`；完整 arm_init、后续板级/中断初始化尚未验证 |
+| P2 | iOS kernelcache 早期启动 | AI1 真机已通过受限 CPU0 的 `arm_init` 尾段，到达 `kernel_bootstrap` 内 `8003CD14`。后续 VM 内存启动、硬件中断与调度尚未在真机验收 |
 | P3 | 最小 kernel/init（RAM-only） | 存储/显示/触摸/中断/定时器替换后，iOS 侧能自报启动 |
 | P4 | rootfs | 挂载 iOS 10 rootfs，验证用户态 |
 
@@ -71,6 +71,7 @@
 - [docs/aries-xnu-timebase.md](docs/aries-xnu-timebase.md) — timebase 频率契约与 Aries 计时源边界
 - [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
 - [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
+- [docs/aries-xnu-arm-init.md](docs/aries-xnu-arm-init.md) — AI1 的 CPU0 启动调用链、32 行真机判据与后续 VM 主机探索
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-xnu-board-clock-irq3.md](docs/aries-xnu-board-clock-irq3.md) — 第四SGI priority写前原值及已有状态快照，保留原guard
@@ -142,7 +143,7 @@
 
 本轮由 [host1](docs/aries-xnu-fiq-capture-model.md)收敛为独立 [fiq1合成入口自测](docs/aries-xnu-fiq-selftest.md)：
 冻结私有record/行缓冲/绘图栈、高向量接入与17行判据；上机前216项单测、10项联合正向/8项负向及37项产物检查通过。
-它主动构造FIQ mode/SPSR/LR，不测试硬件投递；printf F guard保持，功能边界仍是vm1。
+它主动构造FIQ mode/SPSR/LR，不测试硬件投递；printf F guard保持，当轮功能边界为 vm1。
 实现 `d03708e` / 启动记录 `53177a4` 后，fiq1真机17行全部通过：CPSR=60000091、SPSR/PRE=60000093、固定raw/双canary/STATE2/COMMIT/PASS1全符；用户手动恢复Android已核验（新boot ID `c8d4ec0d-4a6b-4759-970e-0a968d567b85`）。累计仍约59次，未重发。
 后续只读审查确认fiq1与prl3的DGT页硬冲突，固定fixture协议不能直接接真实异步FIQ。
 现已完成[原F0拒绝窗口离线审计](docs/aries-xnu-fiq-window.md)：绑定原prl3镜像，
@@ -161,7 +162,7 @@
 SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ 投递未验证。rf1 未调用 printf 或 INIT，保留原 F guard。
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
-2. **早期日志和中断研究记录**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过。后续[prl3](docs/aries-xnu-printf-sctlr.md)已完成F前提有界审查及既有post-MMU SCTLR采样候选，185项单测、36项联合正向/四项负向和30项产物检查通过；冻结26行诊断，原guard保持；同轮stock已通过，候选仅RAM boot一次；真机26行诊断自洽，post-MMU raw SCTLR=30C5787D、本次NMFI bit27=0，入口仍F0/stage2、printf未调用。用户手动恢复Android已核验通过。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
+2. **早期日志和中断研究记录**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过。后续[prl3](docs/aries-xnu-printf-sctlr.md)已完成F前提有界审查及既有post-MMU SCTLR采样候选，185项单测、36项联合正向/四项负向和30项产物检查通过；冻结26行诊断，原guard保持；同轮stock已通过，候选仅RAM boot一次；真机26行诊断自洽，post-MMU raw SCTLR=30C5787D、本次NMFI bit27=0，入口仍F0/stage2、printf未调用。用户手动恢复Android已核验通过。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。irq3 没有通过真实 deadline/IRQ 验收。后续 AI1 在 IRQ 屏蔽下已沿另一条路线到达 `8003CD14`。
 3. **证据归档**：每轮镜像 SHA、boot ID、RAM boot 计数与恢复核验记入 [docs/chronology.md](docs/chronology.md)；判据/结论边界更新到对应专题文档；[AGENTS.md](AGENTS.md) 只留结论与操作约束。
 
 ## 从 marble-ios 复用的通用工具
@@ -176,10 +177,15 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 
 ## 当前状态
 
-**[AI1 已回到 arm_init 主线](docs/aries-xnu-arm-init.md)。** 修正版已在共享高向量的主机模型中沿原 800D879C、800DBA0C 进入通用内核启动前段，
-到 8003CD14 的 vm_mem_bootstrap 标签调用前。原 VM 的两次 lowGlo 写入已与异常报告器隔离。
-23 项产物检查、20 组共 509 项重放检查均通过，已冻结 32 行判据。同轮原厂 RAM 对照已通过，
-AI1 修正版仅 RAM 启动一次，ABOOT 接受，等待本轮屏幕照片。真机功能验收仍到 800D8710。
+**[AI1 真机通过](docs/aries-xnu-arm-init.md#真机照片判读)。** 小米 2S 的 CPU0 已沿适配后的 `arm_init` 尾段，
+经 `machine_startup` 进入 iOS 10.3.4 的 `kernel_bootstrap`，在 `8003CD14` 停下。
+同轮原厂对照及候选均仅 RAM 启动一次。照片 32 行全部符合预先判据。
+两层返回地址为 `800D87A1` 和 `800DBA11`，栈差 `0xC0`，终点参数指向 `vm_mem_bootstrap`。
+本轮保留原启动输入消费和时钟安装，采用非活动低向量副本、最小 ADT 与受限 DGT，IRQ 保持屏蔽。
+
+**下一步**是在真机验证 `vm_mem_bootstrap` 的物理页分配、映射和页数关系。
+[主机后续探索](docs/aries-xnu-arm-init.md#候选以外的主机探索)观察到早期映射和后续启动标签，
+真机尚未执行 `8003CD14` 的标签调用，真实时钟 IRQ 仍由 irq3 单独跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。
 照片中 40 行报告符合冻结判据。适配层逐字读取原 14G61 的 Darwin 版本串，103 个字节完整显示和回读，折行 1 次、绘制 2 次。
@@ -193,7 +199,7 @@ SL1 未越过早期 VM 的 800D8710。时钟 IRQ 的独立阻塞仍由 irq3 记�
 [四组离线对照](docs/aries-xnu-printf-readiness.md#拍屏后的主机对照)分别复现了 SP 和 MPIDR 两行的模型差异。
 这次验证到的内核位置仍是早期 VM 的 `800D8710`，正常 printf 和启动滚屏尚未验证。
 
-**阶段：P2 早期入口。** 已达成：
+**P2 早期启动已验证的各阶段**
 
 - kernelcache：iPhone 5 iOS 10.3.4 A32 入口、初始页表、post-MMU 五项描述符检查（`mm1`）在真机执行并安全返回 stock Android（[docs/aries-xnu-mmu-probe.md](docs/aries-xnu-mmu-probe.md)）。
 - 显示：同 ABOOT 的 `0x89100000` / 720×1280 RGB888 路径在 stock 对照中真机可见；console v1–v4 均出画，v4 到达 `0x800d63e2` CPU/TTBR renderer（画面在续行前生成）（[docs/aries-aboot-display.md](docs/aries-aboot-display.md)、[docs/aries-xnu-console.md](docs/aries-xnu-console.md)）。
@@ -205,13 +211,15 @@ SL1 未越过早期 VM 的 800D8710。时钟 IRQ 的独立阻塞仍由 irq3 记�
 - 时钟：dgt1 真机 21 行全部满足冻结判据，确认 DGT 配置/计数变化、CPUData 读取回调、64 位单位、原版 timebase helper 返回及微秒消费者闭环（[dgt1 专题](docs/aries-xnu-dgt-provider.md)）。
 - 早期 VM：vm1 真机 21 行全部满足冻结判据，固定空输入 parser/内联 VM 路径到达 `800D8710`，双追加页 ROX、active table、内存/allocator 边界、显示/计时/高向量映射和 CPUData callback 均通过运行时检查（[vm1 专题](docs/aries-xnu-vm-bootstrap.md)）。
 
-**边界**：独立频率精度、长期时钟服务、FIQ/中断/decrementer、完整 `arm_init`、Aries ADT、驱动、rootfs 与用户态均未验证；全程 RAM-only，从未 flash 或 erase。
+- 通用内核启动前段：[AI1](docs/aries-xnu-arm-init.md#真机照片判读) 到达 `8003CD14`，确认两层调用帧、64 字节启动输入清零和规模计算。
+
+独立频率精度、长期时钟服务、真实中断及 decrementer、完整板级初始化、完整 Aries ADT、驱动、rootfs 与用户态均未验证。全程 RAM-only，从未 flash 或 erase。
 
 “正式跑起来”按目标区分：
 
 | 目标 | 当前证据与剩余门槛 |
 |---|---|
-| 原XNU机器码在真机执行 | 已完成，已通过受限timebase和固定空输入早期VM，到800D8710 |
+| 原XNU机器码在真机执行 | 已通过受限 timebase、早期 VM 与适配后的 CPU0 启动路径，进入 `kernel_bootstrap` 前段，到 `8003CD14` |
 | XNU内核持续运行并进入调度 | 尚未完成；需解决板级描述、初始化冲突、真实时钟IRQ及后续内核初始化，验证可重复运行的线程/调度 |
 | Darwin/iOS用户态启动 | 尚未进入验证；还需rootfs访问、存储与相应驱动/系统接口 |
 
@@ -224,7 +232,7 @@ SL1 未越过早期 VM 的 800D8710。时钟 IRQ 的独立阻塞仍由 irq3 记�
 
 **当前plg1结论与下一步**：[plg1](docs/aries-xnu-panic-log.md)同轮stock通过后仅RAM boot一次，SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，累计约51次。照片九行PANIC和下方三行全部符合冻结判据，真实原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 与完成标签清楚可见。用户手动重启后，新Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`、设备身份、原kernel/完整cmdline和boot_completed=1全符。照片/恢复核验未新增boot。主机153项测试、22项路径重放和27项产物检查为上机前依据；照片不直接采样内部STATE。后续[正常日志审计](docs/aries-xnu-natural-log.md)补强直接PC观测：固定vm1合成重放372,433条指令，五个日志入口及PA别名均未命中；原printf/vprintf的8003111D callback与plg1选用的conslog不同，原gate=0的非空固定literal已在联合主机实例中经原console/OS-log完整返回，23,134步、最大栈1,168字节，7用例18检查通过；这限定于映像外synthetic调用者LR及IRQ屏蔽状态，console仍无实际输出，映像内caller编码分支仍未审。独立[prl1候选](docs/aries-xnu-printf-log.md)已在最终镜像中联合通过实际screen callback与原gate=0 OS-log，27项正向/两项禁用负向、171项单测及35项产物检查通过，冻结来源标签+两行原version+20行报告；它是适配层主动调用，不代表自然日志；本轮真机未通过，controller 报告全零，原版本正文未显示，手动恢复已核验。完整arm_init、正常滚屏或IRQ投递仍未证明，irq3 guard保持。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 65 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 67 次）、手动恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
 
 prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-ba36-e44da9f67e9f`，
 设备身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验。候选 SHA
