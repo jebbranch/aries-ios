@@ -774,3 +774,9 @@ Sending 0.214 秒、Booting 0.016 秒均 OKAY。新 boot ID 为 1b703852-97f8-4f
 Sending 0.855 秒、Booting 0.057 秒均 OKAY，总计 0.921 秒，累计约 67 次 RAM boot。
 目前只确认 ABOOT 接受该镜像。[冻结判据](aries-xnu-arm-init.md#上机前冻结判据)尚待照片核对，
 未重复发送，手动恢复未核验。
+
+## AI1 外的后续主机探索归档
+
+目标重新连接前，使用主机内存副本和独立测试输入，观察到 91 次原早期映射调用与返回，
+以及 vm_mem_bootstrap done 至 clock_init 的标签。补充合成时钟样本后在 80008058 分派前主动停止。
+详见 [后续边界](aries-xnu-arm-init.md#候选以外的主机探索)。未改变已发镜像、判据或真机结论，累计仍约 67 次 RAM boot。
