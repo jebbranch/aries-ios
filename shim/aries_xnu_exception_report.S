@@ -405,7 +405,9 @@ exception_font_map:
 #else
         .byte   0,1,25,2,3,4,26,0,27,5,0,0,28,6,7,32
 #endif
-#if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
+#ifdef XNU_VM_MEM_DIAG
+        .byte   29,36,8,9,10,11,12,35,13,37,0,0,0,0,0,19
+#elif defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
         .byte   29,36,8,9,10,11,12,35,13,0,0,0,0,0,0,19
 #elif defined(XNU_DGT_PROVIDER)
         .byte   29,0,8,9,10,11,12,35,13,0,0,0,0,0,0,19
@@ -458,6 +460,9 @@ exception_font_data:
 #endif
 #if defined(XNU_BOARD_CLOCK) || defined(XNU_FIQ_SELF_TEST) || defined(XNU_ARM_INIT)
         .byte 0x3c,0x42,0x42,0x42,0x4a,0x44,0x3a,0x00 @ Q
+#endif
+#ifdef XNU_VM_MEM_DIAG
+        .byte 0x42,0x42,0x24,0x18,0x18,0x18,0x18,0x00 @ Y
 #endif
         .org    0x980
 exception_record:

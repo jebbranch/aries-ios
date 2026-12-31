@@ -90,7 +90,37 @@ python3 tools/audit_xnu_arm_init.py out/boot-probe/aries-xnu-mem-mb2.img \
 不生成新的随机输入。上机前还须完成全量测试、语法与交叉编译、汇编反汇编及 relocation 检查、
 逐字节复建、原 kernelcache 审计和镜像 inspect，并将本轮 SHA 与结果写入本节。
 
+## 离线验收与本轮冻结
+
+实现基线为 `3d9e627`。本轮独立候选 SHA-256：
+`04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad`。
+同轮原厂对照源 SHA-256：
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+未重新生成或复用 MB1 输入；复核使用 `--verify` 读取 MB2 自身已有输入并逐字节重建。
+
+- 313 项单测全部通过；MB2 三文件另行独立重跑 17 项通过。
+- MB2 最终像联合重放 65 组、1,989 项全部通过，包含实际 42 行绘图、832 行清屏、
+  下方未绘制区域、原生 IT 主组、精确写集、提前失败与末段失败捕获。
+  1/4/64/128 桶有效队列仍按原比较拒绝，新增诊断分别通过，未改成动态分桶检查。
+- 28 项产物检查与逐字节复建通过：原 stock kernel/ramdisk/padding、九个 hook、
+  原调用体、独占一次性输入、共享高向量和 lowGlo 保留区、布局及复制后清零均核对。
+- AI1 回归 20 组/509 项、MB1 回归 65 组/1,702 项通过。二者逐字节复建通过，
+  SHA 仍分别为 `10a5dac264c6e296f1de41658a3bd2c09899742b2ea0ef07632aab8cbc9b0177`
+  和 `81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450`。
+- Python/shell 语法、Krait ARMv7 C 交叉编译、三个相关汇编对象的反汇编/无 relocation、
+  原 kernelcache 审计与镜像 inspect 全部通过。
+
+收尾修复仅补 MB2 专用 `Y` 字形，以及主机检查器的 COMMIT 字段定位、下半屏长度和
+三条清屏循环指令的访问预算；旧 AI1/MB1 字库与镜像保持逐字节不变。
+两处原比较 PC `813F8E00/813F8E1C`、成功路径、失败终止和无新增 CP15 访问均已复核。
+证据保存在 `out/boot-probe/mb2/` 的 tests、host-regression、artifact/rebuild-verification、
+assembly-preflight、inspect 和 kernelcache-audit 文件；这些仅为离线证据。
+
 ## 当前状态
 
-正在完成离线实现与验收，尚未访问设备或发送候选。累计 RAM boot 仍约 69 次。
-后续设备轮次必须先核恢复路径与目标身份，完成同轮原厂 RAM 对照，然后只发送一次 MB2。
+离线验收已完成，42 行判据与本轮 SHA 已冻结；尚未访问设备或发送候选。
+累计 RAM boot 仍约 69 次，沿用最近已核验的 MB1 手动恢复记录，不将它视作本轮恢复核验。
+设备流程先重新只读核对身份与完整 Android 基线，再完成同轮原厂 RAM 对照，然后只发送一次 MB2。
+停屏后先拍完整 42 行，用户手动重启后再核验新 Android boot ID、完整 cmdline、原内核和启动完成状态。
+恢复路径为先长按电源；必要时 Vol Down + Power 进 fastboot、Vol Up + Power 进 recovery，
+仍无响应再扣电池；不连续盲试、不自动重发。

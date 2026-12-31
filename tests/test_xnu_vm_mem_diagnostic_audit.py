@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import arm_init as ai
 import audit_xnu_arm_init as audit
 import audit_xnu_vm_mem as host
+import build_kernel_mmu_probe as mm
 import vm_mem_diagnostic as md
 from test_xnu_exception import clang_path
 
@@ -81,7 +82,7 @@ class DiagnosticAuditTests(unittest.TestCase):
             self.assertFalse(trace.diagnostic_checks(counts, words, [0, 1, 2, 3])[
                 "diagnostic_exact_write_sequence"])
         trace.diagnostic_stores = original
-        trace.diagnostic_stores[-1], trace.diagnostic_stores[-2] = trace.diagnostic_stores[-2:][::-1]
+        trace.diagnostic_stores[-2:] = trace.diagnostic_stores[-2:][::-1]
         self.assertFalse(trace.diagnostic_checks(counts, words, [0, 1, 2, 3])[
             "diagnostic_exact_write_sequence"])
 
@@ -109,3 +110,17 @@ class DiagnosticAuditTests(unittest.TestCase):
                 audit.raster(wrong, vectors, diagnostic=True)
         with self.assertRaises(ValueError):
             audit.raster(lines, vectors)
+
+    def test_diagnostic_font_covers_all_rows_and_preserves_the_legacy_vector(self):
+        defs = {"XNU_ARM_INIT": 1, "XNU_DGT_PROVIDER": 1}
+        baseline = mm.assemble(clang_path(), defs, mm.EXCEPTION_SOURCE, b".text.aries_xnu_exception")
+        vectors = mm.assemble(clang_path(), {**defs, "XNU_VM_MEM_DIAG": 1},
+                              mm.EXCEPTION_SOURCE, b".text.aries_xnu_exception")
+        expected = bytearray(baseline)
+        expected[0x800+ord("Y")-32] = 37
+        expected[0x840+37*8:0x848+37*8] = bytes.fromhex("4242241818181800")
+        self.assertEqual(vectors, expected)
+        for char in set(md.TITLE+"".join(md.FIELDS)+"0123456789ABCDEF:") - {" "}:
+            glyph = vectors[0x800+ord(char)-32]
+            self.assertTrue(0 < glyph < 40, char)
+            self.assertTrue(any(vectors[0x840+8*glyph:0x848+8*glyph]), char)

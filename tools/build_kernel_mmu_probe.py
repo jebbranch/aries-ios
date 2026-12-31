@@ -559,6 +559,7 @@ def build(
                     **({"XNU_DGT_PROVIDER": 1} if dgt_clock_provider else {}),
                     **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
                     **({"XNU_ARM_INIT": 1} if arm_init else {}),
+                    **({"XNU_VM_MEM_DIAG": 1} if vm_mem_diag else {}),
                     **({"XNU_PANIC_LOG": 1} if panic_log else {}),
                     **({"XNU_FIQ_SELF_TEST": 1} if fiq_self_test else {}),
                     **({"XNU_PRINTF_LOG": 1} if printf_log else {})},

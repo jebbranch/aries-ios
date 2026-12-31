@@ -352,7 +352,11 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             if not ins or (ins.mnemonic.startswith(("mcr", "mrc", "mrrc", "mcrr")) and pc not in cpinst):
                 raise ValueError(f"unknown opcode or system register at {pc:#x}")
             decoded[pc] = ins
-        if steps > (6000000 if vm_mem else 4000000) or counts[pc] > 400000:
+        # Each clear-loop instruction runs once per framebuffer word. MB2's
+        # 832 rows need 449280 visits; keep the old bound for every other PC.
+        visit_budget = max(400000, clear_height*PITCH//4) if pc in (
+            ai.REPORT+0x14, ai.REPORT+0x18, ai.REPORT+0x1C) else 400000
+        if steps > (6000000 if vm_mem else 4000000) or counts[pc] > visit_budget:
             raise ValueError("loop budget")
         history.append(pc)
         if pc in checkpoints:
@@ -610,7 +614,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             required.update(range(0x25c, 0x264))
             checks["exact_shadow_write_counts"] = touched == required
     else:
-        checks["no_success_cookie"] = not words[-1] and not any(c[2] for c in commits)
+        checks["no_success_cookie"] = not words[probe.FIELDS.index("COMMIT")] and not any(c[2] for c in commits)
         checks["screen_rejected"] = not all(probe.screen_checks(words).values())
         if vm_fail:
             checks["vm_stops_early"] = u32(dgt.DATA+0x60) == 1 and not counts[ai.CODE]
@@ -640,7 +644,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             lines=counts[0xFFFF01B0] == len(probe.FIELDS)+1 and counts[0xFFFF01A0] == len(probe.FIELDS),
             report_stable=at_report == uc.mem_read(probe.STATE, report_bytes),
             report_pixels=uc.mem_read(FB, len(expected)) == expected,
-            paint_bounded=not fb_errors and uc.mem_read(FB+len(expected), len(expected)) == lower_screen)
+            paint_bounded=not fb_errors and uc.mem_read(FB+len(expected), len(lower_screen)) == lower_screen)
     result = dict(variant=variant, passed=all(checks.values()), steps=steps, checks=checks,
                   stop=list(map(hex, stop)), distinct_pcs=len(counts), modeled_it_blocks=len(IT_BRANCHES) if full_trace else 0,
                   mmio_reads=len(reg_reads), mmio_writes=len(writes))
