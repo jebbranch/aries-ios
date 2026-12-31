@@ -734,3 +734,10 @@ STEP=6、SENT=MATCH=CHARS=0x67、WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53�
 800D879C 和 800DBA0C 可走到 8003CD14。试验用了主机寄存器调整，全 RAM 写 hook
 另复现 IT 返回异常。需要独立产物重放，详见 [AI1](aries-xnu-arm-init.md)。
 本步设备操作零次，累计仍约 65 次 RAM boot。
+
+## AI1 首版被离线共享页检查否决
+
+实现基线 38ab4c5。首版 SHA-256 为 7ab26889a9852a3814f178eb465f4e23dff0b978718768033f0530f4eaffa1af。
+274 项单测与 22 项产物检查通过，独立映射高向量时的 20 组重放也通过。
+[共享高向量复核](aries-xnu-arm-init.md#第一版镜像未通过共享高向量检查)发现原 VM 会覆盖异常报告器的两条指令。
+未上机，累计约 65 次 RAM boot。
