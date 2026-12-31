@@ -110,7 +110,12 @@ def context(m):
 MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + tuple(mem.SILENT) + (mem.PANIC,) + tuple(mem.CACHE_CASES)
 
 
-def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=False):
+def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=False,
+           queue_experiment=None):
+    # A separate host-only queue study may observe the original code past the
+    # frozen MB2 rejection. It has a separate verdict; default replay is intact.
+    if queue_experiment is not None and (not vm_mem_diag or variant != "original"):
+        raise ValueError("offline queue experiment requires the original MB2 model")
     if vm_mem_diag:
         import vm_mem_diagnostic as diagnostic
     else:
@@ -133,6 +138,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
     render = variant in (mem.RENDER if vm_mem else ("original", "F0", "token changed"))
     if diagnostic and variant in mem.CACHE_CASES:
         render = True
+    if queue_experiment is not None:
+        render = False
     report_bytes = len(probe.FIELDS) * 4
     clear_height = 832 if diagnostic else 640
     late_panic = variant == mem.PANIC
@@ -306,6 +313,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
                 if variant in mem.CACHE_CASES and selector == 2:
                     value = mem.CACHE_CASES[variant][0]
                     injected = True
+                if queue_experiment is not None and selector == 2:
+                    value = queue_experiment.ccsidr
                 memory.cache_reads.append((pc, selector, value))
             uc.reg_write(regs[op[2]], value)
 
@@ -382,6 +391,14 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             injected |= memory.bad_table(pc, cpvalues, m, put, translate)
         if vm_mem and pc in memory.points:
             injected |= memory.on_pc(m, pc, reg, u32, put, translate, context)
+        if queue_experiment is not None and pc in (mb.PAGES, mb.ENDPOINT):
+            action = queue_experiment.on_pc(m, pc, translate)
+            if action == "stop":
+                stop.append(pc)
+                m.emu_stop()
+            # At A, the experiment replays the overwritten MOVW and resumes
+            # Thumb at PAGES+4. At B it stops before the old terminal hook.
+            return
         if pc in watch:
             end, r0 = watch[pc]
             gprs, sp, lr, flags, fp = context(m)
@@ -535,6 +552,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
     init_words = struct.unpack("<31I", uc.mem_read(ai.STATE, 124))
     vm_fail = variant == "vm rejection"
     end = (vm.VA+0xa00 if vm_fail else PANIC_STOP if panic else STOP if render else ai.REPORT)
+    if queue_experiment is not None:
+        end = mb.ENDPOINT
     if vm_mem and variant in mem.SILENT:
         end = mem.SILENT[variant]
     table = cpvalues[("p15", "0", "c2", "c0", "1" if vm_mem else "0")] & 0xffffc000
@@ -575,7 +594,9 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
                   all(u32(coarse+((va >> 12) & 255)*4) == va+0x4000000+(0x612 if va < ai.SHADOW else 0x413)
                       for va in range(dgt.VA, ai.END, ai.PAGE)) and u32(0x814093c0) == 0x84004612,
     }
-    if good:
+    if queue_experiment is not None:
+        checks.update(queue_experiment.checks(uc, memory, counts, reg, translate))
+    elif good:
         checks.update(
             original_path=tuple(sites) == milestones,
             dgt_read_order=reg_reads == [0x0200A088, 0x0200A02C, 0x0200A088, 0x0200A02C, 0x0200A034]
@@ -632,7 +653,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
                                     not any(0xffff0480 <= pc < 0xffff0500 for pc in counts))
         elif variant in ERRORS:
             checks["exact_error"] = words[0] == ERRORS[variant] and words[1] < 8
-    if vm_mem:
+    if vm_mem and queue_experiment is None:
         checks.update(memory.checks(counts, aliases, words, stages, commits, translate))
         if diagnostic:
             checks.update(memory.diagnostic_checks(counts, words, stages))
@@ -648,6 +669,9 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
     result = dict(variant=variant, passed=all(checks.values()), steps=steps, checks=checks,
                   stop=list(map(hex, stop)), distinct_pcs=len(counts), modeled_it_blocks=len(IT_BRANCHES) if full_trace else 0,
                   mmio_reads=len(reg_reads), mmio_writes=len(writes))
+    if queue_experiment is not None:
+        result.update(queue_experiment.result())
+        return result
     if vm_mem:
         if render and checks["report_pixels"] and (good or diagnostic):
             result["screen"] = lines

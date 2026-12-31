@@ -74,6 +74,7 @@
 - [docs/aries-xnu-arm-init.md](docs/aries-xnu-arm-init.md) — AI1 的 CPU0 启动调用链、32 行真机判据与后续 VM 主机探索
 - [docs/aries-xnu-vm-mem-bootstrap.md](docs/aries-xnu-vm-mem-bootstrap.md) — MB1 通用 VM 的页表、物理页和空闲队列检查
 - [docs/aries-xnu-vm-mem-diagnostic.md](docs/aries-xnu-vm-mem-diagnostic.md) — MB2 保留原比较并保存失败操作数与分桶参数
+- [docs/aries-xnu-vm-page-queue.md](docs/aries-xnu-vm-page-queue.md) — 运行时分桶完整队列的独立 Python 检查与原分配器主机重放
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-xnu-board-clock-irq3.md](docs/aries-xnu-board-clock-irq3.md) — 第四SGI priority写前原值及已有状态快照，保留原guard
@@ -214,7 +215,14 @@ MB2 保存失败地址、实际/预期值及已有 geometry/mask globals，保�
 不倒填 MB1 当轮现场。[MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)已归档。
 用户手动重启后，[本轮 Android 恢复核验已通过](docs/aries-xnu-vm-mem-diagnostic.md#拍屏后-android-恢复核验)：
 新 boot ID `87d25946-a136-4e92-b0c4-a6e0819fcd04`，身份、全部 serial、原内核、完整启动参数和启动完成状态均匹配，
-无候选 marker；这是用户手动恢复，不是候选自行返回。下一步先离线独立验证动态分桶检查器，不重发 MB2。
+无候选 marker；这是用户手动恢复，不是候选自行返回。
+[后续独立离线检查](docs/aries-xnu-vm-page-queue.md)已完成：331 项单测、新研究 10 组／590 项检查与
+788 个复制快照损坏拒绝全部通过，旧 AI1/MB1/MB2 全量回归通过。
+主机在 A 点明确跳过旧两桶观察器、重建被覆盖指令，再让原分配器运行到 B 点 `8003EDF2`。
+10 组合成 geometry 的完整 A/B 队列均通过，包括默认与上限；不是设备 A32 替换检查器验收。
+原指令还确认 refill 为桶数的四倍：本次固定六页消耗路径中，64 桶 B 点为
+6,752 页 free／250 页 held／6 页 used，旧“末八页”假设同样不足。
+下一步设计并独立验收新动态 A32 检查器及其有界失败行为；不重发 MB2，真机边界保持。
 首版 TTBR0 掩码错误仍已否决；真实时钟 IRQ 仍由 irq3 独立跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。

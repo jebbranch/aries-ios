@@ -423,3 +423,13 @@ actual=80435B74、expected=80435A74、slot=1，两完成标记均正确。
 [MB2 真机照片判读](aries-xnu-vm-mem-diagnostic.md#真机照片判读)；累计约 71 次。
 [MB2 拍屏后手动恢复 Android 已核验](aries-xnu-vm-mem-diagnostic.md#拍屏后-android-恢复核验)，
 身份、新 boot ID、原内核、完整启动参数和启动完成状态均通过，不将恢复改判为 VM 成功。
+
+## 后续动态分桶离线验收
+
+[独立队列专题](aries-xnu-vm-page-queue.md)已完成 Python 完整快照检查及 10 组合成 geometry 的原代码 A/B 重放。
+原分配器的 refill 是桶数四倍，旧固定两桶还影响 B 点状态范围：本次六页消耗路径中，
+64 桶为 6752 free／250 held／6 used，而非 7000／2／6，used 也不是固定末六项。
+本 fixture 总移除量 max(8,4×桶数) 受本次请求序列及 free/reserve 条件约束，不能作为通用分配公式。
+331 项单测、新研究 590 项检查和 788 个复制快照负向用例、旧 AI1/MB1/MB2 全量回归均通过。
+主机显式跳过 A 点旧观察器并在 B 点停止；未实现新设备 A32 checker，未访问设备或新增 RAM boot。
+MB1/MB2 真机边界保持，累计仍约 71 次；后续须独立验收新的有界 A32 实现及失败终止。
