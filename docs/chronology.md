@@ -750,3 +750,17 @@ STEP=6、SENT=MATCH=CHARS=0x67、WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53�
 Python、shell、Krait 交叉编译、八个汇编单元无重定位反汇编、五项固件审计、
 原厂与候选 inspect 和两种编译方式的镜像复建均通过。详见 [冻结判据](aries-xnu-arm-init.md#上机前冻结判据)。
 本步未操作设备，累计仍约 65 次 RAM boot。
+
+## AI1 原厂对照通过
+
+冻结提交 3e0cbbf。首次 USB 检查未见目标，未对其他设备执行指令。目标重新枚举后，初始
+Android boot ID 02bd4f27-a7c0-4ddb-9d53-e98763f1fad5 与 SL1 手动恢复记录一致。
+核验 `adb -s 433a63de` 身份和原完整 cmdline 后执行 `adb -s 433a63de reboot bootloader`，
+经 `bash tools/fastboot-aries-getvar.sh product` 确认 MSM8960，仅一次
+`fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+原厂 SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff。
+Sending 0.214 秒、Booting 0.016 秒均 OKAY。新 boot ID 为 1b703852-97f8-4f7a-80b8-10d4302c89b0。
+复核 aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 均为 433a63de，
+完整 cmdline 与原内核 3.4.113-perf-gd0a163f 不变，sys.boot_completed=1。
+本轮仅放行 [AI1 修正版](aries-xnu-arm-init.md#上机前冻结判据) 10a5dac2…c9b0177。
+累计约 66 次 RAM boot。
