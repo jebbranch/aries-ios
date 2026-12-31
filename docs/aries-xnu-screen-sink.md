@@ -27,7 +27,7 @@
 前六页只读可执行，最后两页可写不可执行，物理保留上界 853FC000。与 board IRQ 栈互斥。
 原 8003111C 两字仍指向 813F8100，本轮主动调用 A32 入口，未经过原版回调选择链。
 外层保存 64 字节，额外 96 字节保存采样副本及 31574E44，含绘制时最深使用入口 SP 下方 296 字节。
-控制器读取 8039142C 并逐字写入，正文第一行 72 字节、第二行 31 字节，含各自的 NUL。
+控制器读取 8039142C 并逐字写入，正文第一行 72 字节、第二行 31 字节，每行另存一个 NUL。
 自动折行和显式 FLUSH 各完成一次绘制。只有观察器触发最后一次面板刷新。
 提交前比对原字节、两处行尾、23 个采样字、栈哨兵及 gate。finish 验证关闭前的 gate、
 返回的 R0、SP 和 CPSR。屏幕的 SP 字段仍取自 arm 前。
@@ -49,3 +49,100 @@ python3 tools/build_screen_sink_probe.py out/boot-probe/installed-android-boot.i
   --screen-profile out/display-research/aboot-command-profile.json \
   -o out/boot-probe/aries-xnu-sink-sl1.img
 ```
+
+## 最终像联合重放与真机判据（发送前冻结）
+
+使用 tools/audit_xnu_screen_sink.py 重放原 800D6151 至窗口和报告。输入为固定 macho，
+--image 指向上节镜像，-o 指向 out/boot-probe/sl1-joint-audit.json。
+主机以 SP=803E6FB0、入口 MPIDR=80000000 为模型输入，明确给出 F0/F1。
+保留原 VM 模型的 CP 寄存器、计时、ITSTATE 和等待循环限制。未模拟真实 MMU 权限或异步投递。
+
+- 21 组联合重放 627 项检查均通过。F0 窗口 231,814 个动态边界、72,904 次写入，
+  含 1,766 次栈写、1,757 次日志页写、213 次结果写、47 次采样写、69,120 次正文像素写和一次 disarm。
+  另用按扫描行计算的 RGB888 参考值复核整幅正文与报告。终止前未执行原日志入口或 OS-log。
+- F1、CPU1、锁、CB1、FPEXC、VM 拒绝、初始脏页、禁用 INIT/PUTC/FLUSH、漏写首字节、
+  破坏采样、丢失 gate、嵌套，以及在 INIT 前、清页中、PUTC、绘制两行和提交前共六处合成捕获。
+  嵌套负向初次被主机写入检查拒绝，反汇编核实 813F764C 在 disarm 前向 902A2C68 写零撤销 COMMIT。
+  只在该合成场景要求这一次精确写入，其他写入限制不变。未改镜像。
+- 另取每个执行到的 PC 第一次出现时的快照，共 693 组独立向量捕获，各核对十次写入。
+  不覆盖每一轮循环的所有上下文。普通 gate、cookie 和合成捕获不能证明首次事件、无硬件 FIQ 或异步安全。
+- 265 项单测、py_compile、两个脚本分别 bash -n、Krait 交叉编译、三段汇编反汇编、
+  kernelcache/boot inputs/clock 审计、stock 与 SL1 inspect、完整重建及 28 项产物核验通过。
+  原 iOS 10 探针以 iPhoneOS SDK 复编，Thumb 反汇编核对通过。
+
+### 冻结画面
+
+以下为主机正向参考，首行为来源标签，随后两行为正文，另有 39 个数值行。
+正文从 x=0 起占满首行，须拍到左右边缘。最后一行在 y=704 至 719。
+
+```text
+SL1 RETURN / DIRECT SINK
+Darwin Kernel Version 16.7.0: Wed Jul 26 11:08:56 PDT 2017; root:xnu-378
+9.70.16~21/RELEASE_ARM_S5L8950X
+VM1:    00000000
+VMSTATE:00000008
+PC:     800D8710
+PRE:    60000193
+SP:     803E6F00
+E CPSR: 60000193
+CPSR:   00000000
+SPSR:   00000000
+LR:     00000000
+R0:     00000000
+R1:     00000000
+R2:     00000000
+MPIDR:  80000000
+THREAD: 804090F0
+TCOUNT: 00000000
+PCOUNT: 00000000
+OSCOUNT:00000000
+LOCK:   00000000
+CB0:    F000F8DF
+CB1:    813F8100
+FPEXC:  40000000
+ERROR:  00000000
+ADDR:   00000000
+ACT:    00000000
+EXP:    00000000
+DONE:   31524459
+STEP:   00000006
+SENT:   00000067
+MATCH:  00000067
+CHARS:  00000067
+WRAPS:  00000001
+DRAWS:  00000002
+L ERR:  00000000
+L DONE: 314B4E53
+GATE:   00000000
+CAN A:  A55A3CC3
+CAN B:  5AA5C33C
+STATE:  00000004
+COMMIT: 31574652
+```
+
+### 分层验收
+
+1. 观察器正常返回须有完整 SL1 RETURN / DIRECT SINK 标题、VM1=0、VMSTATE=8、PC=800D8710，
+   PRE 与 E CPSR 全字相等且低八位 93，SP=803E6F00，六个 raw 值全零，GATE=0，
+   CAN A/B=A55A3CC3/5AA5C33C，STATE=4 且 COMMIT=31574652。
+2. 采样通过须满足原 22 项检查。MPIDR 低八位零，THREAD 四字节对齐且在 80000000 至 82FFF000，
+   TCOUNT/PCOUNT/OSCOUNT/LOCK 全零，CB0/CB1=F000F8DF/813F8100，FPEXC bit30 置位，
+   ERROR/ADDR/ACT/EXP 全零且 DONE=31524459。参考中的 flags、MPIDR 高位和线程具体地址并非额外要求。
+3. 后端通过还须同时显示两行原正文，逐字正确，STEP=6，SENT=MATCH=CHARS=00000067（十进制 103），
+   WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53。单独的完成字、标题或输入 marker 不算通过。
+4. ERROR 为 1 至 22 且 DONE=0 时按 rf1 的首次失败和未读哨兵判读，不应进入日志入口。
+   L ERR 从 1 到 9 依次表示 gate/结果区、日志页非空、初始化、输入、逐字接收、
+   折行、刷新后状态、正文比对、最终副本与计数检查失败。失败时 L DONE 应为零。
+5. SL1 RAW / DIRECT SINK 只按中断现场判读。须核对六个 raw、SVC 与 FIQ 模式、对齐的 LR-4、
+   已开启的代码范围、GATE=0、双 canary、STATE=2 和 COMMIT=31574643。保留当时局部正文和计数。
+   首次事件和硬件投递均不推断。条纹、SL1 FAIL、21 行 VM 回退、旧屏、缺行、黑屏或模糊均不计功能通过。
+
+### 当轮设备约束
+
+仅绑定已核验的 aries，fastboot 固定 433a63de，先核 product=MSM8960。
+同轮原厂正对照和候选各一次 RAM boot，预计累计约 64 和 65 次。前者使用固定原厂
+fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff。
+须有新 Android boot ID、完整 cmdline 和内核一致、设备身份无冲突及 boot_completed=1，才能发送候选。
+后者停屏取证，OKAY 仅表示 ABOOT 接受。拍照前不重启，拍后由用户手动恢复并独立核验。
+长按电源优先，必要时音量下加电源进入 fastboot，或音量上加电源进入 recovery，最后再考虑取下电池。
+不写分区、不提权、不自动重试。

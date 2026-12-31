@@ -130,8 +130,11 @@ def replay(flat, image, manifest, result, fault=None, sctlr_model_input=None, ex
         diagnostic_copy_pc = vm.VA + vm_page.index(copy_bytes)
     controller_meta = plog.manifest(control_page, entry_diagnostics=entry_diagnostics,
                                     sctlr_diagnostics=sctlr_diagnostics)
-    prep.manifest(report_page, entry_diagnostics=entry_diagnostics,
-                  sctlr_diagnostics=sctlr_diagnostics)
+    # SL1 occupies the old report page with a relocated terminal observer.
+    # Its extension checks the actual page against a fresh assembly below.
+    if not extension or marker != "aries.xnu_sink=sl1":
+        prep.manifest(report_page, entry_diagnostics=entry_diagnostics,
+                      sctlr_diagnostics=sctlr_diagnostics)
     report_fields = prep.fields(entry_diagnostics, sctlr_diagnostics)
     result["endpoint"] = "terminal " + ("prl3" if sctlr_diagnostics else "prl2" if entry_diagnostics else "prl1") + " raw report after guarded adapter printf attempt"
     if extension:

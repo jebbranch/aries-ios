@@ -185,7 +185,7 @@ def audit(macho, image, manifest, variant="F0"):
     return joint.audit(macho, image, manifest, extension=Observer(variant))
 
 
-def sweep_boundaries(image, manifest, report):
+def sweep_boundaries(image, manifest, report, *, observer_va=fw.VA):
     """Each active F0 model boundary drives exact final vector/capture bytes.
 
     Rendering is excluded here and covered by the single-instance raw replay.
@@ -195,11 +195,18 @@ def sweep_boundaries(image, manifest, report):
     import aries_bootimg as boot
     payload_at = boot.PAGE_SIZE+int(manifest["ios_kernel_source_pa"], 16)-0x80208000
     payload = image[payload_at:]
+    # SL1 relocates the observer one page lower and retains the same ABI.
+    if (observer_va not in (fw.VA, fw.VA-0x1000) or
+            struct.unpack_from("<I", payload, 0x31C4)[0] != observer_va):
+        raise ValueError("sweep must use the image's actual high-vector observer")
+    delta = observer_va-fw.VA
+    terminals = (fw.REPORT+delta, fw.FAILURE_STRIPE+delta, fw.HALT+delta)
     results = []
     for index, sample in enumerate(report["active_boundaries"]):
         machine = Uc(UC_ARCH_ARM, UC_MODE_ARM)
-        machine.mem_map(fw.VA, 0x3000)
-        machine.mem_write(fw.VA, payload[fw.VA-BASE:fw.GATE-BASE+0x1000])
+        machine.mem_map(observer_va, 0x1000)
+        machine.mem_write(observer_va, payload[observer_va-BASE:observer_va-BASE+0x1000])
+        machine.mem_map(fw.GATE, 0x1000)
         machine.mem_map(0xFFFF0000, 0x1000)
         machine.mem_write(0xFFFF0000, payload[0x3000:0x4000])
         machine.mem_map(0x902A2000, 0x1000)
@@ -217,7 +224,7 @@ def sweep_boundaries(image, manifest, report):
         writes, stopped = [], []
         machine.hook_add(UC_HOOK_MEM_WRITE, lambda m,a,p,s,v,d: writes.append((p,s,v)))
         def stop(m, pc, size, data):
-            if pc in (fw.REPORT, fw.FAILURE_STRIPE, fw.HALT):
+            if pc in terminals:
                 stopped.append(pc)
                 m.emu_stop()
         machine.hook_add(UC_HOOK_CODE, stop)
@@ -227,7 +234,7 @@ def sweep_boundaries(image, manifest, report):
             (fw.RECORD+4, 4, 2), (fw.RECORD+8, 4, fw.CAPTURED)]
         results.append({"index": index, "source_pc": sample["pc"],
             "source_cpsr_api_raw": sample["cpsr_api_raw"], "explicit_saved_model_input": saved,
-            "passed": stopped == [fw.REPORT] and writes == expected,
+            "passed": stopped == [terminals[0]] and writes == expected,
             "writes": writes})
     return {"passed": bool(results) and all(r["passed"] for r in results), "cases": results,
         "scope": "Separate final-byte fixtures; no hardware injection and no renderer in this sweep"}
