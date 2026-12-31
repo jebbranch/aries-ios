@@ -1,4 +1,6 @@
 """MB1: bounded 14G61 vm_mem_bootstrap continuation and photograph contract."""
+import re
+
 import arm_init as ai
 import board_timer as timer
 from build_kernel_entry_probe import assemble
@@ -88,6 +90,20 @@ def screen_checks(words):
     checks.update(stack=0x803E1000 <= words[3] <= 0x803E7000 and words[3] % 16 == 0,
                   frame=words[4] == words[3] - 0xC0, svc_le_irq_masked=words[28] & 0x3BF == 0x193)
     return checks
+
+
+def parse_screen(text):
+    """Validate the title and every row of a manual transcription, preserving order."""
+    lines = text.splitlines()
+    if len(lines) != len(FIELDS)+1 or lines[0].rstrip(" ") != TITLE:
+        raise ValueError("expected the MB1 title followed by all 31 lines")
+    words = []
+    for line, field in zip(lines[1:], FIELDS):
+        match = re.fullmatch(re.escape(field) + r": *([0-9A-F]{8}) *", line)
+        if not match:
+            raise ValueError(f"expected {field} with eight uppercase hexadecimal digits")
+        words.append(int(match.group(1), 16))
+    return words
 
 
 def assemble_pages(clang):

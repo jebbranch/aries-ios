@@ -87,7 +87,12 @@ vm_complete:
         mrc     p15, 0, r5, c2, c0, 0
         str     r5, [r4, #0x6c]
         load32  r1, 0xffffc000
+#ifdef XNU_VM_MEM
+        @ TTBCR.N=2 means the low L1 is 4 KiB. Keep TTBR0 bits 12/13.
+        bfc     r5, #0, #12
+#else
         and     r5, r5, r1
+#endif
         load32  r0, 0x85404000
         cmp     r5, r0
         bne     vm_bad_ttbr
@@ -268,16 +273,27 @@ vm_printf_restored:
 #endif
 vm_bad_dgt:    mov r0, #1
         b vm_fail
+#ifdef XNU_VM_MEM
+vm_bad_ttbr:
+        b vm_no_display
+#else
 vm_bad_ttbr:   mov r0, #2
         b vm_fail
+#endif
 vm_bad_l1:     mov r0, #3
         b vm_fail
 vm_bad_pte:    mov r0, #4
         b vm_fail
+#ifdef XNU_VM_MEM
+vm_bad_map:
+vm_bad_high:
+        b vm_no_display
+#else
 vm_bad_map:    mov r0, #5
         b vm_fail
 vm_bad_high:   mov r0, #6
         b vm_fail
+#endif
 vm_bad_memory: mov r0, #7
         b vm_fail
 vm_bad_avail:  mov r0, #8
@@ -287,6 +303,12 @@ vm_fail:
         str     r0, [r4, #0x60]
         b       vm_report
 
+#ifdef XNU_VM_MEM
+        .org 0x9f0
+vm_no_display:
+        cpsid   aif
+1:      b       1b
+#endif
         .org 0xa00
 vm_report:
 #ifdef XNU_PRINTF_LOG

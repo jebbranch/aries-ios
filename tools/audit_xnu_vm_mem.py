@@ -42,6 +42,18 @@ BROKEN = {
     "held page": (mb.ENDPOINT, mb.ARRAY+7001*40+28, 0x30000, 65, 5, 2),
     "used page": (mb.ENDPOINT, mb.ARRAY+7007*40+28, 0x30000, 65, 5, 8),
 }
+EARLY_STOP = 0x813F59F4
+SILENT_STOP = ai.REPORT + 0xFF4
+ERROR_REPORT = ai.REPORT + 0xF00
+# Same low 1-GiB split test before arm_init continues and at the final snapshot.
+BAD_TTBR = {"early TTBR0 bit 12": (0x800D8710, 0x1000),
+            "early TTBR0 bit 13": (0x800D8710, 0x2000),
+            "late TTBR0 bit 12": (mb.ENDPOINT, 0x1000),
+            "late TTBR0 bit 13": (mb.ENDPOINT, 0x2000)}
+SILENT = {name: EARLY_STOP if site == 0x800D8710 else SILENT_STOP
+          for name, (site, _) in BAD_TTBR.items()}
+SILENT.update({"early missing display": EARLY_STOP, "late missing display": SILENT_STOP,
+               "failed map and missing display": SILENT_STOP})
 PANIC = "late allocation panic"
 RENDER = ("original", "F0", "failed pmap", "early link", "late state", "token changed")
 OFFSETS = {"offset zero": 0, "offset maximum": 511}
@@ -103,6 +115,8 @@ class Trace:
         self.release_writes = Counter()
         self.offset_input = False
         self.state_stores = []
+        self.display_pages = set()
+        self.display_invalid = False
         self.pending = None
 
     def write(self, pc, va, size, value):
@@ -184,7 +198,33 @@ class Trace:
             m.reg_write(key.get(name, arm.UC_ARM_REG_R0), value)
         return True
 
-    def checks(self, counts, aliases, words, stages, commits, m, translate):
+    def bad_table(self, pc, cpvalues, m, put, translate):
+        if self.name in BAD_TTBR:
+            site, mask = BAD_TTBR[self.name]
+            if pc != site:
+                return False
+            cpvalues[("p15", "0", "c2", "c0", "0")] ^= mask
+        elif ((self.name == "early missing display" and pc == 0x800D8710)
+              or (self.name == "late missing display" and pc == mb.ENDPOINT)
+              or (self.name == "failed map and missing display" and pc == mb.RETURN)):
+            put(m, 0x81404144, 0)
+            if pc == mb.RETURN:
+                m.reg_write(arm.UC_ARM_REG_R0, 1)
+        else:
+            return False
+        self.display_invalid = translate(0x0510000C) is None
+        return True
+
+    def checks(self, counts, aliases, words, stages, commits, translate):
+        if self.name in SILENT:
+            if SILENT[self.name] == EARLY_STOP:
+                expected_path = not counts[ai.CODE]
+            elif self.name == "failed map and missing display":
+                expected_path = counts[ERROR_REPORT] == 1 and words[0] == 47 and words[29] == 1
+            else:
+                expected_path = counts[mb.ENDPOINT] == 1 and words[1] == 5
+            return dict(lost_display=self.display_invalid, no_render=not counts[ai.REPORT],
+                        no_display_after_failure=not self.display_pages, error_path=expected_path)
         if self.name in BROKEN:
             _, _, _, err, stage, slot = BROKEN[self.name]
             return dict(exact_error_stage_slot=(words[0], words[1], words[29]) == (err, stage, slot),
@@ -196,6 +236,8 @@ class Trace:
         extra = [(v, p) for v, p in aliases if v >= 0xC005B000]
         supplied = {addr for addr in mb.THREAD_READS if counts[addr]}
         checks = dict(
+            visible_regions=(self.display_pages == set(range(0x90000000, 0x90000000+640*2160, 4096))
+                             if self.name in RENDER else not self.display_pages),
             random_call_sites=tuple(self.random_callers) == RANDOM_CALLERS,
             all_23_native_labels=self.labels == [(pc, addr) for pc, addr, _ in mb.LABELS]
                                    and self.returns == [pc+4 for pc, _, _ in mb.LABELS],

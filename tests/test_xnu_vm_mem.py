@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn import arm_const as arm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -43,7 +43,7 @@ class MemoryContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             audit.replay(b"", {"image_sha256": ""}, vm_mem=True)
         self.assertEqual(len(set(audit.MB_VARIANTS)), len(audit.MB_VARIANTS))
-        self.assertEqual(set(audit.MB_VARIANTS)-set(host.GOOD)-set(host.BROKEN)-set(audit.ERRORS),
+        self.assertEqual(set(audit.MB_VARIANTS)-set(host.GOOD)-set(host.BROKEN)-set(host.SILENT)-set(audit.ERRORS),
                          {"vm rejection", "short input", "zero input", host.PANIC})
 
     def test_screen_rejects_each_wrong_word_and_partial_reports(self):
@@ -61,6 +61,15 @@ class MemoryContractTests(unittest.TestCase):
         for bad in (0x803E0FF0, 0x803E2008, 0x803E7010):
             valid[3:5] = [bad, bad-192]
             self.assertFalse(all(mb.screen_checks(valid).values()))
+
+    def test_transcription_refuses_ocr_guesses_reordered_and_incomplete_lines(self):
+        rows = [mb.TITLE]+[(name+":").ljust(10)+f"{v:08X}" for name, v in zip(mb.FIELDS, model_words())]
+        self.assertEqual(mb.parse_screen("\n".join(rows)+"\n"), model_words())
+        for invalid in (rows[:-1], rows+[""], [ai.TITLE]+rows[1:], rows[:10]+rows[11:],
+                        rows[:2]+rows[1:2]+rows[3:], rows[:1]+rows[2:3]+rows[1:2]+rows[3:],
+                        rows[:-1]+["COMMIT: 31424D5G"], rows[:-1]+["COMMIT: 31424d56"]):
+            with self.assertRaises(ValueError):
+                mb.parse_screen("\n".join(invalid)+"\n")
 
     def test_all_preimages_and_odd_halfword_branch_sites(self):
         code = bytearray(0xE0000)
@@ -142,6 +151,47 @@ class MemoryControllerTests(unittest.TestCase):
                 found[ins.address] = ins.op_str
         self.assertEqual(found, host.EXTRA_CP)
 
+    def draw_gate(self, low=0x8540406a, high=0x8540406a, n=2, broken=None):
+        # Run the actual final error-report gate. Only MRC reads are modeled.
+        m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        m.mem_map(ai.REPORT, 4096)
+        m.mem_map(0x81404000, 0x30000)
+        m.mem_write(ai.REPORT, self.pages[2])
+        m.reg_write(arm.UC_ARM_REG_CPSR, 0x60000193)
+        cp = dict(zip(host.EXTRA_CP, [(arm.UC_ARM_REG_R1, low), (arm.UC_ARM_REG_R2, high),
+                                     (arm.UC_ARM_REG_R1, n)]))
+        for pc in cp:
+            m.mem_write(pc, bytes.fromhex("0000a0e1"))
+        fixed = {0x81407FFC: 0x85409001, 0x814093C0: 0x84004612, 0x8140604C: 0x85431001,
+                 0x81406400: 0x89110416, 0x81406404: 0x89210416, 0x81406408: 0x89310416,
+                 0x81404080: 0x0201041E, 0x8140411C: 0x0471041E, 0x81404144: 0x0511041E}
+        fixed.update({0x814313D0+4*i: 0x853F4000+4096*i+(0x612 if i < 6 else 0x413) for i in range(8)})
+        for addr, value in fixed.items():
+            audit.put(m, addr, value if addr != broken else 0)
+
+        def code(machine, pc, size, data):
+            if pc in cp:
+                machine.reg_write(*cp[pc])
+            if pc in (ai.REPORT, host.SILENT_STOP):
+                machine.emu_stop()
+
+        m.hook_add(UC_HOOK_CODE, code)
+        m.emu_start(host.ERROR_REPORT, 0, count=500)
+        return m.reg_read(arm.UC_ARM_REG_PC)
+
+    def test_ttbr0_n2_rejects_both_bits_lost_by_16k_mask(self):
+        self.assertEqual(self.draw_gate(), ai.REPORT)
+        for off in (0x1000, 0x2000, 0x3000, 0x4000):
+            self.assertEqual(self.draw_gate(low=0x8540406A+off), host.SILENT_STOP)
+        self.assertEqual(self.draw_gate(high=0x8540806A), host.SILENT_STOP)
+        for split in (0, 1, 3, 0x80000002):
+            self.assertEqual(self.draw_gate(n=split), host.SILENT_STOP)
+
+    def test_no_renderer_if_any_mapping_for_drawing_is_missing(self):
+        for addr in (0x81407FFC, 0x814093C0, 0x8140604C, 0x81406400, 0x81406404, 0x81406408,
+                     0x81404080, 0x8140411C, 0x81404144, *range(0x814313D0, 0x814313F0, 4)):
+            self.assertEqual(self.draw_gate(broken=addr), host.SILENT_STOP, hex(addr))
+
     def mapping_return(self, i, change=None):
         m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         for base in (ai.REPORT, ai.TREE, 0x803E6000, 0x80456000, 0x80435000, 0x80437000,
@@ -159,7 +209,9 @@ class MemoryControllerTests(unittest.TestCase):
         for addr, val in {**inputs, **(change or {})}.items():
             audit.put(m, addr, val)
         before = audit.context(m)
-        m.emu_start(mb.MAPPED, ai.REPORT if change or i>=91 else mb.RETURN+4, count=200)
+        target = host.ERROR_REPORT if change or i >= 91 else mb.RETURN+4
+        m.emu_start(mb.MAPPED, target, count=200)
+        self.assertEqual(m.reg_read(arm.UC_ARM_REG_PC), target)
         state = struct.unpack("<31I", m.mem_read(mb.STATE, 124))
         if not state[0]:
             self.assertEqual(m.reg_read(arm.UC_ARM_REG_PC), mb.RETURN+4)

@@ -813,3 +813,15 @@ LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
 基线 4b9c27c。SHA-256 为 c995e5fd56125b611dd6f9261f41593a5478cea64e50abb38c0d9ed1a2371a7e。
 名义 54 组 1458 项通过，额外 [TTBR0 反例](aries-xnu-vm-mem-bootstrap.md#首版实现与被否决的校验)
 证明相同 16 KiB 基址掩码会漏检低地址表偏移。该版不能上机，未访问设备，累计约 67 次 RAM boot。
+
+## MB1 修正版已完成离线验收，真机待测
+
+基线 3375877。修正版 `aries.xnu_mem=mb1` SHA-256
+`81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450`。
+原厂对照源仍为 `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+更正 TTBR0 4 KiB 掩码，保留 TTBR1 16 KiB，已复现两种早期与两种末段拒绝。
+293 项单测、28 项产物检查、61 组 1606 项联合检查通过，旧 AI1 20 组 509 项回归通过。
+同实例原生 IT 主组确认 91 个早期映射、7008 页入队、末段 7000 页留队，
+原 vm_mem_bootstrap done 标签调用后到 8003EDF2，完整 32 行报告像素匹配。
+[修正版与上机前冻结判据](aries-xnu-vm-mem-bootstrap.md#上机前冻结判据) 已记录。
+首版镜像已删除。设备断开期间仅离线工作，无设备查询、启动或新 boot ID，累计仍约 67 次 RAM boot。

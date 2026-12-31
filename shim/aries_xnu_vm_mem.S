@@ -25,7 +25,11 @@
         .endm
         .macro reject error
         movne   r0, #\error
+        .if (\error == 67) || (\error == 68) || (\error == 70) || (\error == 83)
+        bne     mb_no_display
+        .else
         bne     mb_fail
+        .endif
         .endm
         .macro require reg, value, error
         load32  r12, \value
@@ -83,7 +87,7 @@ mb_enter:
         check   VM, 0xc0000000, 44
         check   VM + 0x14, 0, 44
         check   0x80456044, 0, 44
-        call    mb_tables
+        call    mb_mapping_tables
         load32  r1, PTE
         mov     r3, #0
 1:      add     r3, r3, #1
@@ -277,7 +281,8 @@ mb_tables:
         mrc     p15, 0, r1, c2, c0, 0
         mrc     p15, 0, r2, c2, c0, 1
         load32  r3, 0xffffc000
-        and     r1, r1, r3
+        @ TTBR0 selects 1024 entries for N=2, TTBR1 uses the full L1.
+        bfc     r1, #0, #12
         and     r2, r2, r3
         require r1, 0x85404000, 68
         cmp     r1, r2
@@ -285,16 +290,15 @@ mb_tables:
         mrc     p15, 0, r1, c2, c0, 2
         cmp     r1, #2
         reject  68
-        check   0x81407000, 0x85443001, 69
-        check   0x81407ffc, 0x85409001, 69
-        check   0x814093c0, 0x84004612, 69
-        check   0x8140604c, 0x85431001, 69
-        check   0x81406400, 0x89110416, 69
-        check   0x81406404, 0x89210416, 69
-        check   0x81406408, 0x89310416, 69
-        check   0x81404080, 0x0201041e, 69
-        check   0x8140411c, 0x0471041e, 69
-        check   0x81404144, 0x0511041e, 69
+        check   0x81407ffc, 0x85409001, 83
+        check   0x814093c0, 0x84004612, 83
+        check   0x8140604c, 0x85431001, 83
+        check   0x81406400, 0x89110416, 83
+        check   0x81406404, 0x89210416, 83
+        check   0x81406408, 0x89310416, 83
+        check   0x81404080, 0x0201041e, 83
+        check   0x8140411c, 0x0471041e, 83
+        check   0x81404144, 0x0511041e, 83
         load32  r1, 0x814313d0
         load32  r2, 0x853f4612
         mov     r3, #0
@@ -310,9 +314,13 @@ mb_tables:
         blo     1b
         bx      lr
 
+mb_mapping_tables:
+        check   0x81407000, 0x85443001, 69
+        b       mb_tables
+
 mb_snapshot:
         mov     r11, lr
-        call    mb_tables
+        call    mb_mapping_tables
         record  VM, 0xc005b000, 0x24, 71
         check   VM + 4, 0xfffef000, 71
         record  0x80437e5c, 0x87000000, 0x28, 72
@@ -402,8 +410,19 @@ mb_fail:
         str     r0, [r4]
         mov     r1, #0
         str     r1, [r4, #0x78]
+        b       mb_error_report
 mb_report:
         cpsid   aif
         load32  sp, 0x813fc000
         jump    0x813f8000
+        .org 0xf00
+mb_error_report:
+        @ Failures may precede the initial table pass. Never refresh if
+        @ the display, timer, vectors, shim or active bases fail validation.
+        call    mb_tables
+        b       mb_report
+        .org 0xff0
+mb_no_display:
+        cpsid   aif
+1:      b       1b
         .org 0x1000

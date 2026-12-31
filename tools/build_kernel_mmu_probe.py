@@ -596,6 +596,8 @@ def build(
         if arm_init:
             vm_defs = {"XNU_ARM_INIT": 1, "XNU_SHIM_CODE_END": ai.SHADOW,
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}
+            if vm_mem_bootstrap:
+                vm_defs["XNU_VM_MEM"] = 1
         if printf_log:
             vm_defs = {"XNU_PRINTF_LOG": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}

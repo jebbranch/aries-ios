@@ -380,9 +380,11 @@ ai_fail:
         str     r0, [r4]
         str     r2, [r4, #8]
         str     r1, [r4, #0x78]
-#endif
+        resume  0x813f8f00             @ Validate translation before drawing.
+#else
 ai_report:
         cpsid   aif
         load32  sp, 0x813fc000
         resume  0x813f8000
+#endif
         .org 0x1000

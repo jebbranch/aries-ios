@@ -9,7 +9,8 @@ import struct
 
 from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
 from unicorn import (Uc, UcError, UC_ARCH_ARM, UC_MODE_ARM, UC_MODE_THUMB, UC_QUERY_MODE,
-                     UC_HOOK_CODE, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE)
+                     UC_HOOK_CODE, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE,
+                     UC_MEM_READ_UNMAPPED, UC_MEM_WRITE_UNMAPPED)
 from unicorn import arm_const as arm
 
 import aries_bootimg as boot
@@ -106,7 +107,7 @@ def context(m):
             [m.reg_read(getattr(arm, f"UC_ARM_REG_D{i}")) for i in range(32)])
 
 
-MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + (mem.PANIC,)
+MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + tuple(mem.SILENT) + (mem.PANIC,)
 
 
 def replay(image, manifest, variant="original", *, vm_mem=False):
@@ -142,7 +143,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
     uc.mem_write(0x80000000, kernel[:0x1000])
     uc.mem_write(BASE, payload)
     if variant == "dirty RAM":
-        uc.mem_write(mb.PA_START, b"\xa5"*(0x87000000-mb.PA_START))
+        uc.mem_write(0x8540A000, b"\xa5"*(0x87000000-0x8540A000))
     initial_sections = make_table_model(0x80000000, 0x84000000, 0x03000000, 0x84007084)
     initial_sections.update(console_table_entries(True))
     initial_sections.update(dgt.TABLE_ENTRIES)
@@ -247,6 +248,9 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
         forbidden = tuple(pc for pc in FORBIDDEN if pc not in (0x802580CE, 0x8003CD18)) + (
             0x8003EDF6, 0x8003EEA0, 0x8003F288, 0x8004084C, 0x80008070, 0x8009A6B2)
     failures = set(forbidden + board.PANICS + (dgt.VA+0xa00, vm.VA+0xa00, STOP, PANIC_STOP))
+
+    if vm_mem:
+        failures.update((mem.EARLY_STOP, mem.SILENT_STOP))
 
     def reg(name):
         return uc.reg_read(regs[name])
@@ -353,6 +357,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
             m.reg_write(arm.UC_ARM_REG_CPSR, m.reg_read(arm.UC_ARM_REG_CPSR) & ~0x40)
         if pc in (0x800D8710, ai.CODE, 0x800D5D8E, 0x800D8782, 0x800D8786, first_check):
             injected |= mutate(pc)
+        if vm_mem and variant in mem.SILENT and pc in (mb.RETURN, mb.ENDPOINT, 0x800D8710):
+            injected |= memory.bad_table(pc, cpvalues, m, put, translate)
         if vm_mem and pc in mem.POINTS:
             injected |= memory.on_pc(m, pc, reg, u32, put, translate, context)
         if pc in watch:
@@ -400,6 +406,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
     def timer_read(m, access, address, size, value, _):
         if size != 4 or address not in {*queues, *mmio_values}:
             raise ValueError("unexpected MMIO read")
+        if vm_mem and translate(address) != address:
+            raise ValueError("timer read lost its identity mapping")
         reg_reads.append(address)
         if address in queues:
             if not queues[address]:
@@ -415,11 +423,19 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
         if address < 0x80000000:
             if size != 4 or (address, value) not in board.EXPECTED_DGT_WRITES + board.EXPECTED_DISPLAY_WRITES:
                 raise ValueError("unexpected MMIO write")
+            if vm_mem and translate(address) != address:
+                raise ValueError("peripheral write lost its identity mapping")
             writes.append((address, value))
             if address < 0x02100000:
                 mmio_values[address] = value
             return
         if FB <= address < FB+PITCH*1280:
+            if vm_mem and at_report is not None:
+                page = address & ~4095
+                if page not in memory.display_pages:
+                    if translate(page) != 0x89100000+page-FB:
+                        raise ValueError("report framebuffer translation changed")
+                    memory.display_pages.add(page)
             if at_report is not None and address+size > FB + PITCH*640:
                 fb_errors.append(trace_pc)
             return
@@ -449,12 +465,20 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
             stores.append((trace_pc, va-CPU, value, size))
 
     def invalid(m, access, address, size, value, _):
+        if vm_mem and access not in (UC_MEM_READ_UNMAPPED, UC_MEM_WRITE_UNMAPPED):
+            return False
         pa = translate(address)
         if pa is None or not 0x84000000 <= pa < 0x87000000:
             return False
         va, pa = address & ~4095, pa & ~4095
         if vm_mem and (not 0xC0000000 <= va < 0xFFFF0000 or not mb.PA_START <= pa < 0x87000000):
             raise ValueError("unexpected MB1 dynamic alias")
+        if vm_mem:
+            first = u32(0x81404000 + (va >> 20)*4)
+            l2 = first & ~1023
+            if (first & 1023 != 1 or not 0x84000000 <= l2 < 0x87000000 or
+                    u32(l2 + ((va >> 12) & 255)*4) != pa+0x413):
+                raise ValueError("MB1 dynamic mapping is not a privileged RW/XN small page")
         m.mem_map_ptr(va, 4096, 3 if vm_mem else 7, pointer+pa-0x84000000)
         aliases.append((va, pa))
         return True
@@ -484,7 +508,9 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
     init_words = struct.unpack("<31I", uc.mem_read(ai.STATE, 124))
     vm_fail = variant == "vm rejection"
     end = (vm.VA+0xa00 if vm_fail else PANIC_STOP if panic else STOP if render else ai.REPORT)
-    table = cpvalues[("p15", "0", "c2", "c0", "0")] & 0xffffc000
+    if vm_mem and variant in mem.SILENT:
+        end = mem.SILENT[variant]
+    table = cpvalues[("p15", "0", "c2", "c0", "1" if vm_mem else "0")] & 0xffffc000
     coarse = u32(table+0x813*4) & ~0x3ff
     expected_stores = [(0x800D874E, 0x7C, 0, 4), (0x800D8752, 0x74, bt.GET, 4),
                        (0x800D8756, 0x78, bt.SET, 4), (0x800D875A, 0x80, dgt.VA+0x700, 4),
@@ -580,7 +606,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
         elif variant in ERRORS:
             checks["exact_error"] = words[0] == ERRORS[variant] and words[1] < 8
     if vm_mem:
-        checks.update(memory.checks(counts, aliases, words, stages, commits, uc, translate))
+        checks.update(memory.checks(counts, aliases, words, stages, commits, translate))
     if render:
         lines = [probe.TITLE] + [(k+":").ljust(10)+f"{v:08X}" for k,v in zip(probe.FIELDS, words)]
         expected = raster(lines, section(image, 0x80004000))
@@ -594,6 +620,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
                   stop=list(map(hex, stop)), distinct_pcs=len(counts), modeled_it_blocks=len(IT_BRANCHES) if full_trace else 0,
                   mmio_reads=len(reg_reads), mmio_writes=len(writes))
     if vm_mem:
+        if render and checks["report_pixels"] and good:
+            result["screen"] = lines
         result.update(returns=len(memory.mappings), labels=len(memory.labels), aliases=len(aliases),
                       progress=stages, error_code=words[0], stage=words[1], slot=words[29])
     if not result["passed"]:

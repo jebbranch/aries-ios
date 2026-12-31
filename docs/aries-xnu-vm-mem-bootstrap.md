@@ -81,3 +81,141 @@ TTBCR.N=2 对应 1 GiB 的低地址区，1024 个四字节 L1 项，TTBR0 基址
 TTBR1 仍按 16 KiB 截断。两者都使用 FFFFC000 会漏掉 TTBR0 的位 12、13。
 参考 osfmk/arm/proc_reg.h 的 TTBCR_N_1GB_TTB0 和实际短描述符遍历。
 这两个模型输入不说明真机的 TTBR0 错误，也不改变历史照片的原始读数和当时判据。
+
+## 修正版离线验收
+
+以 3375877 为基线。仅 MB1 模式在早期 VM 和后续检查中分别按 4 KiB、16 KiB
+核对 TTBR0、TTBR1 基址，要求 TTBCR=2。早期掩码指令在 813F545C，
+后续在 813F8960。例外报告和旧 AI1 镜像未改动。MB1 先核对 85404000
+活动表和 C00 的 L1 项 85443001，后者指向 81443000 线性别名处的 PTE。
+具体保护范围如下。
+
+- 进入时核对初始游标和边界、两个零计数以及前 92 个空 PTE。
+  每个早期映射返回必须为 0，R6、两个计数、物理游标和当前 PTE 均须与索引对应，
+  下一项仍应为零。第 1 与第 91 项分别为 85445413、8549F413。
+- A 点在 8003D93E，B 点在 8003EDF2。两次均重新核对页表、91 个 RW/XN 小页、
+  首个后继空项、静态区、5 个 lowGlo 字及页数。根据已核对的固定地址线性检查
+  每个空闲项的前后链接、+1C 与 +24 及两组队首和队尾，绝不解引用所读链表指针。
+  两次分别核对 7008 和 7000 个节点。B 点另核最后 8 项的 +1C 状态。
+  HELD、USED 分别记录上述 2 项、6 项的匹配数，不能据名字推断完整页生命周期。
+- B 点另查 R0、LR、两层保存的 LR、栈帧和保护字关系。
+  PMAP 取 80437548 低字节；PAGER=1 要求页数偏移小于 512，
+  80435038、R5、原栈 +50 同时等于计算值。实际随机值和保护字不出现在报告中。
+  终点由固定跳板、完整原调用序列、现场与副作用共同定位，没有独立的硬件 PC 采样。
+- 报告依赖的可见性检查覆盖显示、计时、高向量以及 6 个 ROX 和 2 个 RW/XN 保留页。
+  MB1 失败出口也在绘制前复查。若发现基址或显示路径异常，直接停住。
+  早期对照停在 813F59F4，末段及错误报告复查停在 813F8FF4，均无末次刷新。
+
+本地输入和修正版只保存在忽略目录中。已删除被否决的首版镜像，保留其离线记录。
+
+| 文件 | SHA-256 |
+|---|---|
+| firmware/extracted/kernelcache.iphone5.macho | `bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46` |
+| out/boot-probe/installed-android-boot.img | `fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff` |
+| out/boot-probe/aries-xnu-mem-mb1.img | `81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450` |
+
+候选 27,887,616 字节，权限 0600。两像均为 Android v0、页长 2048、base 80200000，
+kernel / ramdisk / tags 分别为 80208000、82200000、80200100。原厂 kernel、ramdisk、
+段填充和原参数逐字节保留，仅追加输入标记 `aries.xnu_mem=mb1`。
+沿用 AI1 的私有 64 字节一次性输入、清零和不打印策略。本轮仅可验证同一份候选。
+构建新轮需新文件名与新输入并重新冻结整像 SHA，不能用同一输入再次上机。
+
+```bash
+python3 tools/build_arm_init_probe.py out/boot-probe/installed-android-boot.img \
+  firmware/extracted/kernelcache.iphone5.macho \
+  --screen-profile out/display-research/aboot-command-profile.json \
+  --vm-mem-bootstrap --verify out/boot-probe/aries-xnu-mem-mb1.img
+python3 tools/aries_bootimg.py inspect out/boot-probe/aries-xnu-mem-mb1.img
+python3 tools/audit_xnu_arm_init.py out/boot-probe/aries-xnu-mem-mb1.img \
+  --vm-mem-bootstrap --output out/boot-probe/mb1/recheck.json
+```
+
+- 293 项单测、Python 和两个 shell 脚本语法、Krait 交叉编译、9 个汇编单元无重定位、
+  原 kernelcache 及 4 项启动专项审计通过。默认 xcrun 对 iOS 目标给出 macOS sysroot 提示，
+  显式 iphoneos SDK 复编后两份 Thumb 反汇编一致。
+- 28 项产物检查包含同输入重建、原始调用体、23 处标签 BL、9 处跳板、字体、拷贝和清零。
+  旧 AI1 字节及 SHA 未改变，20 组 509 项回归通过。
+- 最终像 61 组共 1606 项联合检查通过。8 组正向覆盖原生 IT 主路径、定向写跟踪、
+  F0、另一初始 SP、原始时钟回绕、8540A000..86FFFFFF 的非零内存以及两端偏移。
+  53 组负向包括页表权限、返回值、计数、链表首尾和中段、状态、失效旧标记、
+  四次 TTBR0 单比特偏移、缺失显示映射和错误报告再次检查。
+- 原生 IT 组自 800D6150 起执行 5,083,446 个主机指令回调，到 813F8100。
+  23 个标签调用均返回，6 次申请、91 对映射输入与输出、93 次新增上下文恢复、
+  97 个动态别名均核对。另查 31 个新增固定地址的 TPIDRPRW 读取与
+  3 个新表寄存器读取。主机按短描述符核对动态页的 413、寄存器恒等映射及绘制区域。
+  主路径有 17 次外设读、9 次写，后者为 5 次 DGT 写及首尾两组显示刷新。
+  模拟的第 46 次映射失败、链表中段损坏和末段状态被改均按指定位置拒绝并通过像素检查。
+  在 8003ED58 合成非零返回，原路径于 800419C8 调 panic，6 行报告经 5 处 lowGlo 更新后仍可执行。
+- 主机模型沿用 AI1 的合成 CPU、计时与寄存器，固定延时循环仅执行最后一轮。
+  定向写跟踪组的 7 处条件分支替换仅在内存模型内，未写进候选。
+  此处不能验证硬件权限、TLB 或缓存一致性、真实 FIQ、异步异常安全或持续运行。
+  没有跳过 irq3 的检查来验证 IRQ，也没有启用原 CNTV。
+
+## 上机前冻结判据
+
+尚无 MB1 真机结论。用户暂时断开连接，本轮离线新增 0 次 RAM 启动。
+下一轮先重新核验身份、恢复路径、镜像 SHA 与本地预检，再分别进行同轮原厂正对照和
+候选各一次 RAM 启动。原厂需新 boot ID、完整启动参数、原内核、身份和启动完成状态。
+不得用 AI1 的原厂对照替代。候选停屏，拍完整上半屏，从标题到 COMMIT 共 32 行。
+重启后另核新 Android 会话。ABOOT 接收、输入标记、只见旧横幅或 Android 恢复都不算通过。
+
+下面是**主机 F0 样例**，仅三项以关系为准。标题、顺序和其他 28 个字段全部须逐项匹配。
+ARM SP 必须在 803E1000..803E7000 且按 16 字节对齐，KERN SP 必须比 ARM SP 小 C0。
+CPSR 与 000003BF 按位与得 00000193，F 位不限。不能只看 COMMIT。
+转录可用 tools/vm_mem_bootstrap.py 的 parse_screen 与 screen_checks 复核。
+
+```text
+MB1 VM MEM BOOTSTRAP
+ERROR:    00000000
+STAGE:    00000006
+INIT:     00000008
+ARM SP:   803E6F40
+KERN SP:  803E6E80
+START PA: 85445000
+RETURNS:  0000005B
+FIRST PTE:85445413
+LAST PTE: 8549F413
+NEXT VA:  C005B000
+CURSOR:   87000000
+PAGES VA: C0016000
+END VA:   C005A700
+FIRST PPN:000854A0
+COUNT:    00001B60
+FREE A:   00001B60
+WIRE A:   000014A0
+LINKS A:  00001B60
+FREE B:   00001B58
+WIRE B:   000014A6
+LINKS B:  00001B58
+HELD:     00000002
+USED:     00000006
+PMAP:     00000001
+PAGER:    00000001
+PTES:     0000005B
+LABEL:    80392F8B
+LAST LR:  800DC7CD
+CPSR:     60000193
+BAD SLOT: 00000000
+COMMIT:   31424D56
+```
+
+进度值 1 为初始空表通过，2 为第 91 次返回通过，3 为首次快照检查中，
+4 为首次队列通过，5 为末段快照检查中，6 为最终检查通过。BAD SLOT 在逐项错误时
+从 1 起算。最后 8 项用局部序号 1..8，队首或队尾失败时保留该轮遍历总数。
+屏幕数值为十六进制。下表 ERROR 范围也按十六进制列出。
+
+| ERROR | 定位 |
+|---|---|
+| 01..29 | 前置 AI 检查，1E 在本轮检查 8003CD0A 的 R0、LR 和状态 |
+| 2A..2D | INIT、初始物理和虚拟边界或空 PTE |
+| 2E..35 | 返回顺序、pmap 结果、CPU 状态、计数、VA、游标、PTE 或相邻项 |
+| 36..38 | 首次快照入口、初始空闲数或固定页数 |
+| 39..40 | 终点参数、栈和保护字、阶段、末端计数、PMAP 或 PAGER |
+| 41..42 | 非空闲 8 项状态、旧完成字或终点状态 |
+| 45 | C00 的 L1 表项 |
+| 47..4E | VA / PA 边界、lowGlo、数组与页数、重读 PTE 或相邻项 |
+| 4F..52 | 两向链接、空闲项状态或队首尾 |
+
+43、44、46、53 属于无法信任绘制路径的停止条件，不预期能显示错误码。
+若出现 VM1 前置失败、PANIC、UND 或 ABT，拍下全部现场，按未通过处理。
+停留在旧画面不能据此定位为某个具体分支。没有通用 HANG 看门狗。

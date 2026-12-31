@@ -169,7 +169,8 @@ fastboot -s 433a63de boot <out.img>
 
 - **SL1 真机边界**。40 行报告及两行共 103 字节的原版本串显示和回读均通过，用户手动恢复 Android 已核验。观察器在 813F7000，日志在 813F8000，数据独占 813FB000。原 22 项检查通过才直接调用 INIT/PUTC/FLUSH。RETURN、采样成功、两行原版本正文及计数分别验收。DRAWS 是绘制次数，未调用原 printf、formatter 或 OS-log，不证明自然滚屏或真实 FIQ 投递。见 [SL1 专题](docs/aries-xnu-screen-sink.md)。
 
-- **AI1 真机边界**。32 行报告全部通过，两层 LR、栈差 C0 和终点参数共同证明已到 8003CD14。保留原 800D8714 调用，使用 RW/XN 非活动副本、最小 chosen 输入和 DGT 检查。IRQ 屏蔽，未执行后续 VM 内存启动、decrementer 或调度。后续标签和 91 次映射仅属主机探索。见 [AI1 判读](docs/aries-xnu-arm-init.md#真机照片判读)。
+- **AI1 真机边界**。32 行报告全部通过，两层 LR、栈差 C0 和终点参数共同证明已到 8003CD14。保留原 800D8714 调用，使用 RW/XN 非活动副本、最小 chosen 输入和 DGT 检查。IRQ 屏蔽，未执行后续 VM 内存启动、decrementer 或调度。后续 91 次映射和页队列仅属主机重放。见 [AI1 判读](docs/aries-xnu-arm-init.md#真机照片判读)。
+- **MB1 离线边界**。仅修正版通过 91 个映射和两次页队列主机重放，停在 8003EDF2，真机待测。TTBCR.N=2 时 TTBR0 用 FFFFF000，TTBR1 用 FFFFC000。共用高表掩码会漏掉低表位 12、13。不要重发 AI1、复用启动输入或使用已否决的首版 MB1。见 [MB1 判据](docs/aries-xnu-vm-mem-bootstrap.md#上机前冻结判据)。
 - **高向量与 lowGlo 共享物理页**。14G61 原 VM 在 800D816A/6E 向 800044B4/B8 写静态区地址和大小。AI1 在向量页留出 +480..4FF，异常路径跳过该区。主机重放须保持 FFFF0000、80004000、84004000 的共享关系。历史独立页模型不能证明 VM 后异常捕获仍可用。见 [AI1 专题](docs/aries-xnu-arm-init.md)。
 
 ## 6. 环境与工具
