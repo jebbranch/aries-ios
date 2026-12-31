@@ -719,3 +719,11 @@ Sending 0.856 秒、Booting 0.056 秒均 OKAY，累计约 65 次 RAM boot。
 [照片判读](aries-xnu-screen-sink.md#真机照片判读)完整 40 行报告和 72+31 字节正文通过，
 STEP=6、SENT=MATCH=CHARS=0x67、WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53。
 未调用原 printf 或推进到 800D8714。画面未重绘区域仍可见早期字样和底部 FASTBOOT 图案。
+
+## SL1 拍屏后手动恢复 Android 已核验
+
+真机结果提交 53c9c69。用户手动重启后，只读核对恢复 boot ID 为 02bd4f27-a7c0-4ddb-9d53-e98763f1fad5，
+与初始 3e5cb9a1-5ee4-4209-898e-25280ac39156 及 stock d9d50e16-a47b-428f-bda5-18d3ea63680d 均不同。
+三份报告的 aries / msm8960 / MI 2S 身份、transport / ro.serialno / boot / cmdline serial 433a63de、
+原内核 3.4.113-perf-gd0a163f、完整 cmdline 均相同，sys.boot_completed=1，未带候选 marker。
+手动恢复不计作候选自行返回，累计仍约 65 次 RAM boot。详见[恢复验收](aries-xnu-screen-sink.md#手动恢复验收)。

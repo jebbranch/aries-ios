@@ -179,6 +179,7 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。
 照片中 40 行报告符合冻结判据。适配层逐字读取原 14G61 的 Darwin 版本串，103 个字节完整显示和回读，折行 1 次、绘制 2 次。
 旧标题和 FASTBOOT 图案在未重绘区域仍可见。原 printf 的 F 位检查保留，未调用原 printf、formatter 或 OS-log。
+拍照后用户手动重启，已核验新的 Android boot ID、完整启动参数、原内核和启动完成状态。
 本次未越过早期 VM 的 800D8710。下一步聚焦 800D8714 低向量初始化冲突与时钟 IRQ 的已知阻塞。
 
 **[rf1 真机前提采样](docs/aries-xnu-printf-readiness.md)通过。** 同轮 stock 正对照通过后，候选仅 RAM boot 一次。
