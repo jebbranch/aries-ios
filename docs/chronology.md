@@ -764,3 +764,13 @@ Sending 0.214 秒、Booting 0.016 秒均 OKAY。新 boot ID 为 1b703852-97f8-4f
 完整 cmdline 与原内核 3.4.113-perf-gd0a163f 不变，sys.boot_completed=1。
 本轮仅放行 [AI1 修正版](aries-xnu-arm-init.md#上机前冻结判据) 10a5dac2…c9b0177。
 累计约 66 次 RAM boot。
+
+## AI1 修正版已发送，等待真机报告
+
+原厂对照提交 c445930。重新核对目标与 Android boot ID 1b703852-97f8-4f7a-80b8-10d4302c89b0，
+显式绑定 `adb -s 433a63de reboot bootloader`，通过 `bash tools/fastboot-aries-getvar.sh product`
+复核 MSM8960，执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-init-ai1.img`。
+镜像 SHA-256 为 10a5dac264c6e296f1de41658a3bd2c09899742b2ea0ef07632aab8cbc9b0177。
+Sending 0.855 秒、Booting 0.057 秒均 OKAY，总计 0.921 秒，累计约 67 次 RAM boot。
+目前只确认 ABOOT 接受该镜像。[冻结判据](aries-xnu-arm-init.md#上机前冻结判据)尚待照片核对，
+未重复发送，手动恢复未核验。
