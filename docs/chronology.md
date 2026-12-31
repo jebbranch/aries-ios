@@ -791,3 +791,12 @@ Sending 0.855 秒、Booting 0.057 秒均 OKAY，总计 0.921 秒，累计约 67 
 ERROR=0、STAGE=8，ARM LR=800D87A1、MACH LR=800DBA11，803E6F40−803E6E80=C0，
 LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
 确认受限 CPU0 到 8003CD14，尚未执行该处的标签调用或后续内存启动。本次照片核验未新增启动，累计约 67 次 RAM boot。
+
+## AI1 拍屏后 Android 恢复通过
+
+照片验收提交 cb19700。显式绑定 `adb -s 433a63de` 两次只读采集，恢复 boot ID
+871c78aa-96f8-4a85-97eb-d55b24be3e3c 与初始 02bd4f27-a7c0-4ddb-9d53-e98763f1fad5
+和原厂对照 1b703852-97f8-4f7a-80b8-10d4302c89b0 均不同。
+三次 aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 433a63de、
+原内核 3.4.113-perf-gd0a163f 和完整 cmdline 均相符，sys.boot_completed=1，
+无 AI1 输入标记。重启方式未独立观察，不计作 AI1 自动返回。没有再次发送镜像，累计约 67 次 RAM boot。
