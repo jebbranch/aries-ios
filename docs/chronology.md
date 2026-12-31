@@ -800,3 +800,10 @@ LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
 三次 aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 433a63de、
 原内核 3.4.113-perf-gd0a163f 和完整 cmdline 均相符，sys.boot_completed=1，
 无 AI1 输入标记。重启方式未独立观察，不计作 AI1 自动返回。没有再次发送镜像，累计约 67 次 RAM boot。
+
+## MB1 先行离线对照
+
+基线 f81097f。原 14G61 的 91 个早期映射后，页描述符队列初始 7008 项，
+到 8003EDF2 时剩 7000 项。随机偏移的零值和上界影响分配地址。
+[全 RAM 写跟踪](aries-xnu-vm-mem-bootstrap.md#主机对照与被否决的模型) 会干扰 Thumb 返回，
+原指令组与定向写跟踪组均到达预定端点。仅主机探索，未接触设备，累计仍约 67 次 RAM boot。

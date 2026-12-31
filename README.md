@@ -72,6 +72,7 @@
 - [docs/aries-xnu-dgt-provider.md](docs/aries-xnu-dgt-provider.md) — 最小 DGT clock provider、冻结功能判据与集中报告
 - [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
 - [docs/aries-xnu-arm-init.md](docs/aries-xnu-arm-init.md) — AI1 的 CPU0 启动调用链、32 行真机判据与后续 VM 主机探索
+- [docs/aries-xnu-vm-mem-bootstrap.md](docs/aries-xnu-vm-mem-bootstrap.md) — MB1 通用 VM 的页表、物理页和空闲队列检查
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-xnu-board-clock-irq3.md](docs/aries-xnu-board-clock-irq3.md) — 第四SGI priority写前原值及已有状态快照，保留原guard
@@ -184,7 +185,7 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 本轮保留原启动输入消费和时钟安装，采用非活动低向量副本、最小 ADT 与受限 DGT，IRQ 保持屏蔽。
 [拍屏后已核验 Android 恢复](docs/aries-xnu-arm-init.md#拍屏后-android-恢复核验)，新 boot ID、原内核、完整启动参数和启动完成状态均通过。
 
-**下一步**是在真机验证 `vm_mem_bootstrap` 的物理页分配、映射和页数关系。
+**下一步**是完成 [MB1](docs/aries-xnu-vm-mem-bootstrap.md) 的离线候选，分别检查 `vm_mem_bootstrap` 中 91 个映射、7,008 页入队和后续分配。
 [主机后续探索](docs/aries-xnu-arm-init.md#候选以外的主机探索)观察到早期映射和后续启动标签，
 真机尚未执行 `8003CD14` 的标签调用，真实时钟 IRQ 仍由 irq3 单独跟踪。
 
