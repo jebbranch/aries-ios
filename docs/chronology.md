@@ -842,3 +842,16 @@ Sending 0.214 秒、Booting 0.016 秒均 OKAY，总计 0.231 秒。
 身份、全部 serial、原内核、完整 cmdline 与启动完成状态全部核验通过。
 该正对照仅对应冻结 MB1 候选 81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450。
 候选尚未发送，累计约 68 次 RAM boot；没有分区刷写或提权操作。
+
+## MB1 修正版已发送，等待真机报告
+
+同轮原厂正对照提交 605fe7f。再次只读核验 Android boot ID
+5002d8f1-e799-4093-951b-65efad702d19、aries / msm8960 / MI 2S、全部 serial、
+原内核、完整 cmdline 与原厂记录一致。冻结镜像 SHA-256 仍为
+81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450。
+经 `adb -s 433a63de reboot bootloader`，由白名单脚本再次核 product=MSM8960，
+只执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-mem-mb1.img`。
+Sending 0.855 秒、Booting 0.058 秒均 OKAY，总计 0.919 秒，累计约 69 次 RAM boot。
+发送前已独占落盘一次性 dispatch intent，未重发，也未重新生成启动输入。
+当前仅确认 ABOOT 接收。[冻结的 32 行判据](aries-xnu-vm-mem-bootstrap.md#上机前冻结判据)
+仍待照片验收，Android 恢复尚未核验，不能据 OKAY 更新真机功能边界。

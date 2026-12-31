@@ -238,3 +238,20 @@ aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 433a63
 记录位于 out/boot-probe/mb1-round-initial-android.json、mb1-round-stock-dispatch.json、
 mb1-round-stock-android.json 及配对 product/fastboot 日志。候选尚未发送，
 累计约 68 次 RAM boot。本轮仅放行上述冻结修正版一次，不复用 AI1 的原厂对照。
+
+## 修正版已发送，等待真机报告
+
+同轮原厂正对照提交 605fe7f 后，再次核对设备身份、全部 serial、原内核、完整启动参数，
+Android boot ID 仍为 5002d8f1-e799-4093-951b-65efad702d19。
+镜像 SHA-256、源码与产物哈希、本轮预检及冻结判据再次核验通过。
+显式绑定 `adb -s 433a63de reboot bootloader`，经白名单脚本核 product=MSM8960，
+仅执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-mem-mb1.img`。
+SHA-256 为 81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450，
+Sending/Booting 为 0.855/0.058 秒，均 OKAY，总计 0.919 秒。
+
+本次新增 1 次候选 RAM boot，累计约 69 次。out/boot-probe/mb1-round-candidate-dispatch.json
+及配对 product/fastboot 日志保存本次记录。一次性 intent 在重启前独占落盘；
+无论画面如何，都不能重复发送同一镜像或复用本次启动输入。
+目前只证明 ABOOT 接收，等待标题到 COMMIT 的完整 32 行照片。
+ERROR、STAGE、映射/队列计数和全部关系必须逐项核对，不能只看完成标记。
+Android 恢复尚未核验，已验证的真机边界仍为 AI1 的 8003CD14。
