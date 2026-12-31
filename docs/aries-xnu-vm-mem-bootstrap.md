@@ -3,7 +3,8 @@
 本轮从 [AI1 的真机端点](aries-xnu-arm-init.md#真机照片判读) 继续。基线 f81097f。
 目标是执行 14G61 在 kernel_bootstrap 内的 vm_mem_bootstrap，保留前后标签调用，
 在 8003EDF2 的 cs_init 标签调用前停止。只研究受限 CPU0 的 48 MiB 启动窗口。
-不进入 cs_init、vm_mem_init、调度、时钟 deadline 或真实 IRQ。全程离线。
+不进入 cs_init、vm_mem_init、调度、时钟 deadline 或真实 IRQ。修正版已完成一次真机测试，
+首次队列检查拒绝，见[照片判读](#真机照片判读)；下面的完整路径成功均为离线证据。
 
 ## 从原指令确定可检查的副作用
 
@@ -255,3 +256,81 @@ Sending/Booting 为 0.855/0.058 秒，均 OKAY，总计 0.919 秒。
 目前只证明 ABOOT 接收，等待标题到 COMMIT 的完整 32 行照片。
 ERROR、STAGE、映射/队列计数和全部关系必须逐项核对，不能只看完成标记。
 Android 恢复尚未核验，已验证的真机边界仍为 AI1 的 8003CD14。
+
+## 真机照片判读
+
+本节续接已发送记录，不新增设备启动。原照片 SHA-256 为
+29d861855bbf6d186db2ef91f8fc19a016fbc164d50d30a48ad8133fe06c7644，
+对应候选 SHA-256 81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450。
+照片原件、转正图、经两次独立图像核对的完整转录和机器检查分别保存在
+out/boot-probe/mb1/device-photo.jpg、device-screen.png、device-transcription.txt 和 device-verdict.json。
+转录经原有 parse_screen / screen_checks 检查，完整验收未通过，未修改冻结条件。
+
+```text
+MB1 VM MEM BOOTSTRAP
+ERROR:    0000004F
+STAGE:    00000003
+INIT:     00000008
+ARM SP:   803E6F40
+KERN SP:  803E6E80
+START PA: 85445000
+RETURNS:  0000005B
+FIRST PTE:85445413
+LAST PTE: 8549F413
+NEXT VA:  C005B000
+CURSOR:   87000000
+PAGES VA: C0016000
+END VA:   C005A700
+FIRST PPN:000854A0
+COUNT:    00001B60
+FREE A:   00001B60
+WIRE A:   000014A0
+LINKS A:  00000000
+FREE B:   00000000
+WIRE B:   00000000
+LINKS B:  00000000
+HELD:     00000000
+USED:     00000000
+PMAP:     00000000
+PAGER:    00000000
+PTES:     0000005B
+LABEL:    00000000
+LAST LR:  00000000
+CPSR:     00000000
+BAD SLOT: 00000001
+COMMIT:   00000000
+```
+
+ERROR=4F 对应唯一的 decimal 79 检查。最终镜像在 813F8DFC 读 [R5]，
+813F8E00 比较 R0 与 R2，813F8E04 在不等时把 R0 改成 4F，813F8E08 跳失败出口。
+BAD SLOT=1 时 R5=C0016000、R2=80435A74，即第一个页描述符 +0 的链接必须指向该队列哨兵。
+实际读值在写错误码时被覆盖，照片没有保存它，不能按主机模型补填。
+
+STAGE=3 在 8003D93E 跳到的首次快照入口设置。能到上述失败分支说明前置 INIT=8、
+91 次原映射调用返回及逐次 PTE 检查已通过；首次快照还完成了活动表、显示/计时/高向量与
+保留页映射、内存边界、lowGlo、页描述符数组和规模检查，重读全部 91 项 PTE 与后继零项。
+FREE A=1B60、WIRE A=14A0 是已校验后保存的计数，栈差为 C0。
+它们不能代替 7008 项链接的逐项验收。
+
+首项 +4、+1C/+24、余下条目和队首尾尚未检查；LINKS A 只有整轮成功返回才写入。
+所有 B 点、HELD/USED、PMAP/PAGER、LABEL、LAST LR 和 CPSR 都尚未到采样位置，
+照片中的零不代表这些实际值为零。COMMIT=0 与失败出口一致。
+本次没有完成首次队列，更没有到达 8003EDF2 或执行 cs_init，不能称 vm_mem_bootstrap 真机通过。
+当前证据不能区分原队列结果、检查器假设、缓存/地址可见性等原因，也不是原 XNU panic 的证据。
+
+手动恢复已核验，见下一节；下一步离线重新检查同版原队列插入指令、分桶输入和 checker 条件。
+如需新的设备诊断，应先保存精确失败地址、实际值、预期值和相关上下文，保持原比较与终止行为，
+使用新镜像名、新一次性输入和同轮原厂对照。不得重发本轮镜像、放宽 guard 或回填历史 raw 值。
+
+## 拍屏后 Android 恢复核验
+
+用户手动恢复 Android 并连接 USB 后，本轮先重新通过 293 项单测、Python/shell 语法、
+Krait 交叉编译、候选 inspect 与冻结完整性检查，再运行本轮记录器的 recovery-report 只读采集。
+显式绑定 adb -s 433a63de，得到新 boot ID eb195014-6e51-4983-a643-a5e8fe34033a，
+与初始 871c78aa-96f8-4a85-97eb-d55b24be3e3c 及原厂对照
+5002d8f1-e799-4093-951b-65efad702d19 均不同。
+aries / msm8960 / MI 2S、transport / ro.serialno / ro.boot.serialno / cmdline serial 均为 433a63de，
+原内核 3.4.113-perf-gd0a163f、完整 cmdline 与初始记录相同，sys.boot_completed=1，候选 marker 未残留。
+恢复记录为 out/boot-probe/mb1-round-recovery-android.json，复核日志为 mb1/photo-recovery-preflight-*。
+这是用户手动重启后的正常 Android 会话，不是候选自行返回或 VM 完整成功的证据。
+本轮没有再次发送镜像、生成输入、提权或写分区，累计 RAM boot 仍约 69 次。

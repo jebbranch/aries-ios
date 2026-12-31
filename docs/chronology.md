@@ -855,3 +855,24 @@ Sending 0.855 秒、Booting 0.058 秒均 OKAY，总计 0.919 秒，累计约 69 
 发送前已独占落盘一次性 dispatch intent，未重发，也未重新生成启动输入。
 当前仅确认 ABOOT 接收。[冻结的 32 行判据](aries-xnu-vm-mem-bootstrap.md#上机前冻结判据)
 仍待照片验收，Android 恢复尚未核验，不能据 OKAY 更新真机功能边界。
+
+## MB1 照片确认首次队列第一项链接检查拒绝
+
+接续 d231e8f 的同一次 RAM boot，候选 SHA-256 仍为
+81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450，
+照片 SHA-256 为 29d861855bbf6d186db2ef91f8fc19a016fbc164d50d30a48ad8133fe06c7644。
+完整 32 行经两次独立图像核对及原 parser/冻结检查，结果 ERROR=4F、STAGE=3、BAD SLOT=1、COMMIT=0，
+未通过完整判据。INIT=8，ARM/KERN SP=803E6F40/803E6E80；RETURNS/PTES=5B，
+FIRST/LAST PTE=85445413/8549F413，边界/lowGlo/数组/规模与 FREE A=1B60、WIRE A=14A0 均已检查。
+在首次快照的首个描述符 +0 链接比较拒绝：固定条件 [C0016000]=80435A74，
+比较 PC 813F8E00、失败分支 813F8E08；实际读值未保存，不能确定根因。
+LINKS A=0 与所有后续零字段是未完成或未采样，不能视为真实计数/状态零；没有到达 8003EDF2。
+详见 [MB1 照片判读](aries-xnu-vm-mem-bootstrap.md#真机照片判读)。
+照片、转录、检查结果保存在 out/boot-probe/mb1。本次判读不新增 RAM boot，累计仍约 69 次。
+用户报告已手动恢复 Android 并连接 USB。重新通过 293 项单测、Python/shell 语法、Krait 交叉编译、
+候选 inspect 与冻结完整性检查后，以 adb -s 433a63de 只读核验。
+新 boot ID eb195014-6e51-4983-a643-a5e8fe34033a，与初始及原厂对照均不同；
+aries / msm8960 / MI 2S、全部 serial 433a63de、原内核 3.4.113-perf-gd0a163f、
+完整 cmdline 和 sys.boot_completed=1 均通过，候选 marker 未残留。
+out/boot-probe/mb1-round-recovery-android.json 已独占保存恢复记录。这是用户手动恢复，非候选自行返回。
+无重发、无刷分区或提权，累计仍约 69 次 RAM boot。
