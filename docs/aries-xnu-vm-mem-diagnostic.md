@@ -124,3 +124,19 @@ assembly-preflight、inspect 和 kernelcache-audit 文件；这些仅为离线�
 停屏后先拍完整 42 行，用户手动重启后再核验新 Android boot ID、完整 cmdline、原内核和启动完成状态。
 恢复路径为先长按电源；必要时 Vol Down + Power 进 fastboot、Vol Up + Power 进 recovery，
 仍无响应再扣电池；不连续盲试、不自动重发。
+
+## 冻结后连接检查：未枚举目标
+
+冻结提交为 `0f7c1c6`。跨会话再次运行完整 313 项单测（125.496 秒）、
+28 项逐字节复建、kernelcache 审计、inspect、Python/shell 语法和 Krait C 交叉编译，均通过。
+118 个源码与 41 个本地产物校验和已保存，预检摘要 SHA-256 为
+`1776b6163150fd3533e9ca5598f60108519d62929b6ba2c249120a6b3de8340f`。
+
+一次 `adb -s 433a63de devices -l` 仅返回空设备列表；未进入属性/硬件身份查询，
+也未执行 reboot、fastboot 查询、原厂或候选 RAM boot。当前尚无本轮身份、新 boot ID
+或恢复核验，不能按未连接设备的历史记录继续。连接阻塞记录在
+`out/boot-probe/mb2/connection-blocked.json`；本轮一次性记录器为
+`out/boot-probe/mb2_device_round.py`，尚无 dispatch intent。
+MB2 镜像和一次性输入保留不变，累计仍约 69 次 RAM boot。
+待设备正常开机并连接 USB 后，先重核身份与完整 Android 基线，再做本轮原厂对照和一次候选；
+不借用旧 MB1 对照或生成新的输入来绕过当前连接阻塞。
