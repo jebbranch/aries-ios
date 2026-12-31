@@ -160,3 +160,14 @@ Sending 0.213 秒、Booting 0.016 秒均 OKAY，总计 0.232 秒。
 对照绑定本轮 MB2 SHA 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad。
 记录位于 `out/boot-probe/mb2-round-{initial-android,stock-dispatch,stock-android}.json`
 及对应 product/fastboot 日志。累计约 70 次 RAM boot，MB2 尚未发送，本轮候选恢复未核验。
+
+## MB2 已仅发送一次，照片待判读
+
+原厂对照提交为 `9c32497`。再核冻结 validation、原厂 boot ID
+40a8b6f1-c387-4cfa-8ef1-ded9e260b048、身份、原内核和完整 cmdline 一致后，
+独占落盘 candidate dispatch intent，经绑定 ADB 重启 bootloader，白名单脚本核 product=MSM8960，
+仅执行一次 `fastboot -s 433a63de boot out/boot-probe/aries-xnu-mem-mb2.img`。
+SHA-256 仍为 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad，
+Sending 0.858 秒、Booting 0.058 秒均 OKAY，总计 0.925 秒，累计约 71 次 RAM boot。
+未重发候选、未重新生成或复用输入。发送日志与 intent 保存于 out/boot-probe/mb2-round-candidate-*。
+已收到用户照片；此处只确认 ABOOT 接收，42 行须另按冻结判据判读，本轮手动恢复尚未核验。
