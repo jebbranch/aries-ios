@@ -211,7 +211,10 @@ MB2 保存失败地址、实际/预期值及已有 geometry/mask globals，保�
 `GEOMETRY=40 / MASK=3F / REFILL=100`，首项 `ACTUAL=80435B74`，旧两桶 `EXPECT=80435A74`。
 `854A0 & 3F=20`，原队列头 `80435A74+20×8=80435B74`，实测足以定位本次首项拒绝来自分桶检查前提不符。
 原 `ERROR=4F / STAGE=3 / BAD SLOT=1 / COMMIT=0` 保持；尚未验收全部实际队列，未到 `8003EDF2`，
-不倒填 MB1 当轮现场。[MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)已归档，本轮手动恢复尚未核验。
+不倒填 MB1 当轮现场。[MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)已归档。
+用户手动重启后，[本轮 Android 恢复核验已通过](docs/aries-xnu-vm-mem-diagnostic.md#拍屏后-android-恢复核验)：
+新 boot ID `87d25946-a136-4e92-b0c4-a6e0819fcd04`，身份、全部 serial、原内核、完整启动参数和启动完成状态均匹配，
+无候选 marker；这是用户手动恢复，不是候选自行返回。下一步先离线独立验证动态分桶检查器，不重发 MB2。
 首版 TTBR0 掩码错误仍已否决；真实时钟 IRQ 仍由 irq3 独立跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。

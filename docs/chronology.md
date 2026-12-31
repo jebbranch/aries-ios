@@ -985,3 +985,22 @@ FAIL SLOT=1/FAIL DONE=32444D56，五元组与原失败分支完整自洽。
 原图、转正图、完整转录和检查结果保存在 out/boot-probe/mb2/device-*，照片和判读无新增 boot。
 累计仍约 71 次 RAM boot。已告知用户可手动重启，本轮恢复尚未核验，无新增 Android boot ID。
 下一步先核恢复，后续动态分桶 checker 须独立离线验证完整队列与损坏拒绝后再做新候选，禁止重发 MB2。
+
+## MB2 拍屏后用户手动恢复 Android 已核验
+
+承接 378483d。用户明确报告手动重启后，先单独重验本轮冻结 validation，
+118 个源码/41 个产物、冻结文档及复建/联合检查记录全部匹配；shell 语法与 Krait ARMv7 C 交叉编译通过。
+随后仅运行一次性记录器 recovery-report，以 adb -s 433a63de 只读核对：
+aries / msm8960 / MI 2S，transport、ro.serialno、ro.boot.serialno 和 cmdline serial 均为 433a63de；
+sys.boot_completed=1，原内核 3.4.113-perf-gd0a163f、完整 cmdline 与本轮初始及 stock 一致，无候选 marker。
+新 Android boot ID 为 87d25946-a136-4e92-b0c4-a6e0819fcd04，不同于初始
+eb195014-6e51-4983-a643-a5e8fe34033a 与 stock 对照 40a8b6f1-c387-4cfa-8ef1-ded9e260b048。
+恢复方法记录为用户手动重启，不称候选自行返回。
+
+MB2 SHA-256 仍为 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad，
+同轮 stock SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff。
+两者各仅 RAM boot 一次；本次没有 reboot、fastboot 或新 RAM boot，累计仍约 71 次。
+证据为 out/boot-probe/mb2-round-recovery-android.json、mb2/recovery-checks.json，
+device-screen-checks.json 已关联恢复记录；未重发候选、未重建输入、未提权或刷分区。
+本轮 stock、13 项失败诊断与手动恢复均通过，完整 VM 未通过；保留首项 4F/3/slot1/COMMIT0。
+后续独立离线验证动态分桶完整队列检查器及损坏拒绝，再考虑新一轮 stock/候选。

@@ -420,4 +420,6 @@ actual=80435B74、expected=80435A74、slot=1，两完成标记均正确。
 原队列选择 `854A0 & 3F=20`，队列头 `80435A74+20×8=80435B74`，与 actual 一致；
 本次首项拒绝已定位为运行时分桶与旧两桶检查前提不符。此结果不倒填 MB1 当轮未采样的 actual，
 也未完成整张真机队列检查、B 点或 8003EDF2。照片、判据与完整边界见
-[MB2 真机照片判读](aries-xnu-vm-mem-diagnostic.md#真机照片判读)；累计约 71 次，MB2 手动恢复尚未核验。
+[MB2 真机照片判读](aries-xnu-vm-mem-diagnostic.md#真机照片判读)；累计约 71 次。
+[MB2 拍屏后手动恢复 Android 已核验](aries-xnu-vm-mem-diagnostic.md#拍屏后-android-恢复核验)，
+身份、新 boot ID、原内核、完整启动参数和启动完成状态均通过，不将恢复改判为 VM 成功。

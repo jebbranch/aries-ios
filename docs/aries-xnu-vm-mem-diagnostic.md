@@ -212,3 +212,28 @@ HELD/USED/PMAP/PAGER、LABEL/LAST LR/CPSR 均为零；它们是未完成/未进�
 原图、转正图、完整转录与机器验收结果保存于 `out/boot-probe/mb2/device-photo-*`、
 `device-screen.txt` 和 `device-screen-checks.json`。本次拍屏/判读无新增 RAM boot，累计仍约 71 次。
 已告知用户可长按电源手动重启 Android；恢复尚未核验，不把 stock 对照或旧恢复记录当作本轮恢复。
+
+## 拍屏后 Android 恢复核验
+
+用户报告已手动重启后，先单独执行本轮记录器 `validate`，118 个源码与 41 个产物、
+冻结文档、候选/原厂/原 kernelcache SHA、28 项复建与 65 组/1,989 项联合检查记录均保持匹配。
+shell 语法和 Krait ARMv7 C 交叉编译通过；源码及镜像未改，无须重复已有 313 项单测。
+随后仅执行 `recovery-report`，ADB 全程显式绑定 `-s 433a63de`，只读采样。
+
+- transport、ro.serialno、ro.boot.serialno 与 cmdline 硬件 serial 均为 433a63de，
+  设备仍为 aries / msm8960 / MI 2S。
+- 新 Android boot ID 为 `87d25946-a136-4e92-b0c4-a6e0819fcd04`，不同于本轮初始
+  `eb195014-6e51-4983-a643-a5e8fe34033a` 与 stock 对照 `40a8b6f1-c387-4cfa-8ef1-ded9e260b048`。
+- `sys.boot_completed=1`，内核仍为 `3.4.113-perf-gd0a163f`，完整 `/proc/cmdline`
+  与本轮初始及 stock 记录逐字一致，没有 `aries.xnu_mem=mb2` 或其他 XNU 探针标记。
+
+恢复记录为 `out/boot-probe/mb2-round-recovery-android.json`，独立关系检查保存于
+`out/boot-probe/mb2/recovery-checks.json`；`device-screen-checks.json` 已关联该恢复记录。
+这是用户手动重启后的 Android 恢复，不是候选自行返回，也不改变 MB2 的诊断/完整 VM 判据。
+候选 SHA-256 仍为 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad，
+本次无 reboot、fastboot 或新 RAM boot，累计仍约 71 次；候选只发送过一次，不复用输入。
+
+本轮已收尾：stock 正对照、失败诊断和手动恢复均通过，完整 VM 未通过。
+前文“当前状态”及“尚未核验”均为各阶段的历史快照，以本节收尾状态为准。
+后续先独立离线验证按运行时 mask 分桶的完整队列检查器，包括首尾、边界与损坏拒绝；
+通过后再设计新 marker、新输入和新一轮 stock/候选，不放宽本镜像 guard 或重发 MB2。
