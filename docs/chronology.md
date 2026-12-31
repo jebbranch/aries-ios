@@ -935,3 +935,21 @@ kernelcache 审计、inspect 与语法/交叉编译检查，均通过。
 无新 boot ID、本轮恢复未核验，累计仍约 69 次；最近历史恢复仍为
 eb195014-6e51-4983-a643-a5e8fe34033a，不能替代本轮重核。
 待目标连接后继续原计划：身份/完整 Android 基线 → 同轮 stock → 一次 MB2 → 42 行照片 → 手动恢复核验。
+
+## MB2 同轮原厂 RAM 对照通过
+
+承接 ab4dacf。用户连接目标后，再核冻结预检 118 个源码/41 个产物和候选 SHA，全部匹配；
+Python/shell 语法与 Krait C 交叉编译通过，313 项单测和既有联合检查记录保持有效。
+以 adb -s 433a63de 核对 aries / msm8960 / MI 2S、全部 serial 433a63de、
+原内核 3.4.113-perf-gd0a163f、完整 cmdline、sys.boot_completed=1；
+初始 Android boot ID 仍为 eb195014-6e51-4983-a643-a5e8fe34033a，与最近恢复记录相同。
+恢复路径已复核，随后独占落盘 stock dispatch intent，经绑定 ADB 重启 bootloader，
+白名单脚本核 product=MSM8960，只执行一次
+`fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+原厂 SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff，
+Sending 0.213 秒、Booting 0.016 秒均 OKAY，总计 0.232 秒。
+新 boot ID 40a8b6f1-c387-4cfa-8ef1-ded9e260b048；设备身份、全部 serial、原内核、
+完整 cmdline 和启动完成状态均通过，候选 marker 未残留。
+正对照明确绑定 MB2 SHA 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad。
+out/boot-probe/mb2-round-* 已保存初始与原厂报告/发送日志，累计约 70 次 RAM boot。
+候选尚未发送，本轮 MB2 真机功能与手动恢复仍未验收；没有刷分区或提权。

@@ -140,3 +140,23 @@ assembly-preflight、inspect 和 kernelcache-audit 文件；这些仅为离线�
 MB2 镜像和一次性输入保留不变，累计仍约 69 次 RAM boot。
 待设备正常开机并连接 USB 后，先重核身份与完整 Android 基线，再做本轮原厂对照和一次候选；
 不借用旧 MB1 对照或生成新的输入来绕过当前连接阻塞。
+
+## 本轮原厂 RAM 对照已通过
+
+用户连接设备后，先再次核验冻结预检的 118 个源码/41 个产物及文档、镜像 SHA，均匹配。
+Python/shell 语法与 Krait ARMv7 C 交叉编译通过，既有 313 项单测与联合验收结果未变。
+唯一目标 transport、ro.serialno、ro.boot.serialno 和 cmdline serial 均为 433a63de，
+设备为 aries / msm8960 / MI 2S，初始 boot ID 为 eb195014-6e51-4983-a643-a5e8fe34033a；
+原内核 3.4.113-perf-gd0a163f、完整 cmdline 和 sys.boot_completed=1 均与基线一致。
+恢复路径仍按前述长按电源、fastboot/recovery 按键及必要时扣电池执行。
+
+独占保存本轮 stock dispatch intent 后，经 `adb -s 433a63de reboot bootloader`，
+由白名单脚本核验 product=MSM8960，只执行一次
+`fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+原厂 SHA-256 仍为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff；
+Sending 0.213 秒、Booting 0.016 秒均 OKAY，总计 0.232 秒。
+新 Android boot ID 为 40a8b6f1-c387-4cfa-8ef1-ded9e260b048，与初始会话不同；
+身份、全部 serial、原内核、完整 cmdline 及 sys.boot_completed=1 全部核验通过。
+对照绑定本轮 MB2 SHA 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad。
+记录位于 `out/boot-probe/mb2-round-{initial-android,stock-dispatch,stock-android}.json`
+及对应 product/fastboot 日志。累计约 70 次 RAM boot，MB2 尚未发送，本轮候选恢复未核验。
