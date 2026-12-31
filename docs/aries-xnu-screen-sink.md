@@ -152,3 +152,26 @@ fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff。
 [原厂正对照](chronology.md#sl1-同轮原厂-ram-正对照通过)只启动一次，boot ID 从
 3e5cb9a1-5ee4-4209-898e-25280ac39156 更新到 d9d50e16-a47b-428f-bda5-18d3ea63680d。
 只读复核同一新 boot ID 的启动完成值为 1，原内核、完整 cmdline、目标身份均匹配。
+
+## 真机照片判读
+
+原厂对照提交 9df4d7c 后，确认同一 boot ID 和 product=MSM8960，仅一次候选 RAM boot。
+Sending 0.856 秒、Booting 0.056 秒均 OKAY。候选 SHA-256 与冻结值一致。
+照片 SHA-256 为 9692b27f2fb1b08d981419eb154bd83741bf8f0701dbcdd08006de31eb3f106e。
+原图、放大图和转录仅保存在本地 out/boot-probe 下，照片记录 sl1-round-photo.json 绑定本轮候选与 stock boot ID。
+
+放大原图逐行转录，再与冻结文本及同镜像主机输出比对。完整 40 行报告和两行正文均与
+[上机前参考](#冻结画面)相同。转录按标题、正文、其余 39 行的顺序排列，每行末尾一个 LF，
+SHA-256 为 4065db35555e68fd874e496e7ef6133dfbfa507d3b5419d3e5a090cf9ceeeb68。
+两行正文直接拼接，不含 NUL，SHA-256 为 8e5b1e1b35d164e834978b31656d2bc4bb841ac36c4065170dd93baf3799a9f9。
+二者是人工转录后的校验值，未在手机计算照片或正文哈希。
+
+| 判据 | 真机证据 | 判读 |
+|---|---|---|
+| 观察器 | SL1 RETURN / DIRECT SINK，VM1/VMSTATE/PC 为 0/8/800D8710，PRE=E CPSR=60000193，SP=803E6F00。六个 raw 全零，GATE=0，CAN A/B=A55A3CC3/5AA5C33C，STATE=4，COMMIT=31574652 | 正常返回 |
+| 22 项前提 | MPIDR=80000000，THREAD=804090F0，四个计数与锁为零，CB0/CB1=F000F8DF/813F8100，FPEXC=40000000。ERROR/ADDR/ACT/EXP 皆零，DONE=31524459 | 本轮采样通过 |
+| 屏幕后端 | STEP=6，SENT=MATCH=CHARS=00000067，WRAPS=1，DRAWS=2，L ERR=0，L DONE=314B4E53。第一行止于 xnu-378，第二行从 9.70.16 开始，末尾 RELEASE_ARM_S5L8950X | 103 字节逐字显示和回读通过 |
+
+正文周围有早期 ARIES XNU 字样残留，报告下方仍见 FASTBOOT 图案。SL1 只改写标题、正文和报告的矩形，
+没有全屏清空。可见旧图案不能作为运行阶段判据。两次 DRAWS 表示栅格绘制，不能解释为两次独立的面板刷新。
+仅证明该固定窗口内直接使用独立日志后端可行，仍未验证原 printf、自然日志、硬件 FIQ 投递、IRQ 或后续内核初始化。

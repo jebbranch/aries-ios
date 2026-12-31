@@ -24,7 +24,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。plg1 已真机通过固定timebase panic的原XNU formatter文本显示与手动恢复验收；正常启动滚屏尚未验证。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
+当前停在 **P2 早期入口**：RAM-only carrier 已进入 iOS 10.3.4 A32 kernelcache、通过初始页表/post-MMU 检查并返回 stock Android；异常自报已在真实路径捕获 timebase constant 校验失败的 panic（实参 `0/1`）。dgt1 已验证受限时钟闭环；vm1 已真机通过固定空输入的参数解析与早期 VM 初始化，到达 `800D8710` 并完成实际页表/内存/callback 验收。plg1 已真机通过固定timebase panic的原XNU formatter文本显示与手动恢复验收。SL1 已真机显示原版本串，正常启动滚屏尚未验证。完整 `arm_init`、Aries ADT、中断、驱动与用户态仍未验证。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -167,7 +167,7 @@ fastboot -s 433a63de boot <out.img>
 - **rf1 前提采样边界**：真机 32 行 RETURN 与本次采样前提均通过，两者须分开判读。独立 F0 只读 controller 未调用 printf/INIT，旧 guard 保留。此模式 `813F8100` 已属于 terminal observer，callback 两字只核既有 patch，不证明后端可调用。屏幕 SP 是 arm 前采样，完整上下文恢复依赖固定路径与联合重放，不能当作返回后 live SP 的独立测量。见 [rf1专题](docs/aries-xnu-printf-readiness.md)。
 - **日志与观察器不能直接共用布局**。旧日志 INIT 会清零整个 `[813FA000,813FB000)` 并写入 MAGIC，覆盖 rf1 的 gate 和采样区。保留 framebuffer 末页不能保护这两个区域。合并前须分别核对代码入口和可写数据的归属。见[离线对照](docs/aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)。
 
-- **SL1 判读边界**。观察器在 813F7000，日志在 813F8000，数据独占 813FB000。原 22 项检查通过才直接调用 INIT/PUTC/FLUSH。RETURN、采样成功、两行原版本正文及计数分别验收。DRAWS 是绘制次数，未调用原 printf、formatter 或 OS-log，不证明自然滚屏或真实 FIQ 投递。见 [SL1 专题](docs/aries-xnu-screen-sink.md)。
+- **SL1 真机边界**。40 行报告及两行共 103 字节的原版本串显示和回读均通过。观察器在 813F7000，日志在 813F8000，数据独占 813FB000。原 22 项检查通过才直接调用 INIT/PUTC/FLUSH。RETURN、采样成功、两行原版本正文及计数分别验收。DRAWS 是绘制次数，未调用原 printf、formatter 或 OS-log，不证明自然滚屏或真实 FIQ 投递。见 [SL1 专题](docs/aries-xnu-screen-sink.md)。
 
 ## 6. 环境与工具
 

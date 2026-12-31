@@ -707,3 +707,15 @@ Booting 0.015 秒，均 OKAY。累计约 64 次 RAM boot。
 首个只读等待窗口已看到新 boot ID d9d50e16-a47b-428f-bda5-18d3ea63680d，尚无完成值。
 随后只读复核同一 boot ID 的 sys.boot_completed=1，完整 cmdline、身份、内核 3.4.113-perf-gd0a163f
 与初始相同。未重发，绑定候选 1d9f7d0504f16ef775139e80f45ecc94a4f0fe78bbde22655703576270091651。
+
+## SL1 真机 103 字节原版本串显示和回读通过
+
+同轮原厂验收提交 9df4d7c。重新核实 d9d50e16-a47b-428f-bda5-18d3ea63680d、目标身份及完整 cmdline，
+通过 tools/fastboot-aries-getvar.sh product 核对 MSM8960 后，仅一次
+`fastboot -s 433a63de boot out/boot-probe/aries-xnu-sink-sl1.img`。
+镜像 SHA-256 为 1d9f7d0504f16ef775139e80f45ecc94a4f0fe78bbde22655703576270091651。
+Sending 0.856 秒、Booting 0.056 秒均 OKAY，累计约 65 次 RAM boot。
+用户照片 SHA-256 为 9692b27f2fb1b08d981419eb154bd83741bf8f0701dbcdd08006de31eb3f106e。
+[照片判读](aries-xnu-screen-sink.md#真机照片判读)完整 40 行报告和 72+31 字节正文通过，
+STEP=6、SENT=MATCH=CHARS=0x67、WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53。
+未调用原 printf 或推进到 800D8714。画面未重绘区域仍可见早期字样和底部 FASTBOOT 图案。
