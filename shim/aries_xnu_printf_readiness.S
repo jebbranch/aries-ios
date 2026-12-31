@@ -1,5 +1,6 @@
 /* rf1: read-only printf preconditions in a separate bounded F0 controller.
- * No printf/logger/INIT/state_init/CP15 write/VFP save. No return from FIQ.
+ * No printf/state_init/CP15 write/VFP save. No return from FIQ.
+ * Only the SL1 build branches to a private sink test after all checks pass.
  * Entry r0 = existing VM 64-byte frame, exactly equal to the entry SVC SP.
  * The observer owns the surrounding arm/disarm lifetime; this body returns.
  */
@@ -152,7 +153,11 @@ read_fpexc:
         dmb     sy
 ready_commit:
         str     r8, [r4, #0x38]
+#ifdef XNU_SCREEN_SINK
+        b       sink_test
+#else
         b       readiness_return
+#endif
 readiness_fail:
         str     r10, [r4, #0x28]       @ First failure only; no further inputs read.
         str     r7, [r4, #0x2c]
@@ -166,8 +171,18 @@ readiness_return:
         bx      lr
 readiness_end:
 
+#ifdef XNU_SCREEN_SINK
+#include "aries_xnu_screen_sink.inc"
+        .org    0xe80
+        .asciz  "aries.xnu_sink=sl1"
+        .org    0xea0
+        .word   0x31474c53, 0x813f9b40, sink_end-sink_test, sink_result
+        .word   sink_init-sink_test, sink_putc-sink_test, sink_flush-sink_test
+        .word   sink_commit-sink_test
+#else
         .org    0xe80
         .asciz  "aries.xnu_read=rf1"
+#endif
         .org    0xec0
         .word 0x31524650, code, 0x853f9000, 0x813f9800, state, 23, done
         .word readiness_end-readiness_entry, ready_commit-readiness_entry

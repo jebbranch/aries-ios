@@ -10,7 +10,20 @@
 #endif
         .syntax unified
         .arm
+#ifdef XNU_SCREEN_SINK
+#if !defined(XNU_PRINTF_READINESS) || XNU_WINDOW_LINES != 40
+#error "SL1 requires the readiness checks and 40 separate report rows"
+#endif
+        .equ code, 0x813f7000
+        .equ title_fb, 0x90000030
+        .equ raw_text, 0x700
+        .equ fail_text, 0x720
+#else
         .equ code, 0x813f8000
+        .equ title_fb, 0x90008730
+        .equ raw_text, 0x400
+        .equ fail_text, 0x420
+#endif
         .equ templates, 0x813f9000
         .equ gate, 0x813fa000
         .equ record, 0x902a2c60
@@ -236,7 +249,7 @@ failure_end:
 failure_stripe:
         @ No calls, stack access or formatter. Overwrite the entire title row
         @ with alternating solid rows, so a partial old source cannot pass.
-        load32  r8, 0x90008730
+        load32  r8, title_fb
         mov     r9, #16
         mvn     r10, #0
 .Lstripe_row:
@@ -258,7 +271,7 @@ report:
         load32  r6, templates + 0x500
         mov     r7, #XNU_WINDOW_LINES
         load32  r8, record
-        load32  r9, 0x90008730
+        load32  r9, title_fb
         load32  r10, buffer
 .Lline:
         ldmia   r6!, {r0-r2}           @ source, absolute value address, column.
@@ -268,12 +281,12 @@ report:
         bne     .Lcopy_start
         ldr     r1, [r8, #4]
         cmp     r1, #2
-        load32  r0, templates + 0x400
+        load32  r0, templates + raw_text
         beq     .Lcopy_start
         cmp     r1, #4
         load32  r0, templates
         beq     .Lcopy_start
-        load32  r0, templates + 0x420
+        load32  r0, templates + fail_text
 .Lcopy_start:
         mov     r4, r10
         mov     r5, #8
@@ -312,7 +325,15 @@ report:
         cmp     r2, r3
         movne   r12, #11
         bne     failure
+#ifdef XNU_SCREEN_SINK
+        @ y=0 for the title, y=32/56 reserved for the logger, y=96 for VM1.
+        cmp     r7, #XNU_WINDOW_LINES
+        movweq  r9, #0x2a30
+        movteq  r9, #0x9003
+        addne   r9, r9, #0x8700
+#else
         add     r9, r9, #0x8700
+#endif
         subs    r7, r7, #1
         bne     .Lline
         b       refresh
@@ -342,13 +363,15 @@ refresh_end:
 unarmed_halt:
         b       unarmed_halt
         .org    0xec0
-#ifdef XNU_PRINTF_READINESS
+#ifdef XNU_SCREEN_SINK
+        .asciz  "aries.xnu_sink=sl1"
+#elif defined(XNU_PRINTF_READINESS)
         .asciz  "aries.xnu_read=rf1"
 #else
         .asciz  "aries.xnu_fiq=fw1"
 #endif
         .org    0xf00
-        .word 0x31574946, code, 0x853f8000, templates, gate, record, buffer
+        .word 0x31574946, code, code+0x04000000, templates, gate, record, buffer
         .word stack_bottom, stack_top, armed, captured, returned, canary_a, canary_b
         .word capture_end-capture, arm_window_end-arm_window
         .word finish_window_end-finish_window, f1_skip_end-f1_skip

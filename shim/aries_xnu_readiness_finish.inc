@@ -1,11 +1,29 @@
-/* rf1 only. Disarm before reading the private readiness snapshot. A RETURN
+/* Disarm before reading the private readiness snapshot. A RETURN
  * means observation returned; DATA.error may describe a rejected prerequisite.
  * No original printf/logger/shared kernel state is written here. */
         load32  r11, gate
         mov     r12, #0
+#ifdef XNU_SCREEN_SINK
+        ldr     r2, [r11]             @ Confirm that INIT never consumed the gate.
+#endif
 finish_disarm:
         str     r12, [r11]
         dmb     sy
+#ifdef XNU_SCREEN_SINK
+        mrs     r3, cpsr              @ No previous instruction changed NZCV.
+        load32  r1, armed
+        cmp     r2, r1
+        fail_if ne, 8
+        cmp     r0, sp
+        fail_if ne, 8
+        load32  r1, record
+        ldr     r2, [r1, #0x28]
+        cmp     r0, r2
+        fail_if ne, 8
+        ldr     r2, [r1, #0x24]
+        cmp     r3, r2
+        fail_if ne, 8
+#endif
         load32  r11, record
         load32  r12, 0x813fa040
         ldr     r0, [r12]

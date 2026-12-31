@@ -5,12 +5,23 @@
  * Only SVC callers with I already set may draw/refresh. Other SVC callers
  * update the text transcript; a later masked flush repaints deferred rows.
  * IRQ/FIQ and non-CPU0 callers are rejected before touching shared state.
+ * SL1 uses only INIT/PUTC/FLUSH. Require its armed F0 window, bound the
+ * transcript to the two version lines, and leave scanout to the observer.
  */
         .syntax unified
         .arch armv7-a
         .arm
         .section .text.aries_xnu_early_log,"ax",%progbits
+#ifdef XNU_SCREEN_SINK
+        /* SL1 owns the second prebuilt RW/XN page. The first page holds
+         * the observation gate and must survive every logger operation. */
+#if !defined(XNU_PRINTF_LOG) || defined(XNU_BOARD_CLOCK) || defined(XNU_PANIC_LOG)
+#error "SL1 requires the standalone screen sink, never the IRQ stack"
+#endif
+        .equ DATA, 0x813fb000
+#else
         .equ DATA, 0x813fa000
+#endif
         .equ FB, 0x90000000
         .equ MAGIC, 0x31474f4c
         .equ COLS, 72
@@ -37,6 +48,32 @@
         pop     {r0-r12, lr}
         bx      lr
         .endm
+#ifdef XNU_SCREEN_SINK
+        .macro require_window rejected
+        and     r1, r12, #0xff
+        cmp     r1, #0x93
+        bne     \rejected
+        load32  r1, 0x813fa000
+        ldr     r1, [r1]
+        load32  r2, 0x31574641
+        cmp     r1, r2
+        bne     \rejected
+        .endm
+        .macro require_cursor rejected, limit
+        ldr     r1, [r4, #8]
+        cmp     r1, #1
+        bhi     \rejected
+        ldr     r2, [r4, #0xc]
+        cmp     r2, #COLS
+        bhs     \rejected
+        cmp     r1, #1
+        cmpeq   r2, #\limit
+        bhi     \rejected
+        ldr     r1, [r4, #0x20]
+        cmp     r1, #0
+        bne     \rejected
+        .endm
+#endif
 
 log_init:
         save_context
@@ -49,6 +86,9 @@ log_init:
         ubfx    r0, r0, #0, #8
         cmp     r0, #0
         bne     .Linit_return
+#ifdef XNU_SCREEN_SINK
+        require_window .Linit_return
+#endif
         load32  r0, DATA
         mov     r1, #0
         mov     r2, #1024
@@ -58,6 +98,7 @@ log_init:
         load32  r4, DATA
         load32  r0, MAGIC
         str     r0, [r4]
+#ifndef XNU_SCREEN_SINK
         load32  r0, FB
 #if defined(XNU_PANIC_LOG) || defined(XNU_PRINTF_LOG)
         /* Capture/VM state and emergency/report stacks occupy the final
@@ -69,9 +110,11 @@ log_init:
 2:      str     r1, [r0], #4
         subs    r2, r2, #4
         bne     2b
+#endif
         dsb     sy
 .Linit_return:
         restore_context
+log_init_end:
 
         .org 0x100
 log_putc:
@@ -84,7 +127,15 @@ log_putc:
         ubfx    r1, r1, #0, #8
         cmp     r1, #0
         bne     .Lputc_return
+#ifdef XNU_SCREEN_SINK
+        require_window .Lputc_return
+        cmp     r0, #32
+        blo     .Lputc_return
+        cmp     r0, #126
+        bhi     .Lputc_return
+#else
         cpsid   i
+#endif
         load32  r4, DATA
         ldr     r1, [r4]
         load32  r2, MAGIC
@@ -93,6 +144,12 @@ log_putc:
         ldr     r1, [r4, #4]
         cmp     r1, #0
         bne     .Lputc_return
+#ifdef XNU_SCREEN_SINK
+        require_cursor .Lputc_return, 30
+        ldr     r1, [r4, #0x10]
+        cmp     r1, #103
+        bhs     .Lputc_return
+#endif
         mov     r1, #1
         str     r1, [r4, #4]
         and     r5, r0, #255
@@ -166,6 +223,7 @@ log_putc:
         str     r0, [r4, #4]
 .Lputc_return:
         restore_context
+log_putc_end:
 
         .org 0x400
 log_flush:
@@ -179,6 +237,9 @@ log_flush:
         ubfx    r0, r0, #0, #8
         cmp     r0, #0
         bne     .Lflush_return
+#ifdef XNU_SCREEN_SINK
+        require_window .Lflush_return
+#endif
         load32  r4, DATA
         ldr     r0, [r4]
         load32  r1, MAGIC
@@ -187,6 +248,9 @@ log_flush:
         ldr     r0, [r4, #4]
         cmp     r0, #0
         bne     .Lflush_return
+#ifdef XNU_SCREEN_SINK
+        require_cursor .Lflush_return, 31
+#endif
         mov     r0, #1
         str     r0, [r4, #4]
         localcall .Lflush_locked
@@ -215,6 +279,7 @@ log_flush:
         blo     1b
 .Lrefresh:
         dsb     sy
+#ifndef XNU_SCREEN_SINK
         load32  r0, 0x0510000c
         mov     r1, #1
         str     r1, [r0]
@@ -230,6 +295,8 @@ log_flush:
 .Ldsi_wait:
         subs    r2, r2, #1
         bne     .Ldsi_wait
+#endif
+        @ SL1 counts completed raster passes here. Only its observer refreshes.
         mov     r0, #0
         str     r0, [r4, #0x20]
         str     r0, [r4, #0x24]
@@ -337,7 +404,9 @@ log_flush:
         subs    r6, r6, #1
         bne     .Ldraw_char
         pop     {r3-r11, pc}
+log_draw_end:
 
+#ifndef XNU_SCREEN_SINK
         .org 0x900
 log_emit:
         save_context
@@ -378,6 +447,10 @@ log_status_vm:
         .org 0xa00
 log_status_timer:
         .asciz "ARIES: CPU0 timer ready\n"
+#else
+        .org 0x900
+        .asciz "aries.xnu_sink=sl1"
+#endif
 
         .org 0xc00
 log_font:
@@ -481,5 +554,11 @@ log_font:
         .org 0xf00
         .word 0x31474f4c, 0x813f8000, 0x853f8000, DATA
         .word 0, 0x100, 0x400, COLS, ROWS, STRIDE, 0x100
+#ifdef XNU_SCREEN_SINK
+        .word 0, 0, 0, 0, 0           @ No EMIT, status strings or formatter.
+        .word log_draw_end-log_init, .Ldraw_line-log_init, .Lglyph_x-log_init
+        .word log_init_end-log_init, log_putc_end-log_init
+#else
         .word 0x900, 0x980, 0x9c0, 0xa00, 0x80030789
+#endif
         .org 4096

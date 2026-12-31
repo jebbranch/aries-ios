@@ -681,3 +681,10 @@ installed Android、rf1 回归输入和 SL1 候选。原始 boot 分区、ABOOT 
 本地清单在 `out/sl1-image-archive/index.json`。如需重放某份历史记录，可使用
 `python3 out/sl1-image-archive/restore.py <清单内相对out的路径>`，校验 SHA-256 后独占创建文件。
 差分和私有镜像仅留在忽略目录。未操作设备，累计仍约 63 次 RAM boot。
+
+## SL1 代码和数据隔离后可装入原有八页
+
+代码基线 d2bbca6。候选 SHA-256 为 1d9f7d0504f16ef775139e80f45ecc94a4f0fe78bbde22655703576270091651。
+默认 rf1 重建逐字节不变。SL1 的 28 项产物核验和 6 项独立测试通过。
+最初按整行连续写入的测试在字节 30 失败，改用实际逐字绘制顺序后，两行的 69,120 次写入地址完全相符。
+[专题](aries-xnu-screen-sink.md)记录了新布局和失败路径。未操作设备，累计仍约 63 次 RAM boot。

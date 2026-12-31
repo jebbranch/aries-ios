@@ -80,6 +80,7 @@
 - [docs/aries-xnu-fiq-capture-model.md](docs/aries-xnu-fiq-capture-model.md) — host1独立无栈raw捕获模型、合成重入及首次事件反例
 - [docs/aries-xnu-fiq-selftest.md](docs/aries-xnu-fiq-selftest.md) — fiq1合成FIQ向量、raw记录与有限显示，独立终止自测
 - [docs/aries-xnu-fiq-window-device.md](docs/aries-xnu-fiq-window-device.md) — fw1有界raw窗口、fresh gate与23行冻结判据
+- [docs/aries-xnu-screen-sink.md](docs/aries-xnu-screen-sink.md) — SL1 独立日志后端及 FIQ 观察器的分区布局
 - [docs/aries-xnu-printf-readiness.md](docs/aries-xnu-printf-readiness.md) — rf1 在早期 VM 端点只读采样 printf 调用前提及真机 32 行报告
 - [docs/aries-xnu-fiq-window.md](docs/aries-xnu-fiq-window.md) — prl3原F0拒绝窗口逐指令审计、独立raw输入联结与反例
 - [docs/aries-xnu-printf-log.md](docs/aries-xnu-printf-log.md) — 适配层主动调用原printf显示固定version，独立screen候选与冻结判据
@@ -157,7 +158,7 @@
 
 [离线对照](docs/aries-xnu-printf-readiness.md#日志后端与观察器的两处冲突)确认代码与数据均有重叠。
 在 rf1 中，旧日志回调目标 `813F8100` 落在观察器内部。沿用旧 INIT 还会覆盖窗口开关和全部 23 个采样字段。
-下一步须隔离两者的代码和数据，核对日志写入期间的 FIQ 处理。rf1 未调用 printf 或 INIT，保留原 F guard。
+SL1 已隔离两者的代码和数据，尚需核对日志写入期间的 FIQ 处理。rf1 未调用 printf 或 INIT，保留原 F guard。
 
 1. **设备操作**：ADB 显式绑定经核验的目标 serial，默认 `433a63de`，允许 §1 所述占位例外；fastboot 固定 `-s 433a63de` 并先核 product=`MSM8960`。只允许 RAM-only `fastboot boot`，禁止写分区；网络 ADB 也需核硬件身份。只读查询用 `tools/fastboot-aries-getvar.sh`。完整红线见 [AGENTS.md](AGENTS.md) §1，恢复路径与预检流程见 §2。
 2. **下一步主线**：[plg1](docs/aries-xnu-panic-log.md)真机九行+三行冻结判据全部通过，已显示原XNU timebase panic文本并完成用户手动恢复核验。后续[正常日志审计](docs/aries-xnu-natural-log.md)中，原vm1合成路径五个日志入口及PA别名均未命中；原printf/vprintf选择8003111D，现有conslog hook不自动覆盖。后续原console与OS-log已在一次联合主机重放中处理固定103字节version并完整返回，原gate=0、无collector，7用例18项检查通过；适用范围是IRQ屏蔽、映像外synthetic调用者LR，映像内caller仍在未审编码分支前停止。后续[prl1独立候选](docs/aries-xnu-printf-log.md)已完成原VM→主动原printf→实际screen callback/原OS-log→终止报告的联合主机重放，27项正向及两项禁用负向通过；来源标签明确，停在800D8710边界；本轮真机 VM 报告通过但 controller 全零，未通过 prl1，恢复已核验，也未证明自然启动滚屏。[prl2入口诊断](docs/aries-xnu-printf-entry.md)已真机定位本轮首guard因F=0拒绝（E CPSR=60000193、stage=2、cookie正确、MPIDR未读），手动恢复已核验；printf功能仍未通过。后续[prl3](docs/aries-xnu-printf-sctlr.md)已完成F前提有界审查及既有post-MMU SCTLR采样候选，185项单测、36项联合正向/四项负向和30项产物检查通过；冻结26行诊断，原guard保持；同轮stock已通过，候选仅RAM boot一次；真机26行诊断自洽，post-MMU raw SCTLR=30C5787D、本次NMFI bit27=0，入口仍F0/stage2、printf未调用。用户手动恢复Android已核验通过。[irq3](docs/aries-xnu-board-clock-irq3.md)仍在第四SGI priority word `0200040C` 的原guard `813F7140`停止，写前 `0000A0A0`、写后 `0000F0F0`，不据此放宽guard；GIC访问视图仍需核查；[后续离线设计](docs/aries-xnu-board-clock-irq3.md#irq4前置离线审查仅设计一次raw-dscr观察)仅新增一次raw DSCR观察，不按bit18分类或放行，尚未实现/上机。功能验收仍以vm1的 `800D8710` 为已通过边界，真实deadline/IRQ、完整arm_init/Aries板级仍未完成。
@@ -174,6 +175,9 @@
 所有设备操作均为 RAM-only，没有执行过 flash 或 erase；RAM 启动的 Android 会按正常行为挂载并写自己的文件系统。曾有一次未带 `-s` 的 fastboot 查询/重启，之后所有设备操作都显式核对并绑定 `433a63de`。逐轮结果统一见 [docs/chronology.md](docs/chronology.md)。
 
 ## 当前状态
+
+[SL1](docs/aries-xnu-screen-sink.md) 已完成离线构建、28 项产物校验和独立控制器测试，尚未上机。
+本轮在早期 VM 端点直接测试原版本串的两行屏幕显示，保留原 printf 的 F 位检查。
 
 **[rf1 真机前提采样](docs/aries-xnu-printf-readiness.md)通过。** 同轮 stock 正对照通过后，候选仅 RAM boot 一次。
 照片 32 行符合冻结判据，`PRE=E CPSR=60000193`、`ERROR=0`、`DONE=31524459`。
