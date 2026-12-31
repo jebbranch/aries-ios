@@ -185,7 +185,7 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 本轮保留原启动输入消费和时钟安装，采用非活动低向量副本、最小 ADT 与受限 DGT，IRQ 保持屏蔽。
 [拍屏后已核验 Android 恢复](docs/aries-xnu-arm-init.md#拍屏后-android-恢复核验)，新 boot ID、原内核、完整启动参数和启动完成状态均通过。
 
-**下一步**是完成 [MB1](docs/aries-xnu-vm-mem-bootstrap.md) 的离线候选，分别检查 `vm_mem_bootstrap` 中 91 个映射、7,008 页入队和后续分配。
+[MB1 首版](docs/aries-xnu-vm-mem-bootstrap.md) 的 TTBR0 掩码未通过离线反例，暂不具备上机条件。目标是分别检查 `vm_mem_bootstrap` 中 91 个映射、7,008 页入队和后续分配。
 [主机后续探索](docs/aries-xnu-arm-init.md#候选以外的主机探索)观察到早期映射和后续启动标签，
 真机尚未执行 `8003CD14` 的标签调用，真实时钟 IRQ 仍由 irq3 单独跟踪。
 

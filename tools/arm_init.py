@@ -63,8 +63,8 @@ def tree(seed):
     return blob
 
 
-def template_page():
-    lines = [TITLE] + [(name + ":").ljust(10) + "00000000" for name in FIELDS]
+def template_page(title=TITLE, fields=FIELDS):
+    lines = [title] + [(name + ":").ljust(10) + "00000000" for name in fields]
     if len(lines) != 32 or any(len(line) > 31 for line in lines):
         raise ValueError("AI1 report geometry changed")
     return b"".join(line.encode("ascii").ljust(31) + b"\0" for line in lines).ljust(PAGE, b"\0")
@@ -78,10 +78,10 @@ def assemble_pages(clang):
             template_page())
 
 
-def patch_hooks(payload, branch):
+def patch_hooks(payload, branch, sites=SITES):
     body = bytearray(payload)
     changes = []
-    for index, (pc, original, target, meaning) in enumerate(SITES):
+    for index, (pc, original, target, meaning) in enumerate(sites):
         veneer = VENEERS + 8 * index
         if body[pc-BASE:pc-BASE+4] != bytes.fromhex(original):
             raise ValueError(f"unexpected AI1 preimage at {pc:#x}")
@@ -94,24 +94,24 @@ def patch_hooks(payload, branch):
     return bytes(body), changes
 
 
-def integrate(payload, seed, clang, branch):
+def integrate(payload, seed, clang, branch, *, probe):
     if len(payload) != timer.VA - BASE:
         raise ValueError("AI1 layout requires VM and DGT pages")
     blob = tree(seed)
     payload, timer_changes = timer.patch_source_table(payload)
-    payload, edits = patch_hooks(payload, branch)
-    pages = assemble_pages(clang)
+    payload, edits = patch_hooks(payload, branch, probe.SITES)
+    pages = probe.assemble_pages(clang)
     shadow = bytearray(PAGE)
     shadow[0x90:0xA0] = struct.pack("<4I", *([0x51A1CAFE] * 4))
     payload += b"".join(pages) + bytes(shadow) + blob.ljust(PAGE, b"\0")
     if len(payload) != END - BASE:
         raise ValueError("AI1 layout overflow")
-    detail = dict(marker=MARKER, endpoint=CHECKPOINT, scope=SCOPE,
+    detail = dict(marker=probe.MARKER, endpoint=probe.CHECKPOINT, scope=probe.SCOPE,
                   rox_va=[hex(0x813F4000), hex(SHADOW)], data_rwnx_va=[hex(SHADOW), hex(END)],
                   timer=timer.manifest(pages[0]), code_sha256=sha(pages[1]), report_sha256=sha(pages[2]),
                   template_sha256=sha(pages[3]), adt_va=hex(TREE), adt_bytes=len(blob),
                   seed_bytes=64, seed_policy="one per RAM image, never reuse for another boot",
-                  fields=list(FIELDS), title=TITLE, state_va=hex(STATE))
+                  fields=list(probe.FIELDS), title=probe.TITLE, state_va=hex(probe.STATE))
     return payload, timer_changes + edits, detail
 
 

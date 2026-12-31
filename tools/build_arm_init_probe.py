@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one private AI1 RAM carrier, or reproduce it locally with its own input."""
+"""Build one private AI1 or MB1 RAM carrier, or reproduce it locally with its own input."""
 import argparse
 import json
 import os
@@ -12,6 +12,7 @@ from unicorn import arm_const as a
 
 import aries_bootimg as boot
 import arm_init as ai
+import vm_mem_bootstrap as mb
 import build_kernel_mmu_probe as mm
 from build_kernel_display_probe import Scanout
 from flatten_iphone_kernelcache import flatten
@@ -29,9 +30,9 @@ def section(image, va, size=4096):
     return image[off:off+size]
 
 
-def build(stock, macho, screen, seed, clang="clang"):
+def build(stock, macho, screen, seed, clang="clang", *, vm_mem=False):
     return mm.build(stock, macho, clang, screen, console=True, exception_report=True,
-                    dgt_clock_provider=True, vm_bootstrap=True, arm_init_seed=seed)
+                    dgt_clock_provider=True, vm_bootstrap=True, arm_init_seed=seed, vm_mem_bootstrap=vm_mem)
 
 
 def relocation(image, info):
@@ -52,18 +53,19 @@ def relocation(image, info):
     }
 
 
-def verify(stock, macho, screen, image, manifest, clang="clang"):
+def verify(stock, macho, screen, image, manifest, clang="clang", *, vm_mem=False):
+    probe = mb if vm_mem else ai
     original, info = boot.inspect(stock), boot.inspect(image)
     seed = section(image, ai.SEED, 64)
     if len(image) != 27887616 or ai.sha(stock) != mm.STOCK_SHA256:
-        raise ValueError("unexpected AI1 extent or stock image")
-    rebuilt, metadata = build(stock, macho, screen, seed, clang)
+        raise ValueError("unexpected carrier extent or stock image")
+    rebuilt, metadata = build(stock, macho, screen, seed, clang, vm_mem=vm_mem)
     flat, _ = flatten(macho, EXPECTED_SOURCE_SHA256)
     vect = section(image, 0x80004000)
     pre = section(image, 0x80000000)
     thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
     branches = []
-    for i, (pc, before, target, _) in enumerate(ai.SITES):
+    for i, (pc, before, target, _) in enumerate(probe.SITES):
         thunk = ai.VENEERS+8*i
         ins = next(thumb.disasm(section(image, pc, 4), pc, count=1), None)
         branches.append(ins is not None and ins.mnemonic == "b.w" and
@@ -76,12 +78,17 @@ def verify(stock, macho, screen, image, manifest, clang="clang"):
         (0x800D5D92, 0x800D5DD2), (0x800D5DDA, 0x800D5EDC),
         (0x800D8714, 0x800D8782), (0x800D8786, 0x800D87B2),
         (0x800C5FBC, 0x800C81C0), (0x800DB92A, 0x800DBA14),
-        (0x8003CBD0, 0x8003CD14), (0x8036ED06, 0x8036F100),
+        (0x8003CBD0, mb.START if vm_mem else ai.ENDPOINT), (0x8036ED06, 0x8036F100),
         (0x800310B2, 0x800311FC), (0x80008FA0, 0x800095C0),
     )
+    if vm_mem:
+        preserved += ((mb.START+4, mb.PAGES), (mb.PAGES+4, mb.ENDPOINT),
+                      (mb.ENDPOINT+4, 0x8003EEA4), (0x800AD2E8, mb.RETURN),
+                      (mb.RETURN+4, 0x800AD3D4), (0x800CDB1C, 0x800CEC98),
+                      (0x802580CE, 0x8025812E), (0x80099BEC, 0x8009A6B2))
     stock_end = boot.align(2048+original["kernel_size"])
     end = 2048+info["kernel_size"]
-    chars = set(ai.TITLE+"".join(ai.FIELDS)+"0123456789ABCDEF:") - {" "}
+    chars = set(probe.TITLE+"".join(probe.FIELDS)+"0123456789ABCDEF:") - {" "}
     checks = {
         "source_identity": ai.sha(macho) == EXPECTED_SOURCE_SHA256 == manifest["source_kernelcache_sha256"],
         "image_identity": ai.sha(image) == manifest["image_sha256"],
@@ -90,7 +97,7 @@ def verify(stock, macho, screen, image, manifest, clang="clang"):
         "geometry": (info["header_version"], info["page_size"], info["kernel_address"],
                      info["ramdisk_address"], info["tags_address"], info["image_id_components"]) ==
                     (0, 2048, "0x80208000", "0x82200000", "0x80200100", 3),
-        "cmdline": info["cmdline"] == original["cmdline"]+" "+ai.MARKER,
+        "cmdline": info["cmdline"] == original["cmdline"]+" "+probe.MARKER,
         "stock_kernel_and_padding": image[6144:6144+stock_end-2048] == stock[2048:stock_end],
         "stock_ramdisk_and_padding": image[boot.align(end):] == stock[stock_end:] and info["padding_valid"],
         "source_and_extent": PAYLOAD+ai.END-ai.BASE == end and manifest["ios_kernel_source_pa"] == "0x806f9000"
@@ -100,7 +107,7 @@ def verify(stock, macho, screen, image, manifest, clang="clang"):
         "one_input_only": image.count(seed) == 1 and section(image, ai.TREE) == ai.tree(seed).ljust(4096, b"\0"),
         "inactive_page": section(image, ai.SHADOW) ==
                          bytes(0x90)+struct.pack("<4I", *([0x51a1cafe]*4))+bytes(0xf60),
-        "six_hooks": all(branches) and len(branches) == 6,
+        ("nine_hooks" if vm_mem else "six_hooks"): all(branches) and len(branches) == (9 if vm_mem else 6),
         "original_calls_and_bodies": all(section(image, lo, hi-lo) == flat[lo-ai.BASE:hi-ai.BASE]
                                            for lo, hi in preserved),
         "active_vector_stops": all(struct.unpack_from("<I", vect, slot)[0] ==
@@ -117,8 +124,24 @@ def verify(stock, macho, screen, image, manifest, clang="clang"):
         "report_glyphs": all(0 < vect[0x800+ord(c)-32] < 40 and
                              any(vect[0x840+vect[0x800+ord(c)-32]*8:0x848+vect[0x800+ord(c)-32]*8])
                              for c in chars),
-        "timer_and_report_pages": section(image, 0x813F6000, 4*4096) == b"".join(ai.assemble_pages(clang)),
+        "timer_and_report_pages": section(image, 0x813F6000, 4*4096) == b"".join(probe.assemble_pages(clang)),
     }
+    if vm_mem:
+        def instruction(pc):
+            return next(thumb.disasm(section(image, pc, 4), pc, count=1), None)
+
+        checks.update(
+            label_calls=all((ins := instruction(pc)) is not None and ins.mnemonic == "bl"
+                            and ins.op_str == "#0x802580ce" and section(image, addr, len(s)+1) == s.encode()+b"\0"
+                            for pc, addr, s in mb.LABELS) and section(image, 0x80392F8B, 8) == b"cs_init\0",
+            native_mapping_call=section(image, mb.RETURN-4, 4).hex() == "20f0c0fb",
+            original_thread_reads=all((ins := instruction(pc)) is not None and ins.mnemonic == "mrc"
+                                    and ins.op_str == f"p15, #0, {reg}, c13, c0, #4"
+                                    for pc, reg in mb.THREAD_READS.items()),
+            bounds=manifest["checkpoint"] == mb.CHECKPOINT and manifest["console"]["arm_init"]["state_va"]
+                   == hex(mb.STATE) and not any(section(image, ai.STATE, ai.END-ai.STATE)),
+            report_is_private=section(image, ai.TEMPLATES) == ai.template_page(mb.TITLE, mb.FIELDS)
+                              and len(mb.FIELDS) == len(mb.FIXED) == 31)
     if checks["identical_rebuild"]:
         checks.update(relocation(image, info))
     return dict(passed=all(checks.values()), checks=checks, image_sha256=ai.sha(image))
@@ -130,6 +153,7 @@ def main():
     p.add_argument("macho", type=Path)
     p.add_argument("--screen-profile", type=Path, required=True)
     p.add_argument("--clang", default="clang")
+    p.add_argument("--vm-mem-bootstrap", action="store_true", help="build or verify MB1 instead of AI1")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("-o", "--output", type=Path, help="new private image under out/")
     group.add_argument("--verify", type=Path, help="check only, no new image or random input")
@@ -145,10 +169,10 @@ def main():
             p.error("choose a fresh .img in out/")
         if any(path.exists() for path in (image_path, meta_path, check_path)):
             p.error("refusing to reuse or overwrite an existing round")
-        image, manifest = build(stock, macho, screen, os.urandom(64), args.clang)
+        image, manifest = build(stock, macho, screen, os.urandom(64), args.clang, vm_mem=args.vm_mem_bootstrap)
     else:
         image, manifest = image_path.read_bytes(), json.loads(meta_path.read_text())
-    report = verify(stock, macho, screen, image, manifest, args.clang)
+    report = verify(stock, macho, screen, image, manifest, args.clang, vm_mem=args.vm_mem_bootstrap)
     if not report["passed"]:
         raise ValueError([k for k, ok in report["checks"].items() if not ok])
     if args.output:

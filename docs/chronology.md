@@ -807,3 +807,9 @@ LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
 到 8003EDF2 时剩 7000 项。随机偏移的零值和上界影响分配地址。
 [全 RAM 写跟踪](aries-xnu-vm-mem-bootstrap.md#主机对照与被否决的模型) 会干扰 Thumb 返回，
 原指令组与定向写跟踪组均到达预定端点。仅主机探索，未接触设备，累计仍约 67 次 RAM boot。
+
+## MB1 首版离线否决
+
+基线 4b9c27c。SHA-256 为 c995e5fd56125b611dd6f9261f41593a5478cea64e50abb38c0d9ed1a2371a7e。
+名义 54 组 1458 项通过，额外 [TTBR0 反例](aries-xnu-vm-mem-bootstrap.md#首版实现与被否决的校验)
+证明相同 16 KiB 基址掩码会漏检低地址表偏移。该版不能上机，未访问设备，累计约 67 次 RAM boot。

@@ -209,10 +209,20 @@ ai_inputs:
 
         .org 0x800
 ai_terminal:
+#ifdef XNU_VM_MEM
+        @ MB1 intercepts MOVW at 8003CD0A, leaving all original label BLs
+        @ intact. Preserve the input flags before the checks alter them.
+        push    {r0-r12, lr}
+        mrs     r1, cpsr
+        push    {r0, r1}
+        load32  r4, STATE
+        require r0, 0x5a20, 30
+#else
         @ Taken from the first vm_mem_bootstrap label call, after both
         @ original BLs. Use the original SP until the saved frames are checked.
         load32  r4, STATE
         require r0, 0x80392f7a, 30
+#endif
         str     r0, [r4, #0x6c]
         require lr, 0x8003cc8f, 30
         str     lr, [r4, #0x70]
@@ -223,10 +233,18 @@ ai_terminal:
         require r1, 0x193, 30
         require_stage 6, 31
         step    7
+#ifdef XNU_VM_MEM
+        add     r3, sp, #64
+        str     r3, [r4, #0x54]
+        ldr     r1, [r4, #0x14]
+        sub     r2, r1, #0xc0
+        cmp     r3, r2
+#else
         str     sp, [r4, #0x54]
         ldr     r1, [r4, #0x14]
         sub     r2, r1, #0xc0
         cmp     sp, r2
+#endif
         subeq   r2, r1, #0x1c
         cmpeq   r7, r2
         movne   r0, #32
@@ -239,7 +257,11 @@ ai_terminal:
         str     r2, [r4, #0x50]
         check_at 0x803d20a4, 0x80456000, 35
         read32  r1, 0x80456000
+#ifdef XNU_VM_MEM
+        ldr     r2, [sp, #0xc4]
+#else
         ldr     r2, [sp, #0x84]
+#endif
         cmp     r1, r2
         tsteq   r1, #0xff00
         movne   r0, #35
@@ -276,9 +298,13 @@ ai_terminal:
         check_at STATE, 0, 40
         step    8
         dsb     sy
+#ifdef XNU_VM_MEM
+        resume  0x813f8200             @ MB1 restores the 64-byte frame.
+#else
         load32  r1, 0x3149414b
         str     r1, [r4, #0x78]
         b       ai_report
+#endif
 
         .org 0xb00
 ai_page:
@@ -346,6 +372,15 @@ ai_fail:
         str     r0, [r4]
         mov     r1, #0
         str     r1, [r4, #0x78]
+#ifdef XNU_VM_MEM
+        @ Forward the original AI failure and partial progress, never
+        @ alias the new report to the old state or its completion slot.
+        ldr     r2, [r4, #4]
+        load32  r4, 0x813fb400
+        str     r0, [r4]
+        str     r2, [r4, #8]
+        str     r1, [r4, #0x78]
+#endif
 ai_report:
         cpsid   aif
         load32  sp, 0x813fc000

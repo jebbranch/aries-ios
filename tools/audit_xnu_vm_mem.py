@@ -1,0 +1,230 @@
+"""Independent MB1 observations in the same Unicorn instance as arm_init."""
+from collections import Counter
+import struct
+from unicorn import arm_const as arm
+
+import arm_init as ai
+import vm_mem_bootstrap as mb
+
+GOOD = ("original", "write trace", "F0", "alternate SP", "raw wrap", "dirty RAM",
+        "offset zero", "offset maximum")
+# Fault stage, word address, replacement, expected error, previous stage and
+# affected one-based slot. Register mutations are handled separately below.
+BROKEN = {
+    "allocator moved": (mb.ENTER, mb.CURSOR, mb.PA_START+4096, 43, 0, 0),
+    "prior PTE": (mb.ENTER, mb.PTE+37*4, 0x8546A413, 45, 0, 38),
+    "failed pmap": (mb.RETURN, None, 1, 47, 1, 46),
+    "wrong mapping VA": (mb.RETURN, None, 0, 50, 1, 46),
+    "wrong mapping PA": (mb.RETURN, mb.CURSOR, 0, 51, 1, 46),
+    "wrong permission": (mb.RETURN, mb.PTE+45*4, 0x85472412, 52, 1, 46),
+    "extra mapping": (mb.RETURN, mb.PTE+46*4, 0x85473413, 53, 1, 46),
+    "missing return": (mb.PAGES, mb.STATE+0x18, 90, 54, 2, 0),
+    "initial free": (mb.PAGES, 0x80435FC8, 7007, 55, 2, 0),
+    "initial wire": (mb.PAGES, 0x80435FCC, 0, 56, 2, 0),
+    "L1 changed": (mb.PAGES, 0x81407000, 0, 69, 3, 0),
+    "low globals": (mb.PAGES, 0x800044C4, 0, 74, 3, 0),
+    "page limit": (mb.PAGES, 0x80435FE0, 0xC005A728, 75, 3, 0),
+    "page count": (mb.PAGES, 0x804351A4, 7007, 76, 3, 0),
+    "early link": (mb.PAGES, mb.ARRAY+3500*40, 0xBAD00000, 79, 3, 3501),
+    "last link": (mb.PAGES, mb.ARRAY+7007*40+4, 0, 80, 3, 7008),
+    "free tail": (mb.PAGES, mb.QUEUE+12, 0, 82, 3, 7008),
+    "wrong endpoint": (mb.ENDPOINT, None, 0, 57, 4, 0),
+    "wrong frame": (mb.ENDPOINT, None, 0, 58, 4, 0),
+    "final free": (mb.ENDPOINT, 0x80435FC8, 7008, 61, 4, 0),
+    "final wire": (mb.ENDPOINT, 0x80456044, 0x14A0, 62, 4, 0),
+    "pmap flag": (mb.ENDPOINT, 0x80437548, 0, 63, 4, 0),
+    "pager mismatch": (mb.ENDPOINT, 0x80435038, 0, 64, 4, 0),
+    "stale completion": (mb.ENDPOINT, mb.STATE+0x78, mb.COOKIE, 66, 5, 0),
+    "final cursor": (mb.ENDPOINT, mb.CURSOR, 0x86FFF000, 72, 5, 0),
+    "late PTE": (mb.ENDPOINT, mb.PTE+65*4, 0, 77, 5, 66),
+    "late queue": (mb.ENDPOINT, mb.ARRAY+3497*40+4, 0, 80, 5, 3498),
+    "late state": (mb.ENDPOINT, mb.ARRAY+6999*40+28, 0, 81, 5, 7000),
+    "held page": (mb.ENDPOINT, mb.ARRAY+7001*40+28, 0x30000, 65, 5, 2),
+    "used page": (mb.ENDPOINT, mb.ARRAY+7007*40+28, 0x30000, 65, 5, 8),
+}
+PANIC = "late allocation panic"
+RENDER = ("original", "F0", "failed pmap", "early link", "late state", "token changed")
+OFFSETS = {"offset zero": 0, "offset maximum": 511}
+EXTRA_CP = {ai.REPORT+0x950: "p15, #0, r1, c2, c0, #0",
+            ai.REPORT+0x954: "p15, #0, r2, c2, c0, #1",
+            ai.REPORT+0x988: "p15, #0, r1, c2, c0, #2"}
+ALLOC = ((0x8003D31C, 0x1000, 0xC0000000), (0x8003D33C, 0x6000, 0xC0001000),
+         (0x8003D362, 0x6000, 0xC0007000), (0x8003D426, 0x8000, 0xC000D000),
+         (0x8003D44C, 0x1000, 0xC0015000), (0x8003D614, 0x44700, 0xC0016000))
+LABEL_RETURNS = {pc+4 for pc, _, _ in mb.LABELS}
+ALLOC_RETURNS = {pc+4 for pc, _, _ in ALLOC}
+RANDOM_CALLERS = (0x800D878B, 0x8003D999, 0x8003D9DF, 0x8003DA7D, 0x8003DA99,
+                  0x8003DAA9, 0x8003DAB9, 0x8003DAC9, 0x8003E4AF)
+POINTS = {0x800C7EC6, mb.START, mb.START+4, mb.ENTER, mb.RETURN-4, mb.RETURN, mb.RETURN+4, mb.PAGES,
+          mb.PAGES+4, mb.ENDPOINT, 0x802580CE, 0x800AD2E8, 0x8003D72C, 0x8003E4AE,
+          0x8003ED54, 0x8003ED58, 0x8003EDD8, 0x8003EDE8} | LABEL_RETURNS | ALLOC_RETURNS
+LOW_GLO = ((0x8003D6B8, 0x800044C4, mb.ARRAY), (0x8003D6BE, 0x800044C8, mb.ARRAY+mb.COUNT*40),
+           (0x8003D6C2, 0x800044D0, mb.PPN))
+# Avoid instrumentation of the map-entry trees and later dynamic aliases.
+TRACE_RANGES = ((ai.SHADOW, ai.TREE-1), (0x81443000, 0x81443FFF),
+                (mb.ARRAY, mb.ARRAY+mb.COUNT*40-1), (0x80435FC0, 0x80435FE3),
+                (mb.CURSOR, mb.CURSOR+3))
+
+
+def expected_links(n):
+    """Build both lists by inserting in ascending order, independently of shim arithmetic."""
+    if n not in (mb.FREE, mb.COUNT):
+        raise ValueError("unexpected queue extent")
+    links = {}
+    for head in (mb.QUEUE, mb.QUEUE+8):
+        links[head] = [head, head]
+    for i in range(n):
+        head = mb.QUEUE+((mb.PPN+i) & 1)*8
+        new, old = mb.ARRAY+40*i, links[head][0]
+        links[new] = [old, head]
+        links[old][1] = links[head][0] = new
+    return links
+
+
+def queue_checks(m, n):
+    links = expected_links(n)
+    buf = bytes(m.mem_read(mb.ARRAY, 40*mb.COUNT))
+    heads = bytes(m.mem_read(mb.QUEUE, 16))
+    valid = all(list(struct.unpack_from("<II", heads if va < mb.ARRAY else buf,
+                     va-(mb.QUEUE if va < mb.ARRAY else mb.ARRAY))) == pair for va, pair in links.items())
+    free = all(struct.unpack_from("<8I", buf, i*40+8) == (0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0x30000, 0, 1)
+               for i in range(n))
+    other = [struct.unpack_from("<I", buf, i*40+28)[0] for i in range(n, mb.COUNT)]
+    return valid, free, other == ([] if n == mb.COUNT else [0x40000]*2+[0x10001]*6)
+
+
+class Trace:
+    def __init__(self, variant):
+        self.name = variant
+        self.labels, self.returns, self.allocations, self.results = [], [], [], []
+        self.calls, self.mappings, self.restored = [], [], []
+        self.random_callers, self.observed = [], {}
+        self.cursor_writes, self.pte_writes = [], []
+        self.release_writes = Counter()
+        self.offset_input = False
+        self.state_stores = []
+        self.pending = None
+
+    def write(self, pc, va, size, value):
+        if mb.STATE <= va < mb.STATE + 124:
+            self.state_stores.append((pc, va-mb.STATE, size))
+        if va == mb.CURSOR:
+            self.cursor_writes.append((pc, size, value))
+        if mb.PTE <= va < mb.PTE+92*4:
+            self.pte_writes.append((pc, va, size, value))
+        if pc in (0x8003D820, 0x8003D874, 0x8003D878):
+            self.release_writes[(pc, va, size)] += 1
+
+    def on_pc(self, m, pc, reg, word, put, translate, context):
+        name = self.name
+        if pc == 0x800C7EC6:
+            self.random_callers.append(reg("lr"))
+        if pc == 0x802580CE:
+            self.labels.append((reg("lr")-5, reg("r0")))
+        if pc in LABEL_RETURNS:
+            self.returns.append(pc)
+        if pc == 0x800AD2E8:
+            self.allocations.append((reg("lr")-5, reg("r0")))
+        if pc in ALLOC_RETURNS:
+            self.results.append((pc, reg("r0")))
+        if pc == mb.RETURN-4:
+            self.calls.append((reg("r0"), reg("r1"), reg("r2"), reg("r3"),
+                               tuple(struct.unpack("<4I", m.mem_read(reg("sp"), 16))),
+                               translate(reg("r1"))))
+        if pc == mb.RETURN:
+            self.mappings.append((reg("r0"), reg("r6"), translate(reg("r6")), word(mb.CURSOR)))
+        if pc == 0x8003D72C:
+            empty = struct.pack("<10I", 0, 0, 0, 0, 0xffffffff, 0xffffffff, 0, 0, 0, 1)
+            self.observed["initialized_frames"] = m.mem_read(mb.ARRAY, 40*mb.COUNT) == empty*mb.COUNT
+        if pc in (mb.PAGES, mb.ENDPOINT):
+            n = mb.COUNT if pc == mb.PAGES else mb.FREE
+            phase = "initial" if n == mb.COUNT else "final"
+            links, free, other = queue_checks(m, n)
+            self.observed.update({phase+"_links": links, phase+"_descriptors": free, phase+"_rest": other,
+                phase+"_PTEs": all(word(mb.PTE+i*4) == mb.PA_START+4096*i+0x413
+                                   and translate(mb.VM_START+i*4096) == mb.PA_START+i*4096
+                                   for i in range(91)) and word(mb.PTE+91*4) == 0,
+                phase+"_counts": tuple(word(0x80435FC0+4*i) for i in range(9)) ==
+                    (0xC005B000, 0xFFFEF000, n, 0x14A0 if n == mb.COUNT else 0x144E, 7008,
+                     91 if n == mb.COUNT else 9, 0x854A0, 0xC0016000, 0xC005A700)
+                     and word(0x80456044) == (0x14A0 if n == mb.COUNT else 0x14A6)})
+            if pc == mb.ENDPOINT:
+                self.observed["end_label"] = (reg("r0"), reg("lr")) == (0x80392F8B, 0x800DC7CD)
+                self.observed["paging_store"] = (0 <= word(0x80429DC4) <= 511 and word(0x80435038)
+                    == reg("r5") == word(reg("sp")+0x50) == 0xC1AFE000+word(0x80429DC4)*4096)
+                self.observed["offset_bound"] = name not in OFFSETS or word(0x80429DC4) == OFFSETS[name]
+        if pc == 0x8003ED54:
+            self.observed["paging_request"] = reg("r2") == 0x40000 and reg("r1") == reg("sp")+0x50
+        if pc == 0x8003ED58:
+            self.observed["paging_return"] = reg("r0") == 0
+        if pc == 0x8003EDD8:
+            self.observed["paging_target"] = reg("r0") == 0x80435038 and word(reg("r0")) == 0
+        if pc == 0x8003E4AE and name in OFFSETS:
+            m.reg_write(arm.UC_ARM_REG_R0, OFFSETS[name])
+            self.offset_input = True
+        if pc in (mb.START, mb.RETURN, mb.PAGES):
+            gprs, sp, lr, flags, fp = context(m)
+            gprs[0] = {mb.START: 0x6264, mb.RETURN: len(self.mappings)-1, mb.PAGES: 0x76F2}[pc]
+            self.pending = (gprs, sp, lr, flags, fp)
+        if pc in (mb.START+4, mb.RETURN+4, mb.PAGES+4):
+            self.restored.append(context(m) == self.pending)
+            self.pending = None
+        if name == PANIC and pc == 0x8003ED58:
+            m.reg_write(arm.UC_ARM_REG_R0, 1)
+            return True
+        if name not in BROKEN:
+            return False
+        site, addr, value, *_ = BROKEN[name]
+        if pc != site or (site == mb.RETURN and len(self.mappings) != 46):
+            return False
+        if addr is not None:
+            put(m, addr, value)
+        else:
+            key = {"wrong frame": arm.UC_ARM_REG_R7, "wrong mapping VA": arm.UC_ARM_REG_R6}
+            m.reg_write(key.get(name, arm.UC_ARM_REG_R0), value)
+        return True
+
+    def checks(self, counts, aliases, words, stages, commits, m, translate):
+        if self.name in BROKEN:
+            _, _, _, err, stage, slot = BROKEN[self.name]
+            return dict(exact_error_stage_slot=(words[0], words[1], words[29]) == (err, stage, slot),
+                        stopped_at_failure=counts[mb.ENDPOINT] == int(stage >= 4)
+                            and counts[mb.PAGES] == int(stage >= 2))
+        if self.name not in GOOD:
+            return {}
+        n = mb.MAP_COUNT
+        extra = [(v, p) for v, p in aliases if v >= 0xC005B000]
+        supplied = {addr for addr in mb.THREAD_READS if counts[addr]}
+        checks = dict(
+            random_call_sites=tuple(self.random_callers) == RANDOM_CALLERS,
+            all_23_native_labels=self.labels == [(pc, addr) for pc, addr, _ in mb.LABELS]
+                                   and self.returns == [pc+4 for pc, _, _ in mb.LABELS],
+            six_requests=self.allocations == [(pc, size) for pc, size, _ in ALLOC]
+                         and self.results == [(pc+4, va) for pc, _, va in ALLOC],
+            pmap_inputs=self.calls == [(0x80456050, mb.VM_START+i*4096, 0x85445+i, 3, (0, 128, 0, 0), None)
+                                       for i in range(n)],
+            pmap_returns=self.mappings == [(0, mb.VM_START+i*4096, mb.PA_START+i*4096,
+                                           mb.PA_START+(i+1)*4096) for i in range(n)],
+            all_93_contexts=len(self.restored) == 93 and all(self.restored) and self.pending is None,
+            dynamic_aliases=len(aliases) == 97 and len(set(aliases)) == 97 and len(extra) == 6
+                           and sorted(p for _, p in extra) == list(range(0x86FFA000, 0x87000000, 4096))
+                           and all(translate(v) == p for v, p in aliases),
+            mrc_allowlist=supplied == set(mb.THREAD_READS) and all(counts[p] == 3 for p in EXTRA_CP),
+            offset_input=self.offset_input == (self.name in OFFSETS),
+            reports_only_in_state=all(size == 4 and off % 4 == 0 and mb.ENTER <= pc < ai.TEMPLATES
+                                        for pc, off, size in self.state_stores)
+                                  and {off for _, off, _ in self.state_stores} == set(range(0, 124, 4)),
+            progress=stages == list(range(7)),
+            completion=commits == [(mb.ENTER+0x14, True, False), (ai.REPORT+0x924, False, True)],
+            all_observations=len(self.observed) == 17,
+            **self.observed)
+        if self.name == "write trace":
+            checks["cursor_advances"] = self.cursor_writes == (
+                [(0x800AD37C, 4, mb.PA_START+(i+1)*4096) for i in range(n)] +
+                [(0x8003D694, 4, (mb.PPN+i+1)*4096) for i in range(mb.COUNT)])
+            checks["all_pte_writes"] = [(v, sz, val) for _, v, sz, val in self.pte_writes] == [
+                (mb.PTE+i*4, 4, mb.PA_START+i*4096+0x413) for i in range(n)]
+            checks["release_writes"] = self.release_writes == Counter(
+                (pc, mb.ARRAY+i*40+offset, 4) for i in range(mb.COUNT)
+                for pc, offset in ((0x8003D820, 28), (0x8003D874, 0), (0x8003D878, 4)))
+        return checks

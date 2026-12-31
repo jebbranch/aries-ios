@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI1 host replay. No device access, no seed/guard/register dumps."""
+"""AI1 and MB1 host replay. No device access, no seed/guard/register dumps."""
 import argparse
 from collections import Counter, deque
 import ctypes
@@ -14,6 +14,8 @@ from unicorn import arm_const as arm
 
 import aries_bootimg as boot
 import arm_init as ai
+import vm_mem_bootstrap as mb
+import audit_xnu_vm_mem as mem
 import audit_xnu_board_clock as board
 import board_timer as bt
 import dgt_clock_provider as dgt
@@ -104,20 +106,28 @@ def context(m):
             [m.reg_read(getattr(arm, f"UC_ARM_REG_D{i}")) for i in range(32)])
 
 
-def replay(image, manifest, variant="original"):
-    if variant not in VARIANTS:
-        raise ValueError("unknown AI1 model variant")
-    if (ai.sha(image) != manifest["image_sha256"] or manifest["checkpoint"] != ai.CHECKPOINT
+MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + (mem.PANIC,)
+
+
+def replay(image, manifest, variant="original", *, vm_mem=False):
+    probe = mb if vm_mem else ai
+    if variant not in (MB_VARIANTS if vm_mem else VARIANTS):
+        raise ValueError(f"unknown {probe.TITLE[:3]} model variant")
+    memory = mem.Trace(variant) if vm_mem else None
+    good = variant in (mem.GOOD if vm_mem else VARIANTS[:5])
+    if (ai.sha(image) != manifest["image_sha256"] or manifest["checkpoint"] != probe.CHECKPOINT
             or manifest["source_kernelcache_sha256"] != EXPECTED_SOURCE_SHA256
-            or boot.inspect(image)["cmdline"].split()[-1] != ai.MARKER):
-        raise ValueError("AI1 image identity mismatch")
+            or boot.inspect(image)["cmdline"].split()[-1] != probe.MARKER):
+        raise ValueError("arm_init image identity mismatch")
     kernel = image[boot.PAGE_SIZE:boot.PAGE_SIZE+manifest["kernel_size"]]
     payload = image[PAYLOAD:boot.PAGE_SIZE+manifest["kernel_size"]]
     if len(payload) != ai.END-BASE or section(image, ai.TREE, 208) != ai.tree(section(image, ai.SEED, 64)):
         raise ValueError("AI1 payload or ADT mismatch")
     full_trace = variant == "write trace"
-    render = variant in ("original", "F0", "token changed")
-    panic = variant in ("short input", "zero input")
+    render = variant in (mem.RENDER if vm_mem else ("original", "F0", "token changed"))
+    late_panic = variant == mem.PANIC
+    panic = variant in ("short input", "zero input") or late_panic
+    panic_lr = 0x800419CD if late_panic else 0x800C815D
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     # Linear aliases share actual host backing, including boot/page-table writes.
     backing = ctypes.create_string_buffer(0x03000000)
@@ -131,6 +141,8 @@ def replay(image, manifest, variant="original"):
     uc.mem_map_ptr(0xFFFF0000, 0x1000, 7, pointer+0x4000)
     uc.mem_write(0x80000000, kernel[:0x1000])
     uc.mem_write(BASE, payload)
+    if variant == "dirty RAM":
+        uc.mem_write(mb.PA_START, b"\xa5"*(0x87000000-mb.PA_START))
     initial_sections = make_table_model(0x80000000, 0x84000000, 0x03000000, 0x84007084)
     initial_sections.update(console_table_entries(True))
     initial_sections.update(dgt.TABLE_ENTRIES)
@@ -165,6 +177,9 @@ def replay(image, manifest, variant="original"):
     decoders = {False: Cs(CS_ARCH_ARM, CS_MODE_ARM), True: Cs(CS_ARCH_ARM, CS_MODE_THUMB)}
     cpinst, decoded = {}, {}
     candidates = [(a, a >= 0x80010000) for a in board.KNOWN_CP]
+    if vm_mem:
+        candidates.extend((addr, True) for addr in mb.THREAD_READS)
+        candidates.extend((addr, False) for addr in mem.EXTRA_CP)
     # Appended executable code has known A32 entry ranges and literal pools;
     # CP-register encodings in these ranges are installed only as encountered.
     for page in (dgt.VA, vm.VA, bt.VA, ai.CODE):
@@ -176,6 +191,10 @@ def replay(image, manifest, variant="original"):
         item = next(decoders[thumb].disasm(bytes(uc.mem_read(address, 4)), address, count=1), None)
         if item is None or item.mnemonic not in ("mrc", "mcr"):
             raise ValueError(f"known CP instruction changed at {address:#x}")
+        if vm_mem and (address in mb.THREAD_READS or address in mem.EXTRA_CP):
+            expected = (mem.EXTRA_CP.get(address) or f"p15, #0, {mb.THREAD_READS[address]}, c13, c0, #4")
+            if item.mnemonic != "mrc" or item.op_str != expected:
+                raise ValueError(f"MB1 system register changed at {address:#x}")
         cpinst[address] = item
         uc.mem_write(address, bytes.fromhex("aff30080") if thumb else bytes.fromhex("0000a0e1"))
     if full_trace:
@@ -204,7 +223,7 @@ def replay(image, manifest, variant="original"):
     mmio_values = {0x0200A088: 0}
     writes, reg_reads, clock_reads, clean, copied, cleared = [], [], [], [], [], []
     stores, stages, commits, aliases, delays, sites = [], [], [], [], [], []
-    vector_writes = []
+    vector_writes, init_stages = [], []
     prefix_writes, code_writes, shadow_writes, fb_errors = [], [], [], []
     snapshots, restored, evidence = {}, {}, {}
     counts, history, stop = Counter(), deque(maxlen=10), []
@@ -213,13 +232,21 @@ def replay(image, manifest, variant="original"):
     injected = False
     trace_pc = 0
     at_report = lower_screen = None
-    checkpoints = set(MILESTONES)
+    milestones = (MILESTONES[:-3] + (mb.START, ai.CODE+0x800, mb.ENTER, ai.ENDPOINT,
+                  mb.PAGES, mb.QUEUED) + (0x800C7EC6, 0x800C80C6)*8 +
+                  (mb.ENDPOINT, mb.TERMINAL, ai.REPORT)) if vm_mem else MILESTONES
+    checkpoints = set(milestones)
+    first_check = mb.START if vm_mem else ai.ENDPOINT
     watch = {0x800D6424: (0x800D642C, 0x2BCB0A), 0x800D73F4: (0x800D73F8, 0xED14),
              0x800D8710: (0x800D8714, 1), 0x800D8782: (0x800D8786, 1)}
     changed = {"tree changed": (ai.ARGS+0x30, 0),
                "token changed": (ai.SHADOW+0x90, 0), "callback changed": (CPU+0x80, 0),
                "missing clear": (ai.SEED+60, 1), "size changed": (0x80407B78, 0)}
-    failures = set(FORBIDDEN + board.PANICS + (dgt.VA+0xa00, vm.VA+0xa00, STOP, PANIC_STOP))
+    forbidden = FORBIDDEN
+    if vm_mem:
+        forbidden = tuple(pc for pc in FORBIDDEN if pc not in (0x802580CE, 0x8003CD18)) + (
+            0x8003EDF6, 0x8003EEA0, 0x8003F288, 0x8004084C, 0x80008070, 0x8009A6B2)
+    failures = set(forbidden + board.PANICS + (dgt.VA+0xa00, vm.VA+0xa00, STOP, PANIC_STOP))
 
     def reg(name):
         return uc.reg_read(regs[name])
@@ -281,13 +308,13 @@ def replay(image, manifest, variant="original"):
                 put(uc, ai.SEED-4, 60)
             else:
                 uc.mem_write(ai.SEED, bytes(64))
-        elif pc == ai.ENDPOINT and variant in ("missing clear", "size changed"):
+        elif pc == first_check and variant in ("missing clear", "size changed"):
             put(uc, *changed[variant])
-        elif pc == ai.ENDPOINT and variant == "wrong guard":
+        elif pc == first_check and variant == "wrong guard":
             put(uc, reg("sp")+0x84, u32(GUARD) ^ 1)
-        elif pc == ai.ENDPOINT and variant in ("arm caller changed", "machine caller changed"):
+        elif pc == first_check and variant in ("arm caller changed", "machine caller changed"):
             put(uc, u32(ai.STATE+0x14) - (4 if variant == "arm caller changed" else 24), 0)
-        elif pc == ai.ENDPOINT and variant == "label changed":
+        elif pc == first_check and variant == "label changed":
             uc.reg_write(regs["r0"], reg("r0")+1)
         else:
             return False
@@ -302,28 +329,32 @@ def replay(image, manifest, variant="original"):
             thumb = bool(m.query(UC_QUERY_MODE) & UC_MODE_THUMB)
             ins = cpinst.get(pc) or next(decoders[thumb].disasm(bytes(m.mem_read(pc, size)), pc, count=1), None)
             if not ins or (ins.mnemonic.startswith(("mcr", "mrc", "mrrc", "mcrr")) and pc not in cpinst):
-                raise ValueError("unknown opcode or system register")
+                raise ValueError(f"unknown opcode or system register at {pc:#x}")
             decoded[pc] = ins
-        if steps > 4000000 or counts[pc] > 400000:
+        if steps > (6000000 if vm_mem else 4000000) or counts[pc] > 400000:
             raise ValueError("loop budget")
         history.append(pc)
         if pc in checkpoints:
             sites.append(pc)
-        if pc == 0x80026D80 and panic:
+        if pc == 0x80026D80 and late_panic:
+            evidence["input_panic"] = reg("lr") == panic_lr and counts[0x800419C8] == 1
+        elif pc == 0x80026D80 and panic:
             evidence["input_panic"] = (reg("lr") == 0x800C815D and reg("r0") == 0x803978F9
                 and reg("r1") == 64 and reg("r2") == (60 if variant == "short input" else 0))
         elif pc in failures or (pc == ai.REPORT and not render):
             stop.append(pc)
             m.emu_stop()
             return
-        if ai.SHADOW <= pc < ai.END or 0x853fa000 <= pc < 0x853fc000:
+        if (vm_mem and 0xC0000000 <= pc < 0xFFFF0000) or ai.SHADOW <= pc < ai.END or 0x853fa000 <= pc < 0x853fc000:
             raise ValueError("ran non-executable private data")
         if pc in cpinst:
             model_cp(pc, cpinst[pc])
         if pc == 0x800D8710 and variant == "F0":
             m.reg_write(arm.UC_ARM_REG_CPSR, m.reg_read(arm.UC_ARM_REG_CPSR) & ~0x40)
-        if pc in (0x800D8710, ai.CODE, 0x800D5D8E, 0x800D8782, 0x800D8786, ai.ENDPOINT):
+        if pc in (0x800D8710, ai.CODE, 0x800D5D8E, 0x800D8782, 0x800D8786, first_check):
             injected |= mutate(pc)
+        if vm_mem and pc in mem.POINTS:
+            injected |= memory.on_pc(m, pc, reg, u32, put, translate, context)
         if pc in watch:
             end, r0 = watch[pc]
             gprs, sp, lr, flags, fp = context(m)
@@ -340,7 +371,7 @@ def replay(image, manifest, variant="original"):
             evidence["pe_args"] = (reg("r0"), reg("r1")) == (1, CPU)
         elif pc == 0x800D874C:
             evidence["clock_source"] = (reg("r0"), reg("r4")) == (CPU, bt.RTCLOCK_DATA)
-        elif pc == 0x800C7F52:
+        elif pc == 0x800C7F52 and not counts[ai.ENDPOINT]:
             evidence["original_property"] = reg("r0") == ai.SEED-36
         elif pc == 0x800C7FDA:
             evidence["original_copy"] = m.mem_read(ENTROPY, 64) == initial_tree[0x90:]
@@ -356,7 +387,7 @@ def replay(image, manifest, variant="original"):
             evidence["guard_saved"] = u32(GUARD) == u32(reg("sp")+0x84) != 0
             evidence["label"] = reg("r0") == 0x80392F7A and reg("lr") == 0x8003CC8F
         elif pc == ai.REPORT:
-            at_report = m.mem_read(ai.STATE, 124)
+            at_report = m.mem_read(probe.STATE, 124)
             lower_screen = m.mem_read(FB+PITCH*640, PITCH*640)
         if pc in (ai.REPORT+0xc0, 0xffff0620, 0xffff063c) or 0x84000c70 <= pc < 0x84000d00:
             item = decoded[pc]
@@ -405,10 +436,15 @@ def replay(image, manifest, variant="original"):
             cleared.append((trace_pc, va, size, value == 0))
         if ENTROPY <= va < ENTROPY+64 and counts[0x800C7F52]:
             copied.append((trace_pc, va, size))
-        if va == ai.STATE+4:
+        if vm_mem:
+            if va == ai.STATE+4:
+                init_stages.append(value)
+            if counts[mb.START]:
+                memory.write(trace_pc, va, size, value)
+        if va == probe.STATE+4:
             stages.append(value)
-        if va == ai.STATE+0x78:
-            commits.append((trace_pc, value == 0, value == 0x3149414B))
+        if va == probe.STATE+0x78:
+            commits.append((trace_pc, value == 0, value == (mb.COOKIE if vm_mem else 0x3149414B)))
         if CPU+0x74 <= va <= CPU+0x88 and counts[0x800D874C]:
             stores.append((trace_pc, va-CPU, value, size))
 
@@ -417,13 +453,15 @@ def replay(image, manifest, variant="original"):
         if pa is None or not 0x84000000 <= pa < 0x87000000:
             return False
         va, pa = address & ~4095, pa & ~4095
-        m.mem_map_ptr(va, 4096, 7, pointer+pa-0x84000000)
+        if vm_mem and (not 0xC0000000 <= va < 0xFFFF0000 or not mb.PA_START <= pa < 0x87000000):
+            raise ValueError("unexpected MB1 dynamic alias")
+        m.mem_map_ptr(va, 4096, 3 if vm_mem else 7, pointer+pa-0x84000000)
         aliases.append((va, pa))
         return True
 
     uc.hook_add(UC_HOOK_CODE, code)
     uc.hook_add(UC_HOOK_MEM_READ, timer_read, begin=0x02000000, end=0x05100FFF)
-    if full_trace:
+    if full_trace and not vm_mem:
         uc.hook_add(UC_HOOK_MEM_WRITE, write)
     else:
         # Unicorn 2.1.4 loses a native IT return if we trace the low-vector
@@ -433,14 +471,17 @@ def replay(image, manifest, variant="original"):
                        (CPU, CPU+0xfff), (dgt.VA, ai.SHADOW-1), (ai.TREE, ai.END-1),
                        (0x84000000, 0x84000fff), (dgt.PA, 0x853fbfff), (FB, dgt.DATA+4095)):
             uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=lo, end=hi)
+        if full_trace:
+            for lo, hi in mem.TRACE_RANGES:
+                uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=lo, end=hi)
     uc.hook_add(UC_HOOK_MEM_INVALID, invalid)
     try:
-        uc.emu_start(0x800D6151, 0, count=4100000)
+        uc.emu_start(0x800D6151, 0, count=6100000 if vm_mem else 4100000)
     except (UcError, ValueError) as exc:
         return dict(variant=variant, passed=False, error=str(exc), recent_pcs=list(map(hex, history)),
                     steps=steps, checks={})
-    words = struct.unpack("<31I", uc.mem_read(ai.STATE, 124))
-    good = variant in VARIANTS[:5]
+    words = struct.unpack("<31I", uc.mem_read(probe.STATE, 124))
+    init_words = struct.unpack("<31I", uc.mem_read(ai.STATE, 124))
     vm_fail = variant == "vm rejection"
     end = (vm.VA+0xa00 if vm_fail else PANIC_STOP if panic else STOP if render else ai.REPORT)
     table = cpvalues[("p15", "0", "c2", "c0", "0")] & 0xffffc000
@@ -451,18 +492,25 @@ def replay(image, manifest, variant="original"):
     # Two native stores must remain data even when read through the high alias.
     vectors = bytearray(section(image, 0x80004000))
     static_start = u32(ai.ARGS+16)
-    static_end = u32(0x80437E5C)
+    static_end = u32(0x80437E28 if vm_mem else 0x80437E5C)
     vector_hole = not any(vectors[0x480:0x500])
     struct.pack_into("<II", vectors, 0x4b4, static_start, (static_end-static_start) & board.MASK32)
+    expected_vector_writes = [(0x800D816A, 0x800044B4, 4, static_start),
+                              (0x800D816E, 0x800044B8, 4, static_end-static_start)]
+    if vm_mem and counts[0x8003D6B8]:
+        for pc, addr, value in mem.LOW_GLO:
+            expected_vector_writes.append((pc, addr, 4, value))
+            if addr == 0x800044C4 and variant == "low globals":
+                value = 0  # Explicit test mutation after the original store.
+            struct.pack_into("<I", vectors, addr-0x80004000, value)
     checks = {
         "reserved_low_globals": vector_hole,
-        "native_static_fields": (static_start, static_end) == (0x85400000, 0x85445000) and vector_writes == [
-            (0x800D816A, 0x800044B4, 4, static_start), (0x800D816E, 0x800044B8, 4, static_end-static_start)],
+        "native_static_fields": (static_start, static_end) == (0x85400000, 0x85445000) and vector_writes == expected_vector_writes,
         "shared_high_vector": uc.mem_read(0xffff0000, ai.PAGE) == vectors,
         "expected_stop": stop == [end],
         "fault_injected_only_as_requested": injected == (not good),
         "irq_masked_from_vm": not interrupt_mask_lost,
-        "no_forbidden_execution": not any(counts[p] for p in FORBIDDEN),
+        "no_forbidden_execution": not any(counts[p] for p in forbidden),
         "only_expected_panic": sum(counts[p] for p in board.PANICS) == int(panic),
         "dgt_and_display_only": writes == list(board.EXPECTED_DISPLAY_WRITES)
                                   + list(board.EXPECTED_DGT_WRITES) + list(board.EXPECTED_DISPLAY_WRITES)*(render or panic),
@@ -476,12 +524,13 @@ def replay(image, manifest, variant="original"):
     }
     if good:
         checks.update(
-            original_path=tuple(sites) == MILESTONES,
+            original_path=tuple(sites) == milestones,
             dgt_read_order=reg_reads == [0x0200A088, 0x0200A02C, 0x0200A088, 0x0200A02C, 0x0200A034]
                           + [0x0208A028]*4 + [0x0200A028] + [0x0208A028]*2 + [0x0200A028] + [0x0208A028]*4,
             banner_delays=len(delays) == 2+render and all(n == 0x1000000 for _, n in delays),
-            six_veneers=all(counts[addr] == counts[ai.VENEERS+i*8] == counts[target] == 1
-                               for i, (addr, _, target, _) in enumerate(ai.SITES)),
+            veneer_counts=all(counts[addr] == counts[ai.VENEERS+i*8] == counts[target] ==
+                              (mb.MAP_COUNT if addr == mb.RETURN else 1)
+                              for i, (addr, _, target, _) in enumerate(probe.SITES)),
             four_contexts=len(restored) == 4 and all(restored.values()),
             original_installer=stores == expected_stores,
             full_copy=uc.mem_read(ai.SHADOW, ai.PAGE) == expected_shadow(original_page),
@@ -493,14 +542,15 @@ def replay(image, manifest, variant="original"):
             clock_samples=not any(queues.values()) and clock_reads == [x for sample in raw for x in (sample, sample)]
                           and counts[dgt.VA+0x700] == 4,
             vm_validation=[u32(dgt.DATA+i) for i in (0,4,0x60,0x64,0x68)] == [6,0,0,8,0x800D8710],
-            stages=stages == list(range(9)),
-            completion=len(commits) == 2 and commits[0][1] and commits[1] == (ai.CODE+0xaac, False, True),
-            screen=all(ai.screen_checks(words).values()),
-            sp_case=words[5] == (0x803e1f80 if variant == "alternate SP" else 0x803e6f40),
-            cpu_case=words[4] == 0x80000000,
-            f_case=bool(words[29] & 64) == (variant != "F0"),
+            stages=(init_stages if vm_mem else stages) == list(range(9)),
+            screen=all(probe.screen_checks(words).values()),
+            sp_case=init_words[5] == (0x803e1f80 if variant == "alternate SP" else 0x803e6f40),
+            cpu_case=init_words[4] == 0x80000000,
+            f_case=bool(init_words[29] & 64) == (variant != "F0"),
             evidence_complete=len(evidence) == 11,
             **evidence)
+        if not vm_mem:
+            checks["completion"] = len(commits) == 2 and commits[0][1] and commits[1] == (ai.CODE+0xaac, False, True)
         if full_trace:
             touched = Counter(a+i-ai.SHADOW for a,n in shadow_writes for i in range(n))
             required = Counter(i for i in range(4096) if not 0x90 <= i < 0xa0)
@@ -512,38 +562,44 @@ def replay(image, manifest, variant="original"):
             checks["exact_shadow_write_counts"] = touched == required
     else:
         checks["no_success_cookie"] = not words[-1] and not any(c[2] for c in commits)
-        checks["screen_rejected"] = not all(ai.screen_checks(words).values())
+        checks["screen_rejected"] = not all(probe.screen_checks(words).values())
         if vm_fail:
             checks["vm_stops_early"] = u32(dgt.DATA+0x60) == 1 and not counts[ai.CODE]
         elif panic:
-            checks["panic_input_check"] = evidence.get("input_panic", False) and not counts[0x800D879A]
+            checks["panic_input_check"] = evidence.get("input_panic", False) and not counts[mb.ENDPOINT if late_panic else 0x800D879A]
             record = dgt.DATA+0x980
-            names = ("PANIC", "PC: 80026D80", "LR: 800C815D", f"CPSR: {u32(record+16):08X}", "FSR: N/A", "FAR: N/A")
+            names = ("PANIC", "PC: 80026D80", f"LR: {panic_lr:08X}", f"CPSR: {u32(record+16):08X}", "FSR: N/A", "FAR: N/A")
             line_offsets = (0xa60, 0xaa0, 0xbe0, 0xae0, 0xb00, 0xb20)
             checks.update(
-                post_vm_panic=struct.unpack("<4I", uc.mem_read(record, 16)) == (1, 4, 0x80026D80, 0x800C815D),
+                post_vm_panic=struct.unpack("<4I", uc.mem_read(record, 16)) == (1, 4, 0x80026D80, panic_lr),
                 panic_messages=all(uc.mem_read(dgt.DATA+off,32) == name.encode().ljust(31)+b"\0"
                                    for off,name in zip(line_offsets,names)),
                 panic_draw=counts[0xffff0678] == 6 and not counts[ai.REPORT] and len(delays) == 4,
                 skip_runtime_fields=counts[0xffff0468] == counts[0xffff0500] == 1 and
                                     not any(0xffff0480 <= pc < 0xffff0500 for pc in counts))
-        else:
+        elif variant in ERRORS:
             checks["exact_error"] = words[0] == ERRORS[variant] and words[1] < 8
+    if vm_mem:
+        checks.update(memory.checks(counts, aliases, words, stages, commits, uc, translate))
     if render:
-        lines = [ai.TITLE] + [(k+":").ljust(10)+f"{v:08X}" for k,v in zip(ai.FIELDS, words)]
+        lines = [probe.TITLE] + [(k+":").ljust(10)+f"{v:08X}" for k,v in zip(probe.FIELDS, words)]
         expected = raster(lines, section(image, 0x80004000))
         checks.update(
             display_delay=delays[-1:] == [(ai.REPORT+0xc0, 0x1000000)],
             lines=counts[0xFFFF01B0] == 32 and counts[0xFFFF01A0] == 31,
-            report_stable=at_report == uc.mem_read(ai.STATE, 124),
+            report_stable=at_report == uc.mem_read(probe.STATE, 124),
             report_pixels=uc.mem_read(FB, len(expected)) == expected,
             paint_bounded=not fb_errors and uc.mem_read(FB+len(expected), len(expected)) == lower_screen)
     result = dict(variant=variant, passed=all(checks.values()), steps=steps, checks=checks,
                   stop=list(map(hex, stop)), distinct_pcs=len(counts), modeled_it_blocks=len(IT_BRANCHES) if full_trace else 0,
                   mmio_reads=len(reg_reads), mmio_writes=len(writes))
+    if vm_mem:
+        result.update(returns=len(memory.mappings), labels=len(memory.labels), aliases=len(aliases),
+                      progress=stages, error_code=words[0], stage=words[1], slot=words[29])
     if not result["passed"]:
         result["diagnostics"] = dict(recent_pcs=list(map(hex,history)), restored=restored,
-                absent=[hex(a) for a in MILESTONES if a not in sites], stage_count=len(stages),
+                absent=[hex(a) for a in milestones if a not in sites],
+                repeated={hex(a):n for a,n in Counter(sites).items() if n>1}, stage_count=len(stages),
                 prefix_write_sites=list(map(hex, sorted({p[0] for p in prefix_writes}))),
                 clean_count=len(clean), copy_count=len(copied), aliases=len(aliases), report_delay_count=len(delays),
                 lines=(counts[0xffff01b0],counts[0xffff01a0]), commits=len(commits))
@@ -553,20 +609,21 @@ def replay(image, manifest, variant="original"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
-    parser.add_argument("--variant", choices=VARIANTS, action="append")
+    parser.add_argument("--vm-mem-bootstrap", action="store_true", help="replay MB1 instead of AI1")
+    parser.add_argument("--variant", choices=MB_VARIANTS, action="append")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     image = args.image.read_bytes()
     manifest = json.loads(args.image.with_suffix(".json").read_text())
     results = []
-    for name in args.variant or VARIANTS:
-        entry = replay(image, manifest, name)
+    for name in args.variant or (MB_VARIANTS if args.vm_mem_bootstrap else VARIANTS):
+        entry = replay(image, manifest, name, vm_mem=args.vm_mem_bootstrap)
         results.append(entry)
         print(name, entry["steps"], "OK" if entry["passed"] else
               [k for k,v in entry["checks"].items() if not v], flush=True)
         if not entry["passed"]:
             print(entry.get("error"), entry.get("recent_pcs"), entry.get("diagnostics"), flush=True)
-    report = dict(image_sha256=ai.sha(image), scope=ai.SCOPE, cases=results,
+    report = dict(image_sha256=ai.sha(image), scope=mb.SCOPE if args.vm_mem_bootstrap else ai.SCOPE, cases=results,
                   checks=sum(len(x["checks"]) for x in results),
                   passed=all(x["passed"] for x in results))
     if args.output:

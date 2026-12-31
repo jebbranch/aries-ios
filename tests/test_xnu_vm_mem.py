@@ -1,0 +1,189 @@
+"""Firmware-free MB1 tests for the layout, linked lists and mapping callbacks."""
+from pathlib import Path
+import struct
+import sys
+import unittest
+
+from capstone import CS_ARCH_ARM, CS_MODE_ARM, CS_MODE_THUMB, Cs
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn import arm_const as arm
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import arm_init as ai
+import audit_xnu_arm_init as audit
+import audit_xnu_vm_mem as host
+import build_kernel_mmu_probe as mm
+import vm_mem_bootstrap as mb
+from test_xnu_exception import clang_path
+
+
+def model_words():
+    words = list(mb.FIXED)
+    words[3], words[4], words[28] = 0x803E6F40, 0x803E6E80, 0x60000193
+    return words
+
+
+class MemoryContractTests(unittest.TestCase):
+    def test_manifest_has_exactly_one_name_and_word_per_slot(self):
+        self.assertEqual(len(mb.FIELDS), 31)
+        self.assertEqual(len(set(mb.FIELDS)), 31)
+        self.assertTrue(all(len(name) <= 9 for name in mb.FIELDS))
+        self.assertEqual((mb.COUNT, mb.STRIDE, mb.COUNT*mb.STRIDE, mb.PPN+mb.COUNT),
+                         (7008, 40, 0x44700, 0x87000))
+        self.assertEqual(mb.ARRAY+mb.STRIDE*mb.COUNT, 0xC005A700)
+        self.assertEqual(mb.PA_START+91*4096, mb.PPN*4096)
+        self.assertEqual(mb.COUNT+0x14A0, 48*256)
+        self.assertEqual((len(mb.LABELS), len(mb.THREAD_READS), len(mb.SITES)), (23, 31, 9))
+        self.assertNotIn(ai.ENDPOINT, {pc for pc, *_ in mb.SITES})
+        self.assertEqual(ai.SITES[:5], mb.SITES[:5])
+
+    def test_entry_requires_prior_phases(self):
+        with self.assertRaisesRegex(ValueError, "MB1"):
+            mm.build(b"", b"", "clang", vm_mem_bootstrap=True)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            audit.replay(b"", {"image_sha256": ""}, vm_mem=True)
+        self.assertEqual(len(set(audit.MB_VARIANTS)), len(audit.MB_VARIANTS))
+        self.assertEqual(set(audit.MB_VARIANTS)-set(host.GOOD)-set(host.BROKEN)-set(audit.ERRORS),
+                         {"vm rejection", "short input", "zero input", host.PANIC})
+
+    def test_screen_rejects_each_wrong_word_and_partial_reports(self):
+        valid = model_words()
+        self.assertTrue(all(mb.screen_checks(valid).values()))
+        for i, name in enumerate(mb.FIELDS):
+            bad = valid.copy()
+            bad[i] ^= 1
+            self.assertFalse(all(mb.screen_checks(bad).values()), name)
+        for bad in (valid[:-1], valid+[0], [False]+valid[1:], [-1]+valid[1:], [2**32]+valid[1:]):
+            with self.assertRaises(ValueError):
+                mb.screen_checks(bad)
+        valid[3], valid[4], valid[28] = 0x803E1F80, 0x803E1EC0, 0x1D3
+        self.assertTrue(all(mb.screen_checks(valid).values()))
+        for bad in (0x803E0FF0, 0x803E2008, 0x803E7010):
+            valid[3:5] = [bad, bad-192]
+            self.assertFalse(all(mb.screen_checks(valid).values()))
+
+    def test_all_preimages_and_odd_halfword_branch_sites(self):
+        code = bytearray(0xE0000)
+        for pc, before, *_ in mb.SITES:
+            code[pc-ai.BASE:pc-ai.BASE+4] = bytes.fromhex(before)
+        patched, edits = ai.patch_hooks(code, mm.thumb_branch_w, mb.SITES)
+        thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
+        self.assertEqual(len(edits), 9)
+        for i, (pc, _, target, _) in enumerate(mb.SITES):
+            ins = next(thumb.disasm(patched[pc-ai.BASE:pc-ai.BASE+4], pc))
+            self.assertEqual((ins.mnemonic, ins.op_str), ("b.w", f"#{ai.VENEERS+i*8:#x}"))
+            self.assertEqual(int(edits[i]["interworking_target_va"], 16), target)
+            bad = code.copy()
+            bad[pc-ai.BASE] ^= 1
+            with self.assertRaisesRegex(ValueError, f"{pc:#x}"):
+                ai.patch_hooks(bad, mm.thumb_branch_w, mb.SITES)
+
+    def test_queue_oracle_visits_every_node_once_in_both_directions(self):
+        for n in (mb.COUNT, mb.FREE):
+            links = host.expected_links(n)
+            for offset in (0, 1):
+                head = mb.QUEUE+offset*8
+                for direction in (0, 1):
+                    current = head
+                    order = range(offset, n, 2)
+                    for i in (reversed(order) if direction == 0 else order):
+                        current = links[current][direction]
+                        self.assertEqual(current, mb.ARRAY+i*40)
+                    self.assertEqual(links[current][direction], head)
+        with self.assertRaises(ValueError):
+            host.expected_links(0)
+
+    def test_independent_queue_oracle_catches_middle_corruption(self):
+        m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        m.mem_map(mb.QUEUE & ~4095, 4096)
+        m.mem_map(mb.ARRAY, 0x45000)
+        desc = bytearray(mb.COUNT*40)
+        for p, (prev, nxt) in host.expected_links(mb.COUNT).items():
+            if p < mb.ARRAY:
+                m.mem_write(p, struct.pack("<II", prev, nxt))
+            else:
+                struct.pack_into("<10I", desc, p-mb.ARRAY, prev, nxt, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF,
+                                 0, 0x30000, 0, 1)
+        m.mem_write(mb.ARRAY, bytes(desc))
+        self.assertEqual(host.queue_checks(m, mb.COUNT), (True, True, True))
+        audit.put(m, mb.ARRAY+4000*40+4, mb.ARRAY)
+        self.assertEqual(host.queue_checks(m, mb.COUNT), (False, True, True))
+        audit.put(m, mb.ARRAY+3999*40+28, 0)
+        self.assertEqual(host.queue_checks(m, mb.COUNT), (False, False, True))
+
+
+class MemoryControllerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        clang = clang_path()
+        if not clang:
+            raise unittest.SkipTest("clang required")
+        cls.pages = mb.assemble_pages(clang)
+        cls.ai_pages = ai.assemble_pages(clang)
+
+    def test_pages_keep_role_boundaries(self):
+        self.assertEqual([len(p) for p in self.pages], [4096]*4)
+        self.assertEqual(self.pages[0], self.ai_pages[0])
+        self.assertEqual(self.pages[1][:0x800], self.ai_pages[1][:0x800])
+        self.assertEqual(self.pages[2][0x100:0x104], bytes.fromhex("feffffea"))
+        self.assertFalse(any(self.pages[2][0x104:0x200]))
+        self.assertEqual(self.pages[3][:32].strip(b" " + bytes(1)).decode(), mb.TITLE)
+        for i, field in enumerate(mb.FIELDS, 1):
+            text = self.pages[3][i*32:i*32+18].decode()
+            self.assertEqual(text, (field+":").ljust(10)+"00000000")
+
+    def test_cp15_is_limited_to_three_table_reads(self):
+        decoder = Cs(CS_ARCH_ARM, CS_MODE_ARM)
+        found = {}
+        for off in range(0x200, 0x1000, 4):
+            ins = next(decoder.disasm(self.pages[2][off:off+4], ai.REPORT+off), None)
+            if ins and ins.mnemonic.startswith(("mcr", "mrc", "mrrc", "mcrr")):
+                self.assertEqual(ins.mnemonic, "mrc")
+                found[ins.address] = ins.op_str
+        self.assertEqual(found, host.EXTRA_CP)
+
+    def mapping_return(self, i, change=None):
+        m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        for base in (ai.REPORT, ai.TREE, 0x803E6000, 0x80456000, 0x80435000, 0x80437000,
+                     mb.PTE, mb.RETURN & ~4095):
+            m.mem_map(base, 4096)
+        m.mem_write(ai.REPORT, self.pages[2])
+        m.reg_write(arm.UC_ARM_REG_CPSR, 0xA80F0193)
+        regs = {5: mb.CURSOR, 6: mb.VM_START+i*4096, 8: 0x80456044, 11: 0x80435FD4}
+        for n, value in regs.items():
+            m.reg_write(getattr(arm, "UC_ARM_REG_R"+str(n)), value)
+        m.reg_write(arm.UC_ARM_REG_SP, 0x803E6E48)
+        m.reg_write(arm.UC_ARM_REG_LR, 0x800CEC97)
+        inputs = {mb.STATE+4: 1, mb.STATE+24: i, mb.CURSOR: mb.PA_START+4096*(i+1),
+                  0x80456044: i, 0x80435FD4: i, mb.PTE+4*i: mb.PA_START+4096*i+0x413}
+        for addr, val in {**inputs, **(change or {})}.items():
+            audit.put(m, addr, val)
+        before = audit.context(m)
+        m.emu_start(mb.MAPPED, ai.REPORT if change or i>=91 else mb.RETURN+4, count=200)
+        state = struct.unpack("<31I", m.mem_read(mb.STATE, 124))
+        if not state[0]:
+            self.assertEqual(m.reg_read(arm.UC_ARM_REG_PC), mb.RETURN+4)
+            regs, sp, lr, cpsr, fp = before
+            regs[0] = i
+            self.assertEqual(audit.context(m), (regs, sp, lr, cpsr | 32, fp))
+        return state
+
+    def test_mapping_return_preserves_context_and_replays_displaced_load(self):
+        for i in range(91):
+            state = self.mapping_return(i)
+            self.assertEqual((state[0], state[1], state[6], state[29]), (0, 1+(i == 90), i+1, 0))
+            if not i:
+                self.assertEqual(state[7], mb.FIXED[7])
+            if i == 90:
+                self.assertEqual(state[8], mb.FIXED[8])
+
+    def test_reject_counter_cursor_and_pte_mismatch_without_stale_success(self):
+        for i, change, err in ((91, {}, 46), (1, {mb.STATE+4: 0}, 46), (0, {0x80456044: 1}, 49),
+                               (45, {mb.CURSOR: 0}, 51), (90, {mb.PTE+360: 0}, 52),
+                               (90, {mb.PTE+364: 1}, 53)):
+            state = self.mapping_return(i, {mb.STATE+120: mb.COOKIE, **change})
+            self.assertEqual((state[0], state[6], state[29], state[30]), (err, i, i+1, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

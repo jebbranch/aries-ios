@@ -816,6 +816,12 @@ console_line4:
         ldr.w   pc, [pc, #0]
         .word   \address
         .endr
+#ifdef XNU_VM_MEM
+        .irp    address, 0x813f83a0, 0x813f8500, 0x813f8640
+        ldr.w   pc, [pc, #0]
+        .word   \address
+        .endr
+#endif
 #elif defined(XNU_BOARD_CLOCK)
         .org    0xE90
         ldr.w   pc, [pc, #0]

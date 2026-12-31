@@ -16,7 +16,11 @@ ai_clear:
         subs    r1, r1, #1
         bne     ai_clear
         load32  r6, 0x813f9000
+#ifdef XNU_VM_MEM
+        load32  r7, 0x813fb400
+#else
         load32  r7, 0x813fb200
+#endif
         load32  r8, 0x90008730
         load32  r9, 0x813fb300
         mov     r10, #0

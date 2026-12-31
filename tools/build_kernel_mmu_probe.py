@@ -464,10 +464,17 @@ def build(
     printf_entry_diagnostics: bool = False,
     printf_sctlr_diagnostics: bool = False,
     fiq_self_test: bool = False, arm_init_seed: bytes | None = None,
+    vm_mem_bootstrap: bool = False,
 ) -> tuple[bytes, dict]:
     arm_init = arm_init_seed is not None
+    if vm_mem_bootstrap and not arm_init:
+        raise ValueError("MB1 requires the private arm_init input")
     if arm_init:
         import arm_init as ai
+        if vm_mem_bootstrap:
+            import vm_mem_bootstrap as probe
+        else:
+            probe = ai
         if not (console and exception_report and vm_bootstrap and dgt_clock_provider and screen):
             raise ValueError("AI1 requires the console, exception report, DGT, VM and screen profile")
         if any((board_clock, printf_log, panic_log, fiq_self_test, generic_timer_probe,
@@ -610,7 +617,7 @@ def build(
         patches = (*patches, *extra_patches)
     ai_manifest = None
     if arm_init:
-        payload, edits, ai_manifest = ai.integrate(payload, arm_init_seed, clang, thumb_branch_w)
+        payload, edits, ai_manifest = ai.integrate(payload, arm_init_seed, clang, thumb_branch_w, probe=probe)
         patches = (*patches, *edits)
     board_manifest = log_manifest = panic_log_manifest = printf_log_manifest = None
     if printf_log:
@@ -725,9 +732,9 @@ def build(
             "success_scope": "intermediate STATE=8; six ROX and two RW/XN PTEs checked before the active literal printf controller; no later arm_init continuation",
         })
     if arm_init:
-        clock_manifest.update(marker=ai.MARKER)
-        vm_manifest.update(marker=ai.MARKER, endpoint="0x800d8710 intermediate check and resume",
-                           scope=ai.SCOPE, continues_after_vm_checks=True,
+        clock_manifest.update(marker=probe.MARKER)
+        vm_manifest.update(marker=probe.MARKER, endpoint="0x800d8710 intermediate check and resume",
+                           scope=probe.SCOPE, continues_after_vm_checks=True,
                            preserved_rox_va=ai_manifest["rox_va"], preserved_rox_pa=["0x853f4000", "0x853fa000"],
                            reserved_rwnx_va=ai_manifest["data_rwnx_va"])
     kernel_end = PHYS_BASE + PAGE + len(payload)
@@ -807,6 +814,8 @@ def build(
                 definitions["XNU_BOARD_CLOCK"] = 1
             if arm_init:
                 definitions.update(XNU_ARM_INIT=1, ARM_INIT_SEED_SOURCE=KERNEL_LOAD+source_offset+ai.SEED-ai.BASE)
+                if vm_mem_bootstrap:
+                    definitions["XNU_VM_MEM"] = 1
         screen_lines = [
             "ARIES XNU 10", "MMU ACTIVE", "ARM_INIT 800D6151", "ARM_INIT ENTERED",
         ]
@@ -875,8 +884,8 @@ def build(
                 "state in one concentrated report before later platform/timer initialization"
             )
         if arm_init:
-            screen_lines = [ai.TITLE, *ai.FIELDS]
-            screen_meaning = ai.SCOPE
+            screen_lines = [probe.TITLE, *probe.FIELDS]
+            screen_meaning = probe.SCOPE
         if board_clock:
             screen_lines = ["Original-formatter screen transcript, then a concentrated CPU0 IRQ report"]
             screen_meaning = (
@@ -968,7 +977,7 @@ def build(
         if any(header[608:1632]):
             raise ValueError("XNU console requires the pinned short stock cmdline")
         original_cmdline = header[64:576].split(b"\0", 1)[0]
-        input_marker = ai.MARKER if arm_init else console_input_marker(
+        input_marker = probe.MARKER if arm_init else console_input_marker(
             arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
             exception_registers,
             generic_timer_probe,
@@ -989,7 +998,7 @@ def build(
     header[576:608] = boot.image_id([kernel, ramdisk, b""])
     image = bytes(header) + kernel + bytes(boot.align(len(kernel)) - len(kernel)) + stock[rstart:]
     inspected = boot.inspect(image)
-    input_marker = ai.MARKER if arm_init else console_input_marker(
+    input_marker = probe.MARKER if arm_init else console_input_marker(
         arm_init_progress, arm_init_cpu_state, exception_report, exception_self_test,
         exception_registers,
         generic_timer_probe,
@@ -1012,7 +1021,7 @@ def build(
         "image_sha256": hashlib.sha256(image).hexdigest(),
         "stock_image_sha256": STOCK_SHA256,
         "source_kernelcache_sha256": EXPECTED_SOURCE_SHA256,
-        "checkpoint": ai.CHECKPOINT if arm_init else "after SCTLR.M/C enable and ISB at VM 0x800074b0",
+        "checkpoint": probe.CHECKPOINT if arm_init else "after SCTLR.M/C enable and ISB at VM 0x800074b0",
         "patches": [patch_report(item) for item in patches],
         "ios_entry_pa": hex(PHYS_BASE + 0x7084),
         "ios_kernel_source_pa": hex(KERNEL_LOAD + source_offset),
