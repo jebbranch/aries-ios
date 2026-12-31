@@ -695,3 +695,15 @@ installed Android、rf1 回归输入和 SL1 候选。原始 boot 分区、ABOOT 
 265 项单测、28 项产物检查、21 组联合重放（627 项检查）和 693 个不同 PC 首次出现时的合成捕获均通过。
 嵌套拒绝在关闭 gate 前撤销 COMMIT 的写入已按精确地址单列，镜像未改。原厂和候选均未发送。
 [上机前判据](aries-xnu-screen-sink.md#冻结画面)区分 RETURN、采样通过和后端通过。累计仍约 63 次。
+
+## SL1 同轮原厂 RAM 正对照通过
+
+判据提交 6dd2d64。初始 Android boot ID 为 3e5cb9a1-5ee4-4209-898e-25280ac39156，
+设备 aries / msm8960 / MI 2S，transport、ro.serialno、boot 和 cmdline 硬件序列号均为 433a63de。
+通过 tools/fastboot-aries-getvar.sh product 核得 MSM8960 后，仅执行一次
+`fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff，Sending 0.214 秒、
+Booting 0.015 秒，均 OKAY。累计约 64 次 RAM boot。
+首个只读等待窗口已看到新 boot ID d9d50e16-a47b-428f-bda5-18d3ea63680d，尚无完成值。
+随后只读复核同一 boot ID 的 sys.boot_completed=1，完整 cmdline、身份、内核 3.4.113-perf-gd0a163f
+与初始相同。未重发，绑定候选 1d9f7d0504f16ef775139e80f45ecc94a4f0fe78bbde22655703576270091651。
