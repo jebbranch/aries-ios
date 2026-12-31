@@ -122,8 +122,11 @@ def queue_checks(m, n, colors=2):
 
 
 class Trace:
-    def __init__(self, variant):
+    def __init__(self, variant, *, diagnostic=None):
         self.name = variant
+        self.diagnostic = diagnostic
+        self.link_compare = diagnostic.LINK_COMPARE if diagnostic else LINK_COMPARE
+        self.points = POINTS | set(self.link_compare)
         self.labels, self.returns, self.allocations, self.results = [], [], [], []
         self.calls, self.mappings, self.restored = [], [], []
         self.random_callers, self.observed = [], {}
@@ -135,10 +138,13 @@ class Trace:
         self.display_invalid = False
         self.pending = None
         self.cache_reads, self.cache_snapshot, self.link_failure = [], None, None
+        self.diagnostic_stores, self.diagnostic_reads = [], []
 
     def write(self, pc, va, size, value):
-        if mb.STATE <= va < mb.STATE + 124:
+        if mb.STATE <= va < mb.STATE + (164 if self.diagnostic else 124):
             self.state_stores.append((pc, va-mb.STATE, size))
+        if self.diagnostic and mb.STATE+124 <= va < mb.STATE+164:
+            self.diagnostic_stores.append((pc, va-mb.STATE, size, value))
         if va == mb.CURSOR:
             self.cursor_writes.append((pc, size, value))
         if mb.PTE <= va < mb.PTE+92*4:
@@ -146,10 +152,14 @@ class Trace:
         if pc in (0x8003D820, 0x8003D874, 0x8003D878):
             self.release_writes[(pc, va, size)] += 1
 
+    def read(self, pc, va, size):
+        if ai.REPORT+0x104 <= pc < mb.ENTER:
+            self.diagnostic_reads.append((pc, va, size))
+
     def on_pc(self, m, pc, reg, word, put, translate, context):
         name = self.name
-        if pc in LINK_COMPARE and reg("r0") != reg("r2") and self.link_failure is None:
-            self.link_failure = dict(pc=hex(pc), address=hex(reg("r5")+LINK_COMPARE[pc]),
+        if pc in self.link_compare and reg("r0") != reg("r2") and self.link_failure is None:
+            self.link_failure = dict(pc=hex(pc), address=hex(reg("r5")+self.link_compare[pc]),
                                      actual=hex(reg("r0")), expected=hex(reg("r2")), slot=reg("r3"))
         if pc == 0x800C7EC6:
             self.random_callers.append(reg("lr"))
@@ -242,6 +252,41 @@ class Trace:
         self.display_invalid = translate(0x0510000C) is None
         return True
 
+    def diagnostic_checks(self, counts, words, stages):
+        """Compare MB2 records to independent live observations and exact writes."""
+        if not self.diagnostic:
+            raise ValueError("MB2 diagnostic observations require the MB2 contract")
+        sampled = 3 in stages
+        failure = self.link_failure
+        expected = [0] * 10
+        stores = [(mb.ENTER+0x14, off, 4, 0) for off in range(124, 164, 4)] if counts[mb.ENTER] else []
+        reads = []
+        if sampled:
+            source = self.cache_snapshot or {}
+            expected[:4] = [source.get("geometry"), source.get("mask"), source.get("refill"),
+                            self.diagnostic.SNAPSHOT_COOKIE]
+            stores += [(pc, off, 4, val) for pc, off, val in zip(
+                (ai.REPORT+0x11C, ai.REPORT+0x12C, ai.REPORT+0x13C, ai.REPORT+0x14C),
+                (0x7C, 0x80, 0x84, 0x88), expected[:4])]
+            reads = [(ai.REPORT+0x118, GEOMETRY, 4), (ai.REPORT+0x128, COLOR_MASK, 4),
+                     (ai.REPORT+0x138, REFILL, 4)]
+        if failure is not None:
+            expected[4:8] = [int(failure[k], 16) for k in ("pc", "address", "actual", "expected")]
+            expected[8:] = [failure["slot"], self.diagnostic.FAILURE_COOKIE]
+            stores += [(pc, off, 4, val) for pc, off, val in zip(
+                (ai.REPORT+0x178, ai.REPORT+0x17C, ai.REPORT+0x180, ai.REPORT+0x184,
+                 ai.REPORT+0x188, ai.REPORT+0x198), range(0x8C, 0xA4, 4), expected[4:])]
+        checks = dict(
+            diagnostic_words_match_live=tuple(words[31:]) == tuple(expected),
+            diagnostic_exact_write_sequence=self.diagnostic_stores == stores,
+            diagnostic_only_three_original_global_reads=self.diagnostic_reads == reads,
+            diagnostic_failure_stays_rejected=(words[0] in (79, 80) and words[30] == 0
+                and words[29] == failure["slot"] and not counts[mb.ENDPOINT+4]
+                and (words[1] != 3 or not counts[mb.PAGES+4])) if failure else not any(words[35:]))
+        if failure is not None:
+            checks["diagnostic_capture_contract"] = all(self.diagnostic.diagnostic_checks(words).values())
+        return checks
+
     def checks(self, counts, aliases, words, stages, commits, translate):
         if self.name in CACHE_CASES:
             raw, colors, error = CACHE_CASES[self.name]
@@ -259,7 +304,7 @@ class Trace:
                 mappings_and_ptes=len(self.mappings) == words[6] == words[25] == mb.MAP_COUNT
                                   and self.observed.get("initial_PTEs", False),
                 exact_error_stage_slot=(words[0], words[1], words[29], words[30]) == (error, 3, 1, 0),
-                exact_comparison=self.link_failure == dict(pc=hex(0x813F8E00 if offset == 0 else 0x813F8E1C),
+                exact_comparison=self.link_failure == dict(pc=hex(next(pc for pc, off in self.link_compare.items() if off == offset)),
                     address=hex(mb.ARRAY+offset), actual=hex(actual), expected=hex(expected), slot=1),
                 no_continuation=counts[mb.PAGES] == 1 and not counts[mb.ENDPOINT]
                                 and not counts[mb.PAGES+4] and stages == [0, 1, 2, 3])
@@ -283,7 +328,7 @@ class Trace:
         extra = [(v, p) for v, p in aliases if v >= 0xC005B000]
         supplied = {addr for addr in mb.THREAD_READS if counts[addr]}
         checks = dict(
-            visible_regions=(self.display_pages == set(range(0x90000000, 0x90000000+640*2160, 4096))
+            visible_regions=(self.display_pages == set(range(0x90000000, 0x90000000+(832 if self.diagnostic else 640)*2160, 4096))
                              if self.name in RENDER else not self.display_pages),
             random_call_sites=tuple(self.random_callers) == RANDOM_CALLERS,
             all_23_native_labels=self.labels == [(pc, addr) for pc, addr, _ in mb.LABELS]
@@ -300,9 +345,10 @@ class Trace:
                            and all(translate(v) == p for v, p in aliases),
             mrc_allowlist=supplied == set(mb.THREAD_READS) and all(counts[p] == 3 for p in EXTRA_CP),
             offset_input=self.offset_input == (self.name in OFFSETS),
-            reports_only_in_state=all(size == 4 and off % 4 == 0 and mb.ENTER <= pc < ai.TEMPLATES
+            reports_only_in_state=all(size == 4 and off % 4 == 0 and
+                                     (ai.REPORT+0x104 if self.diagnostic else mb.ENTER) <= pc < ai.TEMPLATES
                                         for pc, off, size in self.state_stores)
-                                  and {off for _, off, _ in self.state_stores} == set(range(0, 124, 4)),
+                                  and {off for _, off, _ in self.state_stores} == set(range(0, 164 if self.diagnostic else 124, 4)),
             progress=stages == list(range(7)),
             completion=commits == [(mb.ENTER+0x14, True, False), (ai.REPORT+0x924, False, True)],
             all_observations=len(self.observed) == 17,

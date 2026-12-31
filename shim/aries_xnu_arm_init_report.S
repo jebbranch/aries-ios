@@ -9,7 +9,11 @@
 
 ai_draw:
         load32  r0, 0x90000000
+#ifdef XNU_VM_MEM_DIAG
+        load32  r1, 2160 * 832 / 4
+#else
         load32  r1, 2160 * 640 / 4
+#endif
         mov     r2, #0
 ai_clear:
         str     r2, [r0], #4
@@ -45,7 +49,11 @@ ai_emit:
         load32  r0, 2160 * 19
         add     r8, r8, r0
         add     r10, r10, #1
+#ifdef XNU_VM_MEM_DIAG
+        cmp     r10, #42
+#else
         cmp     r10, #32
+#endif
         blo     ai_line
         dsb     sy
         load32  r12, 0x0510000c

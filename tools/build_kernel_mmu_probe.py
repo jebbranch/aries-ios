@@ -464,14 +464,17 @@ def build(
     printf_entry_diagnostics: bool = False,
     printf_sctlr_diagnostics: bool = False,
     fiq_self_test: bool = False, arm_init_seed: bytes | None = None,
-    vm_mem_bootstrap: bool = False,
+    vm_mem_bootstrap: bool = False, vm_mem_diag: bool = False,
 ) -> tuple[bytes, dict]:
+    vm_mem_bootstrap = vm_mem_bootstrap or vm_mem_diag
     arm_init = arm_init_seed is not None
     if vm_mem_bootstrap and not arm_init:
         raise ValueError("MB1 requires the private arm_init input")
     if arm_init:
         import arm_init as ai
-        if vm_mem_bootstrap:
+        if vm_mem_diag:
+            import vm_mem_diagnostic as probe
+        elif vm_mem_bootstrap:
             import vm_mem_bootstrap as probe
         else:
             probe = ai

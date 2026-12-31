@@ -24,12 +24,24 @@
         .word   \address
         .endm
         .macro reject error
+#ifdef XNU_VM_MEM_DIAG
+        .if \error == 79
+        bne     mb_prev_failure
+        nop                             @ Keep both original comparison PCs.
+        .elseif \error == 80
+        bne     mb_next_failure
+        nop
+        .else
+#endif
         movne   r0, #\error
         .if (\error == 67) || (\error == 68) || (\error == 70) || (\error == 83)
         bne     mb_no_display
         .else
         bne     mb_fail
         .endif
+#ifdef XNU_VM_MEM_DIAG
+        .endif
+#endif
         .endm
         .macro require reg, value, error
         load32  r12, \value
@@ -65,13 +77,58 @@
 .Lret\@:
         .endm
 
+#ifdef XNU_VM_MEM_DIAG
+        @ MB2 owns only the previously empty gap after the renderer stop.
+        @ Inputs are the original globals, not new CP15 observations.
+        .org 0x110
+mb_geometry:
+        read    r0, 0x804351ac
+        str     r0, [r4, #0x7c]
+        read    r0, 0x80436098
+        str     r0, [r4, #0x80]
+        read    r0, 0x804351b0
+        str     r0, [r4, #0x84]
+        dsb     sy
+        load32  r0, 0x32504d53
+        str     r0, [r4, #0x88]
+        bx      lr
+
+mb_prev_failure:
+        @ Tests pin these literal PCs to the actual CMP instructions.
+        load32  r1, 0x813f8e00
+        mov     r12, r5
+        mov     lr, #79
+        b       mb_link_failure
+mb_next_failure:
+        load32  r1, 0x813f8e1c
+        add     r12, r5, #4
+        mov     lr, #80
+mb_link_failure:
+        @ R0/R2 still hold the exact operands of the failed CMP. Never
+        @ dereference either operand, nor reread the descriptor here.
+        str     r1, [r4, #0x8c]
+        str     r12, [r4, #0x90]
+        str     r0, [r4, #0x94]
+        str     r2, [r4, #0x98]
+        str     r3, [r4, #0x9c]
+        dsb     sy
+        load32  r12, 0x32444d56
+        str     r12, [r4, #0xa0]
+        mov     r0, lr
+        b       mb_fail
+#endif
+
         .org 0x200
 mb_enter:
         @ AI checked R0=5A20, LR, both saved frames, input clearing,
         @ protector, CPU and scale. Its saved frame remains on the stack.
         load32  r4, STATE
         mov     r0, #0
+#ifdef XNU_VM_MEM_DIAG
+        mov     r1, #41
+#else
         mov     r1, #31
+#endif
         mov     r2, r4
 1:      str     r0, [r2], #4
         subs    r1, r1, #1
@@ -174,6 +231,9 @@ mb_queued:
         record  0x80456044, 0x14a0, 0x40, 56
         check   VM + 0x0c, 0x14a0, 56
         stage   3
+#ifdef XNU_VM_MEM_DIAG
+        call    mb_geometry
+#endif
         mov     r10, #0
         call    mb_snapshot
         str     r3, [r4, #0x44]

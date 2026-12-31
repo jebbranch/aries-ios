@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build one private AI1 or MB1 RAM carrier, or reproduce it locally with its own input."""
+"""Build one private AI1, MB1 or MB2 RAM carrier, or reproduce its own input."""
 import argparse
 import json
 import os
@@ -13,6 +13,7 @@ from unicorn import arm_const as a
 import aries_bootimg as boot
 import arm_init as ai
 import vm_mem_bootstrap as mb
+import vm_mem_diagnostic as md
 import build_kernel_mmu_probe as mm
 from build_kernel_display_probe import Scanout
 from flatten_iphone_kernelcache import flatten
@@ -30,9 +31,10 @@ def section(image, va, size=4096):
     return image[off:off+size]
 
 
-def build(stock, macho, screen, seed, clang="clang", *, vm_mem=False):
+def build(stock, macho, screen, seed, clang="clang", *, vm_mem=False, vm_mem_diag=False):
     return mm.build(stock, macho, clang, screen, console=True, exception_report=True,
-                    dgt_clock_provider=True, vm_bootstrap=True, arm_init_seed=seed, vm_mem_bootstrap=vm_mem)
+                    dgt_clock_provider=True, vm_bootstrap=True, arm_init_seed=seed,
+                    vm_mem_bootstrap=vm_mem or vm_mem_diag, vm_mem_diag=vm_mem_diag)
 
 
 def relocation(image, info):
@@ -53,13 +55,14 @@ def relocation(image, info):
     }
 
 
-def verify(stock, macho, screen, image, manifest, clang="clang", *, vm_mem=False):
-    probe = mb if vm_mem else ai
+def verify(stock, macho, screen, image, manifest, clang="clang", *, vm_mem=False, vm_mem_diag=False):
+    vm_mem = vm_mem or vm_mem_diag
+    probe = md if vm_mem_diag else mb if vm_mem else ai
     original, info = boot.inspect(stock), boot.inspect(image)
     seed = section(image, ai.SEED, 64)
     if len(image) != 27887616 or ai.sha(stock) != mm.STOCK_SHA256:
         raise ValueError("unexpected carrier extent or stock image")
-    rebuilt, metadata = build(stock, macho, screen, seed, clang, vm_mem=vm_mem)
+    rebuilt, metadata = build(stock, macho, screen, seed, clang, vm_mem=vm_mem, vm_mem_diag=vm_mem_diag)
     flat, _ = flatten(macho, EXPECTED_SOURCE_SHA256)
     vect = section(image, 0x80004000)
     pre = section(image, 0x80000000)
@@ -140,8 +143,9 @@ def verify(stock, macho, screen, image, manifest, clang="clang", *, vm_mem=False
                                     for pc, reg in mb.THREAD_READS.items()),
             bounds=manifest["checkpoint"] == mb.CHECKPOINT and manifest["console"]["arm_init"]["state_va"]
                    == hex(mb.STATE) and not any(section(image, ai.STATE, ai.END-ai.STATE)),
-            report_is_private=section(image, ai.TEMPLATES) == ai.template_page(mb.TITLE, mb.FIELDS)
-                              and len(mb.FIELDS) == len(mb.FIXED) == 31)
+            report_is_private=section(image, ai.TEMPLATES) ==
+                              (md.template_page() if vm_mem_diag else ai.template_page(mb.TITLE, mb.FIELDS))
+                              and len(probe.FIELDS) == len(probe.FIXED) == (41 if vm_mem_diag else 31))
     if checks["identical_rebuild"]:
         checks.update(relocation(image, info))
     return dict(passed=all(checks.values()), checks=checks, image_sha256=ai.sha(image))
@@ -153,7 +157,9 @@ def main():
     p.add_argument("macho", type=Path)
     p.add_argument("--screen-profile", type=Path, required=True)
     p.add_argument("--clang", default="clang")
-    p.add_argument("--vm-mem-bootstrap", action="store_true", help="build or verify MB1 instead of AI1")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--vm-mem-bootstrap", action="store_true", help="build or verify MB1 instead of AI1")
+    mode.add_argument("--vm-mem-diagnostic", action="store_true", help="build or verify MB2 link diagnostics")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("-o", "--output", type=Path, help="new private image under out/")
     group.add_argument("--verify", type=Path, help="check only, no new image or random input")
@@ -169,10 +175,12 @@ def main():
             p.error("choose a fresh .img in out/")
         if any(path.exists() for path in (image_path, meta_path, check_path)):
             p.error("refusing to reuse or overwrite an existing round")
-        image, manifest = build(stock, macho, screen, os.urandom(64), args.clang, vm_mem=args.vm_mem_bootstrap)
+        image, manifest = build(stock, macho, screen, os.urandom(64), args.clang,
+                                vm_mem=args.vm_mem_bootstrap, vm_mem_diag=args.vm_mem_diagnostic)
     else:
         image, manifest = image_path.read_bytes(), json.loads(meta_path.read_text())
-    report = verify(stock, macho, screen, image, manifest, args.clang, vm_mem=args.vm_mem_bootstrap)
+    report = verify(stock, macho, screen, image, manifest, args.clang,
+                    vm_mem=args.vm_mem_bootstrap, vm_mem_diag=args.vm_mem_diagnostic)
     if not report["passed"]:
         raise ValueError([k for k, ok in report["checks"].items() if not ok])
     if args.output:

@@ -73,6 +73,7 @@
 - [docs/aries-xnu-vm-bootstrap.md](docs/aries-xnu-vm-bootstrap.md) — 原参数解析、早期 VM 初始化与双页 ROX 保留候选
 - [docs/aries-xnu-arm-init.md](docs/aries-xnu-arm-init.md) — AI1 的 CPU0 启动调用链、32 行真机判据与后续 VM 主机探索
 - [docs/aries-xnu-vm-mem-bootstrap.md](docs/aries-xnu-vm-mem-bootstrap.md) — MB1 通用 VM 的页表、物理页和空闲队列检查
+- [docs/aries-xnu-vm-mem-diagnostic.md](docs/aries-xnu-vm-mem-diagnostic.md) — MB2 保留原比较并保存失败操作数与分桶参数
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-xnu-board-clock-irq3.md](docs/aries-xnu-board-clock-irq3.md) — 第四SGI priority写前原值及已有状态快照，保留原guard
