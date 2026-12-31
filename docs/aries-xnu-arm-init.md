@@ -114,3 +114,102 @@ RAM 镜像，不能保证 ABOOT 或主机缓存不存在其他副本。
 在 DGT 前刷新。原 90 字节复制的 80008FD0 循环与 80008FE0 最后 32 字节写入在 +70..7F
 重叠，两次内容相同。终止报告只能改画面上半屏，比较下半屏须用报告开始时的快照，
 因最后 4 KiB 已归 DGT 和 VM 使用。保留精确写次数、地址与整页内容检查。
+
+## 修正版离线验收
+
+基线 2e126f3。只有 AI1 模式在 +468 无条件转到 +500，+480..4FF 保留给原低层全局字段。
+装配、合并、产物重建和运行时共享页分别核对，保留 14G61 的两条原 STR。
+修正版镜像 `out/boot-probe/aries-xnu-init-ai1.img`，27,887,616 字节，SHA-256 为
+`10a5dac264c6e296f1de41658a3bd2c09899742b2ea0ef07632aab8cbc9b0177`。
+原厂 `installed-android-boot.img` SHA-256 为
+`fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff`。
+两者均为 v0，页长 2048，kernel / ramdisk / tags 为 80208000 / 82200000 / 80200100。
+23 项产物核验包含同输入完整复建、原 kernel/ramdisk 及填充、原参数和新增的
+`aries.xnu_init=ai1`、搬运与清零。原始例外路径不打印通用寄存器。只在本地运行以下检查。
+
+```bash
+python3 tools/build_arm_init_probe.py out/boot-probe/installed-android-boot.img \
+  firmware/extracted/kernelcache.iphone5.macho --screen-profile out/display-research/aboot-command-profile.json \
+  --verify out/boot-probe/aries-xnu-init-ai1.img
+python3 tools/audit_xnu_arm_init.py out/boot-probe/aries-xnu-init-ai1.img
+```
+
+正式镜像 20 组联合重放共 509 项通过。每组从原 Thumb 800D6151 开始，使用同一实例的
+启动参数、物理和线性别名、高向量、页表及终止结果。主组保留 IT 指令，
+3,292,246 个模型执行步骤到 813F8100，核验 32 行完整像素及绘制前后的下半屏。
+F0 组在 800D8710 注入 F=0，亦完成终止画面。另有不同入口栈、原始计数回绕两组。
+单独的全写跟踪组只在模拟器中用 7 处条件分支等价展开 IT，核对副本各字节的写入次数。
+所有正常组都要求原 800D8714、800D873A、800D8786、800D879C、800DBA0C，
+以及 8003CD14 的顺序、4 处上下文恢复、6 处安装、8 个 PTE、两次 lowGlo 写入、
+原 16 次复制和清零、计时单位、保护字关系、两层调用帧与规模值全部符合。
+原低页副本和 CPUData 的 clean 共 75 次。仅允许入口显示、DGT 的五次写及实际绘图组的终止刷新。
+不放行 GIC、原 CNTV、c15、decrementer 调用或正常日志路径。
+
+15 组负向包括 VM 前置失败、CPU1、树指针、空输入、短输入、全零输入、错误物理地址、
+副本保留字、callback、清零遗漏、保护字不匹配、两个 LR、内存规模、终点字符串指针。
+成功提交字均缺席。短输入与全零输入在通过早期检查后改变，原 800C8158 进入 PANIC，
+实参长度分别为 60 和 0，PC=80026D80、LR=800C815D，实际执行六行绘图到 FFFF0644。
+另有独立模型把原 lowGlo 写入叠到只读向量，逐像素检查两种 UDF、两种 abort、两种 panic。
+这能验证诊断路径在上述访问后仍能执行，无法保证真机发生任何故障都能报告。
+
+主机使用合成 CP14/CP15、MIDR、MPIDR、计时样本、初始栈和装载后环境，按运行时表字节
+模拟地址查询。硬件 cache、权限、异常投递、计时频率与屏幕刷新均需独立验证。
+系统寄存器指令在主机中采用等长占位和语义模型。固定显示等待仅执行最后一次递减及分支。
+原始启动输入、保护字和镜像内容均不列入报告。
+
+## 上机前冻结判据
+
+同轮仅允许各一次原厂与候选 RAM 启动。原厂须先核实全新 boot ID、硬件身份、
+原完整 cmdline、Linux 3.4.113-perf-gd0a163f、sys.boot_completed=1，再发上述修正版。
+按键恢复路径为长按电源，必要时音量下加电源进 fastboot、音量上加电源进 recovery，
+最后才考虑移除电池。两次操作均显式绑定目标，先核 fastboot product 为 MSM8960。
+不提权、不写分区。只有同轮照片能用于 AI1 的功能判读。
+
+屏幕顶部应有下面 32 行。全部数字用十六进制。MPIDR、ARM SP、KERN SP、CPSR
+四行的示例值只用于展示格式，按下方关系核对。其余字段与标题要求逐项相符。
+
+```text
+AI1 ARM INIT REPORT
+ERROR:    00000000
+STAGE:    00000008
+VM1:      00000000
+VMSTATE:  00000008
+MPIDR:    80000000
+ARM SP:   803E6F40
+LOW PAGE: 813FA000
+BOOT PA:  843D5C98
+CPUS PA:  843E9000
+RESET:    84007000
+CHECKED:  00001000
+CLOCK:    813F4700
+GETDEC:   813F6000
+SETDEC:   813F6100
+ADT:      813FB000
+INPUT:    00000040
+CLEARED:  00000040
+READS:    00000004
+GUARD:    00000001
+ARM LR:   800D87A1
+MACH LR:  800DBA11
+KERN SP:  803E6E80
+MEM:      03000000
+SCALE A:  00000205
+SCALE B:  0000B440
+SCALE C:  00000EC8
+HALF:     00005A20
+LABEL:    80392F7A
+LAST LR:  8003CC8F
+CPSR:     60000193
+COMMIT:   3149414B
+```
+
+- MPIDR 低八位为零。ARM SP 位于闭区间 803E1000..803E7000 且 16 字节对齐。
+  KERN SP 等于 ARM SP 减 C0。CPSR 与 000003BF 按位与后等于 00000193，F 位不限。
+- ERROR 非零、STAGE 未到 8、缺少任意行、字段或关系不符均不通过。ERROR 的十六进制
+  01..09 属 VM 后入口前提，0A..0D 属低页适配，0E..1B 属时钟及低页复核，
+  1E..28 属终点及帧关系，29 为 timer 失败入口。保留原数值和画面，不据未采样的零字段定因。
+- 若只见 VM、DGT、六行 PANIC/UDF/ABORT、早期横幅、FASTBOOT、黑屏或 Android，记录所见，
+  均不验收 AI1。下半屏旧图案没有判定作用。ABOOT 接受、输入标记或 ADB 消失无法证明成功。
+- 全部通过才认定受限 CPU0 路径越过原 arm_init 尾段，沿 machine_startup 进入
+  kernel_bootstrap 前段，达到 8003CD14。该点尚未执行紧随的标签调用与 VM 内存启动。
+  不证明完整平台初始化、硬件中断、SMP、休眠、调度、驱动或用户态。拍屏后另核手动恢复。

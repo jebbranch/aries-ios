@@ -168,7 +168,18 @@ class ExceptionEmulationTests(unittest.TestCase):
         self.assertEqual(result[:0x2A2000], reference[:0x2A2000])
         self.assertEqual(result[0x2A3000:], reference[0x2A3000:])
 
+    def test_arm_init_reporter_survives_native_low_globals_after_vm(self):
+        page = bytearray(probe.assemble(clang_path(), {"XNU_DGT_PROVIDER": 1, "XNU_ARM_INIT": 1},
+                                       probe.EXCEPTION_SOURCE, section=b".text.aries_xnu_exception"))
+        self.assertEqual(page[0x480:0x500], bytes(0x80))
+        struct.pack_into("<II", page, 0x4b4, 0x85400000, 0x45000)
+        self.page = bytes(page)
+        self.check_capture_paths()
+
     def test_all_capture_paths_render_exact_values_with_readonly_vectors(self):
+        self.check_capture_paths()
+
+    def check_capture_paths(self):
         cases = [(1, 0x800001D3, 0x84000564, 0, 0),
                  (1, 0xA00001F3, 0x8123456A, 0, 0),
                  (2, 0x600001D3, 0x8123456B, 0xA1B2C3D4, 0x89ABCDEF),

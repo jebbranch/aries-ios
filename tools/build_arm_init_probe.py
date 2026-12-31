@@ -106,6 +106,9 @@ def verify(stock, macho, screen, image, manifest, clang="clang"):
         "active_vector_stops": all(struct.unpack_from("<I", vect, slot)[0] ==
                                    a32_branch(0xffff0000+slot, 0xffff01c0) for slot in (0x18, 0x1c))
                                and vect[0x1c0:0x1c8] == bytes.fromhex("c0010cf1feffffea"),
+        "native_low_globals_reserved": not any(vect[0x480:0x500])
+                                      and struct.unpack_from("<I", vect, 0x468)[0] ==
+                                      a32_branch(0xffff0468, 0xffff0500),
         "original_labels": all(section(image, addr, len(s)) == s for addr, s in (
             (0x803CFAA9, b"/chosen\0"), (0x803CF81B, b"random-seed\0"),
             (0x80392F7A, b"vm_mem_bootstrap\0"))),

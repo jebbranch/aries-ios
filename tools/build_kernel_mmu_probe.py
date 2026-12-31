@@ -277,6 +277,8 @@ def patch_flat(
         vector_slots = XNU_VECTOR_SLOTS + (((0x18, bytes.fromhex("60f08fe2"), "irq"),)
                                          if board_clock else ())
         if arm_init:
+            if any(exception_page[0x480:0x500]):
+                raise ValueError("AI1 reporter overlaps the native lowGlo fields")
             vector_slots += ((0x18, bytes.fromhex("60f08fe2"), "irq"),
                              (0x1C, bytes.fromhex("6cf08fe2"), "fiq"))
         if fiq_self_test:

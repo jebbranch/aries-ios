@@ -28,6 +28,7 @@ CPU = 0x803EA000
 FB = 0x90000000
 PITCH = 2160
 STOP = ai.REPORT + 0x100
+PANIC_STOP = 0xFFFF0644
 GUARD = 0x80456000
 ENTROPY = 0x803EA91C
 VARIANTS = ("original", "write trace", "F0", "alternate SP", "raw wrap",
@@ -116,6 +117,7 @@ def replay(image, manifest, variant="original"):
         raise ValueError("AI1 payload or ADT mismatch")
     full_trace = variant == "write trace"
     render = variant in ("original", "F0", "token changed")
+    panic = variant in ("short input", "zero input")
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     # Linear aliases share actual host backing, including boot/page-table writes.
     backing = ctypes.create_string_buffer(0x03000000)
@@ -190,8 +192,11 @@ def replay(image, manifest, variant="original"):
     initial_tree = section(image, ai.TREE, 208)
     original_page = section(image, 0x80003000)
     # Paint over a nonzero background so a missing clear is detectable.
-    if render:
+    if render or panic:
         uc.mem_write(FB, b"\x55"*(PITCH*1280))
+    # Pre-arm_init state initialized by the loader before the entry banner.
+    put(uc, dgt.DATA+0x980, 0)
+    put(uc, dgt.DATA+0x9ac, 0)
     raw = (1000, 1020, 6020, 6751020, 6751021)
     if variant == "raw wrap":
         raw = tuple((x-6751021) & board.MASK32 for x in raw)
@@ -214,7 +219,7 @@ def replay(image, manifest, variant="original"):
     changed = {"tree changed": (ai.ARGS+0x30, 0),
                "token changed": (ai.SHADOW+0x90, 0), "callback changed": (CPU+0x80, 0),
                "missing clear": (ai.SEED+60, 1), "size changed": (0x80407B78, 0)}
-    failures = set(FORBIDDEN + board.PANICS + (dgt.VA+0xa00, vm.VA+0xa00, STOP))
+    failures = set(FORBIDDEN + board.PANICS + (dgt.VA+0xa00, vm.VA+0xa00, STOP, PANIC_STOP))
 
     def reg(name):
         return uc.reg_read(regs[name])
@@ -304,10 +309,10 @@ def replay(image, manifest, variant="original"):
         history.append(pc)
         if pc in checkpoints:
             sites.append(pc)
-        if pc in failures or (pc == ai.REPORT and not render):
-            if pc == 0x80026D80:
-                evidence["input_panic"] = (reg("lr") == 0x800C815D and reg("r0") == 0x803978F9
-                    and reg("r1") == 64 and reg("r2") == (60 if variant == "short input" else 0))
+        if pc == 0x80026D80 and panic:
+            evidence["input_panic"] = (reg("lr") == 0x800C815D and reg("r0") == 0x803978F9
+                and reg("r1") == 64 and reg("r2") == (60 if variant == "short input" else 0))
+        elif pc in failures or (pc == ai.REPORT and not render):
             stop.append(pc)
             m.emu_stop()
             return
@@ -353,7 +358,7 @@ def replay(image, manifest, variant="original"):
         elif pc == ai.REPORT:
             at_report = m.mem_read(ai.STATE, 124)
             lower_screen = m.mem_read(FB+PITCH*640, PITCH*640)
-        if pc == ai.REPORT+0xc0 or 0x84000c70 <= pc < 0x84000d00:
+        if pc in (ai.REPORT+0xc0, 0xffff0620, 0xffff063c) or 0x84000c70 <= pc < 0x84000d00:
             item = decoded[pc]
             if item.mnemonic == "subs" and item.op_str == "r3, r3, #1":
                 branch = next(decoders[False].disasm(bytes(m.mem_read(pc+4, 4)), pc+4))
@@ -436,9 +441,8 @@ def replay(image, manifest, variant="original"):
                     steps=steps, checks={})
     words = struct.unpack("<31I", uc.mem_read(ai.STATE, 124))
     good = variant in VARIANTS[:5]
-    panic = variant in ("short input", "zero input")
     vm_fail = variant == "vm rejection"
-    end = (vm.VA+0xa00 if vm_fail else 0x80026D80 if panic else STOP if render else ai.REPORT)
+    end = (vm.VA+0xa00 if vm_fail else PANIC_STOP if panic else STOP if render else ai.REPORT)
     table = cpvalues[("p15", "0", "c2", "c0", "0")] & 0xffffc000
     coarse = u32(table+0x813*4) & ~0x3ff
     expected_stores = [(0x800D874E, 0x7C, 0, 4), (0x800D8752, 0x74, bt.GET, 4),
@@ -461,7 +465,7 @@ def replay(image, manifest, variant="original"):
         "no_forbidden_execution": not any(counts[p] for p in FORBIDDEN),
         "only_expected_panic": sum(counts[p] for p in board.PANICS) == int(panic),
         "dgt_and_display_only": writes == list(board.EXPECTED_DISPLAY_WRITES)
-                                  + list(board.EXPECTED_DGT_WRITES) + list(board.EXPECTED_DISPLAY_WRITES)*render,
+                                  + list(board.EXPECTED_DGT_WRITES) + list(board.EXPECTED_DISPLAY_WRITES)*(render or panic),
         "no_code_writes": not code_writes and uc.mem_read(dgt.VA, 6*ai.PAGE) == initial_code,
         "prefix_intact": uc.mem_read(0x80000000, 4096) == expected_prefix,
         "no_alias_of_private_data": all(not 0x853f4000 <= pa < 0x853fc000 for _,pa in aliases),
@@ -513,6 +517,16 @@ def replay(image, manifest, variant="original"):
             checks["vm_stops_early"] = u32(dgt.DATA+0x60) == 1 and not counts[ai.CODE]
         elif panic:
             checks["panic_input_check"] = evidence.get("input_panic", False) and not counts[0x800D879A]
+            record = dgt.DATA+0x980
+            names = ("PANIC", "PC: 80026D80", "LR: 800C815D", f"CPSR: {u32(record+16):08X}", "FSR: N/A", "FAR: N/A")
+            line_offsets = (0xa60, 0xaa0, 0xbe0, 0xae0, 0xb00, 0xb20)
+            checks.update(
+                post_vm_panic=struct.unpack("<4I", uc.mem_read(record, 16)) == (1, 4, 0x80026D80, 0x800C815D),
+                panic_messages=all(uc.mem_read(dgt.DATA+off,32) == name.encode().ljust(31)+b"\0"
+                                   for off,name in zip(line_offsets,names)),
+                panic_draw=counts[0xffff0678] == 6 and not counts[ai.REPORT] and len(delays) == 4,
+                skip_runtime_fields=counts[0xffff0468] == counts[0xffff0500] == 1 and
+                                    not any(0xffff0480 <= pc < 0xffff0500 for pc in counts))
         else:
             checks["exact_error"] = words[0] == ERRORS[variant] and words[1] < 8
     if render:

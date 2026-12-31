@@ -11,7 +11,7 @@
 1:
         .endm
 
-        @ Only these three guarded vector words are copied over XNU's entries.
+        @ Three synchronous vector entries, plus mode-specific IRQ/FIQ slots.
         @ Code and immutable data use the high alias; writable capture state,
         @ strings and stacks use the last page of the active framebuffer.
         .org    0x04
@@ -233,6 +233,13 @@ exception_capture:
         load32  r0, 0x902a2be0
 .Llr_label_ready:
         str     r0, [r9, #40]
+#ifdef XNU_ARM_INIT
+        @ In 14G61, 800D816A/6E fill lowGlo +3B4/+3B8 via 80004100.
+        @ Leave the entire +380..+3FF field range to XNU on both aliases.
+        b       .Lafter_low_globals
+        .org    0x500
+.Lafter_low_globals:
+#endif
 
         ldr     r1, [r9, #8]
         load32  r0, 0x902a2aa4

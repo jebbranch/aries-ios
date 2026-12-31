@@ -103,6 +103,15 @@ class ArmInitTests(unittest.TestCase):
             self.assertNotEqual(self.vectors[0x800+ch-32], 0)
         self.assertLessEqual(16 + 31*19 + 16, 640)
 
+    def test_static_field_overlap_is_rejected_before_building_a_carrier(self):
+        self.assertEqual(self.vectors[0x480:0x500], bytes(128))
+        for offset in (0x480, 0x4b4, 0x4b8, 0x4ff):
+            changed = bytearray(self.vectors)
+            changed[offset] = 1
+            with self.assertRaisesRegex(ValueError, "lowGlo"):
+                mm.patch_flat(bytes(flat_fixture()), console=True, exception_report=True,
+                              exception_page=bytes(changed), arm_init=True)
+
     def test_screen_requires_all_fixed_words_and_relations(self):
         words = list(ai.FIXED)
         words[4], words[5], words[21], words[29] = 0x80000000, 0x803e6f40, 0x803e6e80, 0x60000193

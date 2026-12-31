@@ -169,6 +169,8 @@ fastboot -s 433a63de boot <out.img>
 
 - **SL1 真机边界**。40 行报告及两行共 103 字节的原版本串显示和回读均通过，用户手动恢复 Android 已核验。观察器在 813F7000，日志在 813F8000，数据独占 813FB000。原 22 项检查通过才直接调用 INIT/PUTC/FLUSH。RETURN、采样成功、两行原版本正文及计数分别验收。DRAWS 是绘制次数，未调用原 printf、formatter 或 OS-log，不证明自然滚屏或真实 FIQ 投递。见 [SL1 专题](docs/aries-xnu-screen-sink.md)。
 
+- **高向量与 lowGlo 共享物理页**。14G61 原 VM 在 800D816A/6E 向 800044B4/B8 写静态区地址和大小。AI1 在向量页留出 +480..4FF，异常路径跳过该区。主机重放须保持 FFFF0000、80004000、84004000 的共享关系。历史独立页模型不能证明 VM 后异常捕获仍可用。见 [AI1 专题](docs/aries-xnu-arm-init.md)。
+
 ## 6. 环境与工具
 
 ### 外部参考（先查再逆向）
