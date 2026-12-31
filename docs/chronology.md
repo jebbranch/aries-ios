@@ -727,3 +727,10 @@ STEP=6、SENT=MATCH=CHARS=0x67、WRAPS=1、DRAWS=2、L ERR=0、L DONE=314B4E53�
 三份报告的 aries / msm8960 / MI 2S 身份、transport / ro.serialno / boot / cmdline serial 433a63de、
 原内核 3.4.113-perf-gd0a163f、完整 cmdline 均相同，sys.boot_completed=1，未带候选 marker。
 手动恢复不计作候选自行返回，累计仍约 65 次 RAM boot。详见[恢复验收](aries-xnu-screen-sink.md#手动恢复验收)。
+
+## AI1 主线可行性试验，未上机
+
+基线 c978e84。主机结合最小 chosen 输入与非活动低向量副本，原 800D8714、800D8786、
+800D879C 和 800DBA0C 可走到 8003CD14。试验用了主机寄存器调整，全 RAM 写 hook
+另复现 IT 返回异常。需要独立产物重放，详见 [AI1](aries-xnu-arm-init.md)。
+本步设备操作零次，累计仍约 65 次 RAM boot。
