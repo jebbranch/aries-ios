@@ -22,7 +22,7 @@ osfmk/kern/startup.c、vm/vm_init.c、vm/vm_resident.c、vm/vm_map.c 和 arm/low
 | 8003D606..614 | 除数 1028 即每页 1000 加描述符 28。1B60 个描述符占 44700 字节，末尾向上取整至 C005B000 |
 | 8003D6B4..6C6 | 80004100 加 3C4、3C8、3D0 写 C0016000、C005A700、854A0。保留 AI1 的共享向量空洞 |
 | 8003D694 / 708 / 720 | 游标 80437E5C 由 854A0000 走到 87000000。80435FD0 与 804351A4 均为 1B60 |
-| 8003D820..87C | 空参数未走可选填充。写队列状态 3，以物理页号低位选择 80435A74 或 80435A7C，按索引递增头插 |
+| 8003D820..87C | 空参数未走可选填充。写队列状态 3，以物理页号与运行时 mask 选择队列并按索引递增头插；本次两桶合成输入下为 80435A74 或 80435A7C，见[后续反例](#队列分桶输入的离线反例) |
 | 8003D92A..92E | 虚拟边界 C005B000 / FFFEF000。80435FC8 空闲 1B60，80456044 与 80435FCC 初始固定页 14A0，合计 3000 页 |
 | 8003E4AA..B6 | 原 early_random 结果保留低 9 位。后续分配地址随输入变化，应核算关系 |
 | 8003E53C / 8003EDD8 | 80437548 低字节置 1。80435038 写入的页对齐 VA 与 R5、栈 +50 一致 |
@@ -334,3 +334,80 @@ aries / msm8960 / MI 2S、transport / ro.serialno / ro.boot.serialno / cmdline s
 恢复记录为 out/boot-probe/mb1-round-recovery-android.json，复核日志为 mb1/photo-recovery-preflight-*。
 这是用户手动重启后的正常 Android 会话，不是候选自行返回或 VM 完整成功的证据。
 本轮没有再次发送镜像、生成输入、提权或写分区，累计 RAM boot 仍约 69 次。
+
+## 队列分桶输入的离线反例
+
+承接结果提交 0f90eee。本步保持已发送镜像及冻结判据不变，检查原队列为何可能不满足
+固定的两桶比较。结论是：两桶依赖已被原指令重放证明，但真机当轮是否由此失败仍不能确认。
+
+同版 14G61 的输入与消费者如下。地址和指令均核对本地固定源及 MB1 镜像，
+不从其他版本源码推定布局。
+
+| 原指令位置 | 输入与结果 |
+|---|---|
+| 800D56DC | 读取 CLIDR；本主机 fixture 固定为 0A200023，L2 类型为 4 |
+| 800D56E2 / 56EA | 写 CSSELR=0，再读取 CCSIDR；原 fixture 为 F00FE01A |
+| 800D5744 / 574C | 写 CSSELR=2，再读取 CCSIDR；CLIDR 的 L2 类型为 2 或 4 时执行此分支 |
+| 800D5750..579E | 从 selector2 的 CCSIDR 计算每行字节数与 sets；把 `(line_bytes × sets) >> 12` 写到 804351AC |
+| 8003D250..292 | 读取 804351AC；零值取默认 32，上限 128，要求为二次幂；把 colors−1 写 80436098，把 colors×4 写 804351B0 |
+| 8003D792 / D852..87C | 读取 mask，以 `PPN & mask` 选择 `80435A74 + color × 8`，执行原头插指令 |
+
+旧重放按 CP 寄存器 key 始终返回同一个 CCSIDR，没有区分上述两个 selector。
+F00FE01A 为 64 字节行、128 sets、4 ways，得到 `64 × 128 / 4096 = 2` 桶。
+ways 不参与这里的每路容量计算。旧独立 oracle 和设备 checker 分别实现了两桶，
+但两者共用了这个未独立约束的前提；其相互吻合不能证明真机也使用两桶。
+
+现有 `audit_xnu_arm_init.py` 新增四个明确命名的离线反例：只在原 MRC 读取
+selector2 时替换合成返回值，selector0 仍为 F00FE01A，CLIDR 和其余输入不变。
+不写 geometry globals、不改页链接，也不改候选代码。原代码继续构造全部队列。
+新增观察器按实际 mask+1 生成独立全图，并在比较指令执行前读取已装入 R0/R2 的值，
+不改变寄存器或比较结果。原设备 checker 的两桶判断保持原样。
+
+| selector2 合成 CCSIDR | 桶数 | 首描述符 +0 | 首描述符 +4 | 原 MB1 结果 |
+|---|---:|---|---|---|
+| F007E01A | 1 | 80435A74 | C0016028 | ERROR=50 / STAGE=3 / SLOT=1 |
+| F00FE01A | 2 | 80435A74 | C0016050 | 原主机完整路径通过 |
+| F01FE01A | 4 | 80435A74 | C00160A0 | ERROR=50 / STAGE=3 / SLOT=1 |
+| F1FFE01A | 64 | 80435B74 | C0016A00 | ERROR=4F / STAGE=3 / SLOT=1 |
+| F3FFE01A | 128 | 80435B74 | C0017400 | ERROR=4F / STAGE=3 / SLOT=1 |
+
+四个反例的 91 次原映射返回、全部 91 项 PTE 和全部 7,008 项原始队列链接、
+描述符状态均通过独立检查；旧 checker 随后拒绝且不续行，COMMIT=0。
+1/4 桶在 813F8E1C 的 +4 比较失败，固定预期 C0016050；
+64/128 桶在 813F8E00 的 +0 比较失败，固定预期 80435A74。
+首个 PPN 为 854A0，对 3F 和 7F 掩码都得到 20，故两个反例都指向
+`80435A74 + 20 × 8 = 80435B74`；首次链接本身也无法区分 64 与 128 桶。
+
+这些数值全部属于合成主机输入。真机照片没有保存 selector2 CCSIDR、804351AC、
+80436098 或失败时的 actual，不能把 80435B74 倒填进当轮报告，
+不能将反例等同于 Krait 缓存测量、真实缓存一致性验证或已确定根因。
+本步未制作或发送新候选，未重新生成启动输入，未访问设备；累计仍约 69 次 RAM boot，
+恢复核验仍引用上一节的既有记录，没有新增 boot ID。
+
+复现时使用已安装 requirements-ci.txt 依赖的 Python，原像仍为
+81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450：
+
+```bash
+python3 tools/audit_xnu_arm_init.py out/boot-probe/aries-xnu-mem-mb1.img \
+  --vm-mem-bootstrap --variant original \
+  --variant 'cache colors 1' --variant 'cache colors 4' \
+  --variant 'cache colors 64' --variant 'cache colors 128' \
+  --output out/boot-probe/mb1/cache-color-counterexamples.json
+```
+
+该报告保存两个 selector 的实际主机读序列、原代码写出的 geometry/mask/refill、
+全图检查结果及首次失败的精确比较地址、actual、expected 和 slot。
+
+本步验证已完成：296 项单测通过；MB1 全量 65 组、1,702 项检查与 AI1 回归
+20 组、509 项检查全部通过。五组分桶定向重放共 177 项检查通过，报告已用最终源码重跑，
+包含按 mask+1 读取的 colors 字段。本轮另重跑 MB1 的 16 项针对性单测，并复核上述全量报告
+全部布尔检查及其绑定镜像 SHA；结果均通过。Python 编译、shell 语法、Krait ARMv7
+交叉编译、原 kernelcache 审计和既有 MB1 镜像 inspect 均通过。
+本地日志为 out/boot-probe/mb1/cache-color-tests.log，完整报告为同目录
+cache-color-full-regression.json、cache-color-ai1-regression.json 与
+cache-color-counterexamples.json。两次独立只读复核确认队列 oracle、同版原指令、
+CCSIDR 解码、失败比较元组和文档一致，设备代码及原比较均未修改。
+
+后续设备诊断应在覆写错误码前保存上述失败元组，并读取原 XNU 已写出的 geometry/mask globals；
+保持原比较和失败终止行为，使用新候选名、新一次性输入和同轮原厂对照。
+不通过放宽两桶 guard 来把这次 MB1 改判为成功。

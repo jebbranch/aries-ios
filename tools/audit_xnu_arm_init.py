@@ -107,7 +107,7 @@ def context(m):
             [m.reg_read(getattr(arm, f"UC_ARM_REG_D{i}")) for i in range(32)])
 
 
-MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + tuple(mem.SILENT) + (mem.PANIC,)
+MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + tuple(mem.SILENT) + (mem.PANIC,) + tuple(mem.CACHE_CASES)
 
 
 def replay(image, manifest, variant="original", *, vm_mem=False):
@@ -276,6 +276,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
         return None
 
     def model_cp(pc, item):
+        nonlocal injected
         op = [s.strip() for s in item.op_str.split(",")]
         key = (op[0], op[1].lstrip("#"), op[3], op[4], op[5].lstrip("#"))
         if "c15" in key or "c14" in key:
@@ -290,7 +291,14 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
                 cpvalues[key] = pa & 0xfffff000 if pa is not None else 1
             if key not in cpvalues:
                 raise ValueError("unmodeled MRC")
-            uc.reg_write(regs[op[2]], cpvalues[key])
+            value = cpvalues[key]
+            if vm_mem and key == mem.CCSIDR:
+                selector = cpvalues.get(mem.CSSELR)
+                if variant in mem.CACHE_CASES and selector == 2:
+                    value = mem.CACHE_CASES[variant][0]
+                    injected = True
+                memory.cache_reads.append((pc, selector, value))
+            uc.reg_write(regs[op[2]], value)
 
     def mutate(pc):
         # Perturb only a named test, at its consumer. Never fix up execution.
@@ -624,6 +632,12 @@ def replay(image, manifest, variant="original", *, vm_mem=False):
             result["screen"] = lines
         result.update(returns=len(memory.mappings), labels=len(memory.labels), aliases=len(aliases),
                       progress=stages, error_code=words[0], stage=words[1], slot=words[29])
+        if variant in mem.CACHE_CASES or variant == "original":
+            result["cache_input"] = dict(kind="synthetic host input, not a device measurement",
+                clidr=hex(cpvalues[("p15", "1", "c0", "c0", "1")]),
+                reads=[dict(pc=hex(pc), selector=selector, ccsidr=hex(raw))
+                       for pc, selector, raw in memory.cache_reads], snapshot=memory.cache_snapshot,
+                first_link_failure=memory.link_failure)
     if not result["passed"]:
         result["diagnostics"] = dict(recent_pcs=list(map(hex,history)), restored=restored,
                 absent=[hex(a) for a in milestones if a not in sites],

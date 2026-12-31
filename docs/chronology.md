@@ -876,3 +876,25 @@ aries / msm8960 / MI 2S、全部 serial 433a63de、原内核 3.4.113-perf-gd0a16
 完整 cmdline 和 sys.boot_completed=1 均通过，候选 marker 未残留。
 out/boot-probe/mb1-round-recovery-android.json 已独占保存恢复记录。这是用户手动恢复，非候选自行返回。
 无重发、无刷分区或提权，累计仍约 69 次 RAM boot。
+
+## MB1 离线分桶反例确认两桶检查前提不足
+
+承接 0f90eee 的失败现场。原 MB1 镜像 SHA-256 仍为
+81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450，未修改或重建。
+同版原指令从 cache geometry 计算分桶数、mask 与 refill，按 PPN 与 mask 选择队列；
+旧主机 fixture 的两次 CCSIDR 读取固定为同一合成值，旧 oracle 和设备 checker 共用两桶前提。
+仅改变 selector2 的主机合成 CCSIDR，1/4 桶在首项 +4 报 50/3/slot1；
+64/128 桶在首项 +0 复现 4F/3/slot1，actual=80435B74、expected=80435A74。
+四组原代码构造的全部 7,008 项队列与描述符均自洽，91 次映射和全部 PTE 检查通过；
+原设备 checker 随后拒绝且 COMMIT=0，未续行。完整输入、原指令和精确比较见
+[分桶反例专题](aries-xnu-vm-mem-bootstrap.md#队列分桶输入的离线反例)。
+
+296 项单测、MB1 全量 65 组 1,702 项检查和 AI1 20 组 509 项回归全部通过。
+跨会话收尾另重跑 16 项 MB1 针对性测试与最终源码的 5 组 177 项定向重放，均通过；
+Python/shell 语法、Krait ARMv7 交叉编译、原 kernelcache 审计与既有镜像 inspect 通过。
+验证产物为 out/boot-probe/mb1/cache-color-{tests.log,full-regression.json,
+ai1-regression.json,counterexamples.json}，独立复核确认同版机器码与报告一致。
+这证明检查前提不足，不能证明真机当轮的分桶数或根因，也不能倒填真机未采样的 actual。
+下一步应以新候选保存精确失败元组和原代码已有 geometry/mask globals，保留原比较和终止行为。
+本步仅离线审计，未访问设备、未生成新候选或一次性启动输入，也无新 boot ID。
+恢复核验沿用上一节记录 eb195014-6e51-4983-a643-a5e8fe34033a；累计仍约 69 次 RAM boot。

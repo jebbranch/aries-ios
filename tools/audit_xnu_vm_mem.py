@@ -8,6 +8,20 @@ import vm_mem_bootstrap as mb
 
 GOOD = ("original", "write trace", "F0", "alternate SP", "raw wrap", "dirty RAM",
         "offset zero", "offset maximum")
+# Synthetic L2-only CCSIDR inputs. L1, CLIDR, the carrier and its guards stay
+# unchanged. These are counterexamples, not measurements of Krait caches.
+# Values are (raw CCSIDR, resulting colors, expected old-checker error).
+CACHE_CASES = {
+    "cache colors 1": (0xF007E01A, 1, 80),
+    "cache colors 4": (0xF01FE01A, 4, 80),
+    "cache colors 64": (0xF1FFE01A, 64, 79),
+    "cache colors 128": (0xF3FFE01A, 128, 79),
+}
+CCSIDR = ("p15", "1", "c0", "c0", "0")
+CSSELR = ("p15", "2", "c0", "c0", "0")
+DEFAULT_CCSIDR = 0xF00FE01A
+GEOMETRY, REFILL, COLOR_MASK = 0x804351AC, 0x804351B0, 0x80436098
+LINK_COMPARE = {0x813F8E00: 0, 0x813F8E1C: 4}
 # Fault stage, word address, replacement, expected error, previous stage and
 # affected one-based slot. Register mutations are handled separately below.
 BROKEN = {
@@ -67,7 +81,7 @@ LABEL_RETURNS = {pc+4 for pc, _, _ in mb.LABELS}
 ALLOC_RETURNS = {pc+4 for pc, _, _ in ALLOC}
 RANDOM_CALLERS = (0x800D878B, 0x8003D999, 0x8003D9DF, 0x8003DA7D, 0x8003DA99,
                   0x8003DAA9, 0x8003DAB9, 0x8003DAC9, 0x8003E4AF)
-POINTS = {0x800C7EC6, mb.START, mb.START+4, mb.ENTER, mb.RETURN-4, mb.RETURN, mb.RETURN+4, mb.PAGES,
+POINTS = set(LINK_COMPARE) | {0x800C7EC6, mb.START, mb.START+4, mb.ENTER, mb.RETURN-4, mb.RETURN, mb.RETURN+4, mb.PAGES,
           mb.PAGES+4, mb.ENDPOINT, 0x802580CE, 0x800AD2E8, 0x8003D72C, 0x8003E4AE,
           0x8003ED54, 0x8003ED58, 0x8003EDD8, 0x8003EDE8} | LABEL_RETURNS | ALLOC_RETURNS
 LOW_GLO = ((0x8003D6B8, 0x800044C4, mb.ARRAY), (0x8003D6BE, 0x800044C8, mb.ARRAY+mb.COUNT*40),
@@ -78,25 +92,27 @@ TRACE_RANGES = ((ai.SHADOW, ai.TREE-1), (0x81443000, 0x81443FFF),
                 (mb.CURSOR, mb.CURSOR+3))
 
 
-def expected_links(n):
-    """Build both lists by inserting in ascending order, independently of shim arithmetic."""
+def expected_links(n, colors=2):
+    """Build free queues by ascending insertion, independently of shim arithmetic."""
     if n not in (mb.FREE, mb.COUNT):
         raise ValueError("unexpected queue extent")
+    if type(colors) is not int or not 1 <= colors <= 128 or colors & (colors-1):
+        raise ValueError("expected a power-of-two color count in 1..128")
     links = {}
-    for head in (mb.QUEUE, mb.QUEUE+8):
+    for head in range(mb.QUEUE, mb.QUEUE+8*colors, 8):
         links[head] = [head, head]
     for i in range(n):
-        head = mb.QUEUE+((mb.PPN+i) & 1)*8
+        head = mb.QUEUE+((mb.PPN+i) & (colors-1))*8
         new, old = mb.ARRAY+40*i, links[head][0]
         links[new] = [old, head]
         links[old][1] = links[head][0] = new
     return links
 
 
-def queue_checks(m, n):
-    links = expected_links(n)
+def queue_checks(m, n, colors=2):
+    links = expected_links(n, colors)
     buf = bytes(m.mem_read(mb.ARRAY, 40*mb.COUNT))
-    heads = bytes(m.mem_read(mb.QUEUE, 16))
+    heads = bytes(m.mem_read(mb.QUEUE, 8*colors))
     valid = all(list(struct.unpack_from("<II", heads if va < mb.ARRAY else buf,
                      va-(mb.QUEUE if va < mb.ARRAY else mb.ARRAY))) == pair for va, pair in links.items())
     free = all(struct.unpack_from("<8I", buf, i*40+8) == (0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0x30000, 0, 1)
@@ -118,6 +134,7 @@ class Trace:
         self.display_pages = set()
         self.display_invalid = False
         self.pending = None
+        self.cache_reads, self.cache_snapshot, self.link_failure = [], None, None
 
     def write(self, pc, va, size, value):
         if mb.STATE <= va < mb.STATE + 124:
@@ -131,6 +148,9 @@ class Trace:
 
     def on_pc(self, m, pc, reg, word, put, translate, context):
         name = self.name
+        if pc in LINK_COMPARE and reg("r0") != reg("r2") and self.link_failure is None:
+            self.link_failure = dict(pc=hex(pc), address=hex(reg("r5")+LINK_COMPARE[pc]),
+                                     actual=hex(reg("r0")), expected=hex(reg("r2")), slot=reg("r3"))
         if pc == 0x800C7EC6:
             self.random_callers.append(reg("lr"))
         if pc == 0x802580CE:
@@ -154,6 +174,13 @@ class Trace:
             n = mb.COUNT if pc == mb.PAGES else mb.FREE
             phase = "initial" if n == mb.COUNT else "final"
             links, free, other = queue_checks(m, n)
+            if pc == mb.PAGES:
+                colors = word(COLOR_MASK)+1
+                dynamic_links, dynamic_free, _ = queue_checks(m, n, colors)
+                self.cache_snapshot = dict(geometry=word(GEOMETRY), colors=colors,
+                    mask=word(COLOR_MASK), refill=word(REFILL),
+                    first_links=[hex(word(mb.ARRAY)), hex(word(mb.ARRAY+4))],
+                    all_dynamic_links=dynamic_links, all_free_descriptors=dynamic_free)
             self.observed.update({phase+"_links": links, phase+"_descriptors": free, phase+"_rest": other,
                 phase+"_PTEs": all(word(mb.PTE+i*4) == mb.PA_START+4096*i+0x413
                                    and translate(mb.VM_START+i*4096) == mb.PA_START+i*4096
@@ -216,6 +243,26 @@ class Trace:
         return True
 
     def checks(self, counts, aliases, words, stages, commits, translate):
+        if self.name in CACHE_CASES:
+            raw, colors, error = CACHE_CASES[self.name]
+            offset = 0 if error == 79 else 4
+            expected = mb.QUEUE if offset == 0 else mb.ARRAY+80
+            actual = expected_links(mb.COUNT, colors)[mb.ARRAY][offset//4]
+            snapshot = self.cache_snapshot or {}
+            return dict(
+                l2_input_only=self.cache_reads == [(0x800D56EA, 0, DEFAULT_CCSIDR),
+                                                    (0x800D574C, 2, raw)],
+                geometry_from_original_code=(snapshot.get("geometry"), snapshot.get("mask"), snapshot.get("refill"))
+                                            == (colors, colors-1, 4*colors),
+                original_queue_valid=snapshot.get("all_dynamic_links", False),
+                original_descriptors_valid=snapshot.get("all_free_descriptors", False),
+                mappings_and_ptes=len(self.mappings) == words[6] == words[25] == mb.MAP_COUNT
+                                  and self.observed.get("initial_PTEs", False),
+                exact_error_stage_slot=(words[0], words[1], words[29], words[30]) == (error, 3, 1, 0),
+                exact_comparison=self.link_failure == dict(pc=hex(0x813F8E00 if offset == 0 else 0x813F8E1C),
+                    address=hex(mb.ARRAY+offset), actual=hex(actual), expected=hex(expected), slot=1),
+                no_continuation=counts[mb.PAGES] == 1 and not counts[mb.ENDPOINT]
+                                and not counts[mb.PAGES+4] and stages == [0, 1, 2, 3])
         if self.name in SILENT:
             if SILENT[self.name] == EARLY_STOP:
                 expected_path = not counts[ai.CODE]

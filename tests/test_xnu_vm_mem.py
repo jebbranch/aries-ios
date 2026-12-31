@@ -43,7 +43,8 @@ class MemoryContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             audit.replay(b"", {"image_sha256": ""}, vm_mem=True)
         self.assertEqual(len(set(audit.MB_VARIANTS)), len(audit.MB_VARIANTS))
-        self.assertEqual(set(audit.MB_VARIANTS)-set(host.GOOD)-set(host.BROKEN)-set(host.SILENT)-set(audit.ERRORS),
+        self.assertEqual(set(audit.MB_VARIANTS)-set(host.GOOD)-set(host.BROKEN)-set(host.SILENT)
+                         -set(host.CACHE_CASES)-set(audit.ERRORS),
                          {"vm rejection", "short input", "zero input", host.PANIC})
 
     def test_screen_rejects_each_wrong_word_and_partial_reports(self):
@@ -89,18 +90,76 @@ class MemoryContractTests(unittest.TestCase):
 
     def test_queue_oracle_visits_every_node_once_in_both_directions(self):
         for n in (mb.COUNT, mb.FREE):
-            links = host.expected_links(n)
-            for offset in (0, 1):
-                head = mb.QUEUE+offset*8
+            for colors in (1, 2, 4, 8, 16, 32, 64, 128):
+                links = host.expected_links(n, colors)
+                self.assertEqual(len(links), n+colors)
+                if colors == 2:
+                    self.assertEqual(links, host.expected_links(n))
                 for direction in (0, 1):
-                    current = head
-                    order = range(offset, n, 2)
-                    for i in (reversed(order) if direction == 0 else order):
-                        current = links[current][direction]
-                        self.assertEqual(current, mb.ARRAY+i*40)
-                    self.assertEqual(links[current][direction], head)
+                    visited = []
+                    for color in range(colors):
+                        head = mb.QUEUE+color*8
+                        current = head
+                        # Modulo physical page numbers independently specifies
+                        # membership, including PPN's nonzero low bits at 64/128.
+                        order = [i for i in range(n) if (mb.PPN+i) % colors == color]
+                        for i in (reversed(order) if direction == 0 else order):
+                            current = links[current][direction]
+                            self.assertEqual(current, mb.ARRAY+i*40)
+                            visited.append(current)
+                        self.assertEqual(links[current][direction], head)
+                    self.assertEqual(len(visited), n)
+                    self.assertEqual(set(visited), set(range(mb.ARRAY, mb.ARRAY+n*40, 40)))
         with self.assertRaises(ValueError):
             host.expected_links(0)
+
+    def test_queue_oracle_rejects_invalid_color_counts(self):
+        for invalid in (-1, 0, 3, 129, 256, True, 2.0, None):
+            with self.subTest(colors=invalid), self.assertRaises(ValueError):
+                host.expected_links(mb.COUNT, invalid)
+
+    def test_synthetic_cache_geometry_distinguishes_the_first_failing_link(self):
+        fixed = host.expected_links(mb.COUNT)[mb.ARRAY]
+        self.assertEqual(fixed, [0x80435A74, 0xC0016050])
+        self.assertEqual(set(host.CACHE_CASES), {f"cache colors {n}" for n in (1, 4, 64, 128)})
+        for name, (ccsidr, colors, error) in host.CACHE_CASES.items():
+            with self.subTest(case=name):
+                line_bytes = 1 << ((ccsidr & 7)+4)
+                sets = ((ccsidr >> 13) & 0x7FFF)+1
+                self.assertEqual((line_bytes, (ccsidr >> 3) & 0x3FF), (64, 3))
+                self.assertEqual(line_bytes*sets//4096, colors)
+                actual = host.expected_links(mb.COUNT, colors)[mb.ARRAY]
+                self.assertEqual(actual[1], mb.ARRAY+colors*40)
+                if colors in (64, 128):
+                    self.assertEqual(actual[0], 0x80435B74)
+                    self.assertNotEqual(actual[0], fixed[0])
+                    self.assertEqual(error, 79)
+                else:
+                    self.assertEqual(actual[0], fixed[0])
+                    self.assertNotEqual(actual[1], fixed[1])
+                    self.assertEqual(error, 80)
+
+    def test_valid_other_color_queues_do_not_satisfy_the_fixed_two_color_contract(self):
+        m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        m.mem_map(mb.QUEUE & ~4095, 4096)
+        m.mem_map(mb.ARRAY, 0x45000)
+        for colors in (1, 4, 64, 128):
+            for n in (mb.COUNT, mb.FREE):
+                with self.subTest(colors=colors, count=n):
+                    m.mem_write(mb.QUEUE, bytes(128*8))
+                    desc = bytearray(mb.COUNT*40)
+                    for i in range(mb.COUNT):
+                        state = 0x30000 if i < n else 0x40000 if i < n+2 else 0x10001
+                        struct.pack_into("<10I", desc, i*40, 0, 0, 0, 0, 0xFFFFFFFF,
+                                         0xFFFFFFFF, 0, state, 0, 1)
+                    for va, pair in host.expected_links(n, colors).items():
+                        if va < mb.ARRAY:
+                            m.mem_write(va, struct.pack("<II", *pair))
+                        else:
+                            struct.pack_into("<II", desc, va-mb.ARRAY, *pair)
+                    m.mem_write(mb.ARRAY, bytes(desc))
+                    self.assertEqual(host.queue_checks(m, n, colors), (True, True, True))
+                    self.assertEqual(host.queue_checks(m, n), (False, True, True))
 
     def test_independent_queue_oracle_catches_middle_corruption(self):
         m = Uc(UC_ARCH_ARM, UC_MODE_ARM)
