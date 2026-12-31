@@ -219,3 +219,22 @@ COMMIT:   31424D56
 43、44、46、53 属于无法信任绘制路径的停止条件，不预期能显示错误码。
 若出现 VM1 前置失败、PANIC、UND 或 ABT，拍下全部现场，按未通过处理。
 停留在旧画面不能据此定位为某个具体分支。没有通用 HANG 看门狗。
+
+## 本轮原厂 RAM 对照已通过
+
+冻结提交 0cb0db9 后，用户重新连接设备，本轮恢复前核验 118 个源码/文档与 43 个产物的
+校验和，均与冻结快照相符。293 项单测、Python/shell 语法、Krait 交叉编译、
+28 项产物复建检查和双像 inspect 重新通过。镜像和一次性输入未更改。
+
+初始 Android boot ID 为 871c78aa-96f8-4a85-97eb-d55b24be3e3c，
+与 AI1 的恢复会话一致。显式绑定 433a63de 完成身份核验后重启进入 fastboot，
+白名单脚本核 product=MSM8960，仅 RAM 启动一次原厂对照。
+原厂镜像 SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff；
+Sending/Booting 为 0.214/0.016 秒，均 OKAY。
+新 Android boot ID 为 5002d8f1-e799-4093-951b-65efad702d19。
+aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 433a63de、
+原内核 3.4.113-perf-gd0a163f、完整 cmdline 与 sys.boot_completed=1 全部吻合。
+
+记录位于 out/boot-probe/mb1-round-initial-android.json、mb1-round-stock-dispatch.json、
+mb1-round-stock-android.json 及配对 product/fastboot 日志。候选尚未发送，
+累计约 68 次 RAM boot。本轮仅放行上述冻结修正版一次，不复用 AI1 的原厂对照。

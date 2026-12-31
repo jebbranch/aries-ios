@@ -825,3 +825,20 @@ LABEL=80392F7A、LAST LR=8003CC8F、CPSR=60000193、COMMIT=3149414B。
 原 vm_mem_bootstrap done 标签调用后到 8003EDF2，完整 32 行报告像素匹配。
 [修正版与上机前冻结判据](aries-xnu-vm-mem-bootstrap.md#上机前冻结判据) 已记录。
 首版镜像已删除。设备断开期间仅离线工作，无设备查询、启动或新 boot ID，累计仍约 67 次 RAM boot。
+
+## MB1 同轮原厂 RAM 对照通过
+
+冻结提交 0cb0db9。恢复工作前重新核验 118 个源码/文档与 43 个产物校验和，全部匹配；
+293 项单测、Python/shell 语法、Krait 交叉编译、28 项产物复建检查及双像 inspect 通过。
+显式绑定 `adb -s 433a63de` 核对初始 Android boot ID
+871c78aa-96f8-4a85-97eb-d55b24be3e3c，与 AI1 恢复记录一致。
+核验 aries / msm8960 / MI 2S、transport / ro.serialno / boot / cmdline serial 均为 433a63de，
+原内核 3.4.113-perf-gd0a163f、完整 cmdline 及 sys.boot_completed=1 全符。
+经 `adb -s 433a63de reboot bootloader` 和 `bash tools/fastboot-aries-getvar.sh product`
+核对 MSM8960，仅执行一次 `fastboot -s 433a63de boot out/boot-probe/installed-android-boot.img`。
+原厂 SHA-256 为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff，
+Sending 0.214 秒、Booting 0.016 秒均 OKAY，总计 0.231 秒。
+新 boot ID 为 5002d8f1-e799-4093-951b-65efad702d19，与初始会话不同，
+身份、全部 serial、原内核、完整 cmdline 与启动完成状态全部核验通过。
+该正对照仅对应冻结 MB1 候选 81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450。
+候选尚未发送，累计约 68 次 RAM boot；没有分区刷写或提权操作。

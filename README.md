@@ -190,7 +190,9 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 后续初始化取走 8 页，末次核对 7,000 项。执行原 `vm_mem_bootstrap done` 标签调用，
 停在 `8003EDF2` 的 `cs_init` 标签调用前。293 项单测、28 项产物和 61 组 1,606 项联合检查通过。
 首版漏检 TTBR0 基址位 12、13，已否决并删除。修正版 `aries.xnu_mem=mb1`
-须另做同轮原厂对照与一次候选 RAM 启动，按完整 32 行拍屏验收。未上机，真机仍止于 AI1。
+本轮原厂 RAM 对照已通过，新 Android boot ID 为 `5002d8f1-e799-4093-951b-65efad702d19`，
+身份、原内核、完整启动参数及 `sys.boot_completed=1` 均吻合。
+候选尚未上机，下一步只发送一次，按完整 32 行拍屏验收；真机仍止于 AI1。
 真实时钟 IRQ 仍由 irq3 独立跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。
@@ -238,7 +240,7 @@ SL1 未越过早期 VM 的 800D8710。时钟 IRQ 的独立阻塞仍由 irq3 记�
 
 **当前plg1结论与下一步**：[plg1](docs/aries-xnu-panic-log.md)同轮stock通过后仅RAM boot一次，SHA `cbd62d19692f5307608ddc7c8e4559b4f6a4090f64d94e271adee6dcc5b9b64c`，累计约51次。照片九行PANIC和下方三行全部符合冻结判据，真实原文本 `"rtclock timebase_callback: invalid constant 0 / 1"` 与完成标签清楚可见。用户手动重启后，新Android boot ID `0c1a0a96-018b-43ea-9f7d-ada39eb4bd82`、设备身份、原kernel/完整cmdline和boot_completed=1全符。照片/恢复核验未新增boot。主机153项测试、22项路径重放和27项产物检查为上机前依据；照片不直接采样内部STATE。后续[正常日志审计](docs/aries-xnu-natural-log.md)补强直接PC观测：固定vm1合成重放372,433条指令，五个日志入口及PA别名均未命中；原printf/vprintf的8003111D callback与plg1选用的conslog不同，原gate=0的非空固定literal已在联合主机实例中经原console/OS-log完整返回，23,134步、最大栈1,168字节，7用例18检查通过；这限定于映像外synthetic调用者LR及IRQ屏蔽状态，console仍无实际输出，映像内caller编码分支仍未审。独立[prl1候选](docs/aries-xnu-printf-log.md)已在最终镜像中联合通过实际screen callback与原gate=0 OS-log，27项正向/两项禁用负向、171项单测及35项产物检查通过，冻结来源标签+两行原version+20行报告；它是适配层主动调用，不代表自然日志；本轮真机未通过，controller 报告全零，原版本正文未显示，手动恢复已核验。完整arm_init、正常滚屏或IRQ投递仍未证明，irq3 guard保持。
 
-逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 67 次）、恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
+逐轮镜像 SHA-256、boot ID、累计 RAM boot 次数（当前约 68 次）、恢复核验与失败尝试统一记在 [docs/chronology.md](docs/chronology.md)。
 
 prl1 本轮 stock 正对照已通过：新 Android boot ID `11aaad24-66ff-47d5-ba36-e44da9f67e9f`，
 设备身份、原 kernel/完整 cmdline 和 boot_completed=1 全部核验。候选 SHA
