@@ -207,7 +207,11 @@ MB2 保存失败地址、实际/预期值及已有 geometry/mask globals，保�
 本轮原厂 RAM 对照已通过，新 boot ID `40a8b6f1-c387-4cfa-8ef1-ded9e260b048`，
 原内核、完整启动参数、全部 serial 与启动完成状态均匹配。
 随后 MB2 仅 RAM boot 一次，Sending/Booting 均 OKAY，累计约 71 次。
-已收到照片，完整 42 行诊断与 VM 功能尚待冻结判据核验；本轮手动恢复尚未核验，不据 ABOOT 接收宣称成功。
+照片完整 42 行经两次独立核对，失败诊断 13 项冻结检查全部通过：
+`GEOMETRY=40 / MASK=3F / REFILL=100`，首项 `ACTUAL=80435B74`，旧两桶 `EXPECT=80435A74`。
+`854A0 & 3F=20`，原队列头 `80435A74+20×8=80435B74`，实测足以定位本次首项拒绝来自分桶检查前提不符。
+原 `ERROR=4F / STAGE=3 / BAD SLOT=1 / COMMIT=0` 保持；尚未验收全部实际队列，未到 `8003EDF2`，
+不倒填 MB1 当轮现场。[MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)已归档，本轮手动恢复尚未核验。
 首版 TTBR0 掩码错误仍已否决；真实时钟 IRQ 仍由 irq3 独立跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。

@@ -57,7 +57,8 @@
 
 ## 1.5 提交纪律
 
-- **一步一 commit**：每步做完就提交，**无论成败**。失败的探测、被否掉的假设同样提交（写清“试了什么、结论是什么”），有重大成果时再问用户是否 push，不要自作主张 push。
+- **一步一 commit**：每个完整工作步骤做完就提交，**无论成败**；设备测试轮次按下一条合并提交。失败的探测、被否掉的假设同样提交（写清“试了什么、结论是什么”），有重大成果时再问用户是否 push，不要自作主张 push。
+- **同轮 stock 与实机结果一起 commit**：stock 正对照和对应候选的实机运行结果视为一个完整步骤，统一更新文档并合为一次提交，不得 stock 单独一次、候选实机结果再一次。stock 完成后先将证据保存到 `out/`，待候选实机结果可判读后一起提交；若候选因故无法执行，收尾时将 stock 结果与阻塞原因一并提交。
 - **重大进展同步文档**：每轮结论完成时，同一轮更新 `README.md` 当前状态、`docs/chronology.md`（镜像 SHA、boot ID、轮次计数、恢复核验）和对应 probe 文档的判据/结论边界；不得只新增一份文档而让旧入口继续写相反事实。`AGENTS.md` 只留结论与操作约束，不堆逐轮记录。
 - 提交信息写**结论**而不是动作（例：“boot: ABOOT accepts stock v0 repack, Android reaches boot_completed” 优于 “update probe”）。
 - 取得重大成果后先问用户是否 push，不要自作主张推送；日常小步提交留在本地即可。
@@ -172,7 +173,7 @@ fastboot -s 433a63de boot <out.img>
 - **AI1 真机边界**。32 行报告全部通过，两层 LR、栈差 C0 和终点参数共同证明已到 8003CD14。保留原 800D8714 调用，使用 RW/XN 非活动副本、最小 chosen 输入和 DGT 检查。IRQ 屏蔽，AI1 本身未执行后续 VM 内存启动、decrementer 或调度；后续 MB1 部分进展见下一条。见 [AI1 判读](docs/aries-xnu-arm-init.md#真机照片判读)。
 - **MB1 真机边界**。32 行照片为 ERROR=4F/STAGE=3/BAD SLOT=1/COMMIT=0，91 次映射返回与首次快照 91 项 PTE、边界和计数检查已通过，但首个页描述符的 +0 链接与预期 80435A74 不符，实际读值未保存。未完成首次队列，更未到 8003EDF2；后续零字段为未采样，不据此归因。仅主机通过两次完整页队列。候选已发送一次，禁止重发或复用输入。TTBCR.N=2 时 TTBR0 用 FFFFF000，TTBR1 用 FFFFC000；共用掩码会漏低表位 12、13，首版已否决。见 [MB1 判读](docs/aries-xnu-vm-mem-bootstrap.md#真机照片判读)。
 - **MB1 两桶模型边界**。原 XNU 根据 cache geometry 生成 mask 并按 PPN 分桶，旧主机固定 CCSIDR 与检查器共用两桶前提。仅改变主机 selector2 的合成输入，64/128 桶的原始完整队列通过独立检查，但旧 guard 同样报 4F/3/slot1；1/4 桶报 50/3/slot1。真机未保存 geometry、mask 和失败 actual，不能据此归因、倒填或放宽 guard；新诊断优先读取原代码已有 globals，不凭主机值新增 CP15 访问。见 [离线反例](docs/aries-xnu-vm-mem-bootstrap.md#队列分桶输入的离线反例)。
-- **MB2 诊断边界**。离线验收通过，保留 MB1 两处原比较与失败终止；只读取原 XNU 三个 globals，并在错误覆盖前保存已有失败操作数，不重读失败内存或新增 CP15。42 行报告将失败诊断与完整 VM 成功分开判读；globals 不是原始 CCSIDR，主机通过不改真机边界。上机使用独立输入、同轮 stock 对照及一次候选，详见 [MB2 判据](docs/aries-xnu-vm-mem-diagnostic.md#上机前冻结判据)。
+- **MB2 真机诊断边界**。42 行完整，失败诊断 13 项冻结检查通过；globals 为 geometry=40/mask=3F/refill=100，首项实际 80435B74，旧两桶预期 80435A74；854A0&3F=20、80435A74+20×8=80435B74，定位本次首项拒绝为分桶检查前提不符。原 4F/3/slot1/COMMIT0 及失败终止保持；未验收全部 7,008 项，未到 8003EDF2，不倒填 MB1 raw 现场。三个 globals 不是原始 CCSIDR，不证明缓存一致性；详见 [MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)。
 - **高向量与 lowGlo 共享物理页**。14G61 原 VM 在 800D816A/6E 向 800044B4/B8 写静态区地址和大小。AI1 在向量页留出 +480..4FF，异常路径跳过该区。主机重放须保持 FFFF0000、80004000、84004000 的共享关系。历史独立页模型不能证明 VM 后异常捕获仍可用。见 [AI1 专题](docs/aries-xnu-arm-init.md)。
 
 ## 6. 环境与工具

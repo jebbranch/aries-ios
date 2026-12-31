@@ -965,3 +965,23 @@ out/boot-probe/mb2-round-* 已保存初始与原厂报告/发送日志，累计�
 Sending 0.858 秒、Booting 0.058 秒均 OKAY，总计 0.925 秒，累计约 71 次 RAM boot。
 用户已提供照片，尚待冻结 42 行判据验收；ABOOT 接收不改变真机功能边界。
 本轮手动恢复未核验，未重发或重新生成输入；无刷分区或提权。
+
+## MB2 照片完成失败诊断：首项拒绝来自 64 桶运行时与两桶检查前提不符
+
+接续 ecc2932 的同一次 RAM boot，镜像 SHA-256 为
+04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad，
+原照片 SHA-256 为 fa9c14a0486c9475fde845d78bfde26f2bc45766b69d784ede2251ba6682e670。
+两次独立读图的标题+41字段完全一致，冻结 parser 和失败诊断 13 项全部通过；完整 VM 判据未通过。
+原 ERROR=4F/STAGE=3/BAD SLOT=1/COMMIT=0，INIT=8、ARM/KERN SP=803E6F40/803E6E80，
+RETURNS/PTES=5B、FIRST/LAST PTE=85445413/8549F413、FREE A/WIRE A=1B60/14A0。
+新增 GEOMETRY=40/MASK=3F/REFILL=100/SNAP DONE=32504D53，
+FAIL PC=813F8E00/FAIL VA=C0016000/ACTUAL=80435B74/EXPECT=80435A74，
+FAIL SLOT=1/FAIL DONE=32444D56，五元组与原失败分支完整自洽。
+
+首 PPN=854A0，原队列选择 `854A0&3F=20`，`80435A74+20×8=80435B74` 与 actual 一致；
+旧两桶预期按 `854A0&1=0` 得 80435A74。本轮首项拒绝已定位为检查前提与运行时分桶不符，
+不把 globals 当原始 CCSIDR，不倒填 MB1 当轮现场，也不证明全部实际 7,008 项队列自洽。
+原停止保留，未进入 B 点或 8003EDF2；后续零字段为未完成/未进入/未采样，不能定因。
+原图、转正图、完整转录和检查结果保存在 out/boot-probe/mb2/device-*，照片和判读无新增 boot。
+累计仍约 71 次 RAM boot。已告知用户可手动重启，本轮恢复尚未核验，无新增 Android boot ID。
+下一步先核恢复，后续动态分桶 checker 须独立离线验证完整队列与损坏拒绝后再做新候选，禁止重发 MB2。

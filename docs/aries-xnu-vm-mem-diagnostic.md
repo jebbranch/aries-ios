@@ -171,3 +171,44 @@ SHA-256 仍为 04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad�
 Sending 0.858 秒、Booting 0.058 秒均 OKAY，总计 0.925 秒，累计约 71 次 RAM boot。
 未重发候选、未重新生成或复用输入。发送日志与 intent 保存于 out/boot-probe/mb2-round-candidate-*。
 已收到用户照片；此处只确认 ABOOT 接收，42 行须另按冻结判据判读，本轮手动恢复尚未核验。
+
+## 真机照片判读
+
+对应 `ecc2932` 记录的同一次 MB2 RAM boot，镜像 SHA-256 仍为
+04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad。
+原照片 SHA-256 为 fa9c14a0486c9475fde845d78bfde26f2bc45766b69d784ede2251ba6682e670。
+标题和 41 个字段共 42 行全部清晰，两次独立图像核对一致；冻结 parser 接受完整有序转录，
+`diagnostic_checks` 的 13 项全部通过，`screen_checks` 的完整 VM 判据未通过。
+
+| 项目 | 真机照片值 | 冻结判读 |
+|---|---|---|
+| ERROR / STAGE / BAD SLOT / COMMIT | 4F / 3 / 1 / 0 | 首次队列首项失败，保持原停止行为 |
+| INIT / ARM SP / KERN SP | 8 / 803E6F40 / 803E6E80 | 原前提及栈差 C0 通过 |
+| RETURNS / PTES | 5B / 5B | 91 次映射返回和首次快照 PTE 检查已完成 |
+| FIRST / LAST PTE | 85445413 / 8549F413 | 原边界检查通过 |
+| FIRST PPN / COUNT | 854A0 / 1B60 | 首页号与 7,008 项规模 |
+| FREE A / WIRE A | 1B60 / 14A0 | 原首次计数检查通过 |
+| GEOMETRY / MASK / REFILL | 40 / 3F / 100 | 三个已有 globals 对应 64 桶、mask 63、refill 256 |
+| SNAP DONE | 32504D53 | 三项采样完成 |
+| FAIL PC / FAIL VA | 813F8E00 / C0016000 | 原首描述符 +0 比较 |
+| ACTUAL / EXPECT | 80435B74 / 80435A74 | 直接保存的比较操作数不等 |
+| FAIL SLOT / FAIL DONE | 1 / 32444D56 | 五元组保存完整，与原 BAD SLOT 一致 |
+
+其余原边界字段为 START PA=85445000、NEXT VA=C005B000、CURSOR=87000000、
+PAGES VA=C0016000、END VA=C005A700。LINKS A 及后续 FREE B/WIRE B/LINKS B、
+HELD/USED/PMAP/PAGER、LABEL/LAST LR/CPSR 均为零；它们是未完成/未进入或未采样，
+不能视为后续真实状态为零，尤其 CPSR 行不能当作实际 CPSR=0。
+
+同版本原代码按 `color=PPN & mask` 选择 `80435A74+color×8`。
+本轮首项 `854A0 & 3F = 20`，故应选队列头 `80435A74+20×8 = 80435B74`，
+与保存的 ACTUAL 完全一致；旧检查的两桶假设给出 `854A0 & 1=0`，故 EXPECT 为 80435A74。
+这将本轮首项拒绝定位为运行时 64 桶与固定两桶检查前提不符，排除了将该首链接本身
+仅因不等于旧预期就判为损坏的依据。它不能证明全部实际队列自洽，也不能追溯采样 MB1 当轮。
+三个 globals 仍不等于原始 CCSIDR 读取或缓存一致性验证。
+
+本轮诊断目标已完成，完整 VM 仍未通过：未完成 7,008 项队列检查，未进入 B 点，未到 8003EDF2。
+后续应先在离线独立审查动态分桶检查器的完整队列/首尾关系、边界及损坏拒绝，
+保留失败终止，再考虑新 marker、新输入和新一轮原厂对照；不能在本镜像中放宽 guard 后重发。
+原图、转正图、完整转录与机器验收结果保存于 `out/boot-probe/mb2/device-photo-*`、
+`device-screen.txt` 和 `device-screen-checks.json`。本次拍屏/判读无新增 RAM boot，累计仍约 71 次。
+已告知用户可长按电源手动重启 Android；恢复尚未核验，不把 stock 对照或旧恢复记录当作本轮恢复。
