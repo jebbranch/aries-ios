@@ -75,6 +75,7 @@
 - [docs/aries-xnu-vm-mem-bootstrap.md](docs/aries-xnu-vm-mem-bootstrap.md) — MB1 通用 VM 的页表、物理页和空闲队列检查
 - [docs/aries-xnu-vm-mem-diagnostic.md](docs/aries-xnu-vm-mem-diagnostic.md) — MB2 保留原比较并保存失败操作数与分桶参数
 - [docs/aries-xnu-vm-page-queue.md](docs/aries-xnu-vm-page-queue.md) — 运行时分桶完整队列的独立 Python 检查与原分配器主机重放
+- [docs/aries-xnu-vm-mem-dynamic.md](docs/aries-xnu-vm-mem-dynamic.md) — MB3 设备端运行时分桶动态队列检查、有界读写与精确失败捕获
 - [docs/aries-xnu-board-clock.md](docs/aries-xnu-board-clock.md) — CPU0 decrementer、IRQ17 与早期日志候选和冻结判据
 - [docs/aries-xnu-board-clock-irq2.md](docs/aries-xnu-board-clock-irq2.md) — GIC setup 失败的具体地址、原始读值与比较条件诊断
 - [docs/aries-xnu-board-clock-irq3.md](docs/aries-xnu-board-clock-irq3.md) — 第四SGI priority写前原值及已有状态快照，保留原guard
@@ -180,6 +181,17 @@ SL1 已隔离两者的代码和数据，已验证主机合成捕获，真实 FIQ
 
 ## 当前状态
 
+**[MB3 运行时分桶动态队列检查器离线验收并冻结，待真机](docs/aries-xnu-vm-mem-dynamic.md)。**
+MB3 在设备端按运行时 `GEOMETRY/MASK/REFILL` 推导 `COLORS/MASK/REFILL/BATCH`，对 A/B 两次快照
+单遍检查全部 7,008 个描述符的状态、free 固定字、动态分桶链接/哨兵与计数，并支持运行时
+`max(8,4×COLORS)` 批量；成功报告 43 行（新增 `BATCH` 字段），失败为每个可达 CMP 保存
+`FAIL PC/VA/ACTUAL/EXPECT/FAIL SLOT` 与 `FAIL DONE`，保持原错误门与终止。
+候选镜像 SHA-256 `f6f1561d3e9b0d51e058f9422eb7d839d8fe92b8733164c9520c0378980f52d5`，
+28 项构建/产物检查、345 项全量单测、27 组/1,363 项整像联合重放（10 组合法 geometry +
+17 组损坏注入）与真实汇编控制器测试全部通过；MB1/MB2 旧镜像逐字节复建不变。
+**本轮未访问设备**：绑定 ADB 只读检查返回空列表，未做原厂或候选 RAM boot，累计仍约 71 次；
+下一步需连接目标后按同轮原厂对照 → 仅一次 MB3 RAM boot → 43 行照片判读 → 手动恢复核验推进。
+
 **[AI1 真机通过](docs/aries-xnu-arm-init.md#真机照片判读)。** 小米 2S 的 CPU0 已沿适配后的 `arm_init` 尾段，
 经 `machine_startup` 进入 iOS 10.3.4 的 `kernel_bootstrap`，在 `8003CD14` 停下。
 同轮原厂对照及候选均仅 RAM 启动一次。照片 32 行全部符合预先判据。
@@ -222,7 +234,7 @@ MB2 保存失败地址、实际/预期值及已有 geometry/mask globals，保�
 10 组合成 geometry 的完整 A/B 队列均通过，包括默认与上限；不是设备 A32 替换检查器验收。
 原指令还确认 refill 为桶数的四倍：本次固定六页消耗路径中，64 桶 B 点为
 6,752 页 free／250 页 held／6 页 used，旧“末八页”假设同样不足。
-下一步设计并独立验收新动态 A32 检查器及其有界失败行为；不重发 MB2，真机边界保持。
+后续 [MB3 动态 A32 检查器](docs/aries-xnu-vm-mem-dynamic.md)已完成离线验收与候选冻结，尚未上机；不重发 MB2，真机边界保持。
 首版 TTBR0 掩码错误仍已否决；真实时钟 IRQ 仍由 irq3 独立跟踪。
 
 **[SL1 独立屏幕日志后端真机通过](docs/aries-xnu-screen-sink.md#真机照片判读)。** 同轮原厂对照通过后，候选仅 RAM boot 一次。

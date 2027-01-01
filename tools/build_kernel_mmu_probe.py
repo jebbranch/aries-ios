@@ -465,14 +465,19 @@ def build(
     printf_sctlr_diagnostics: bool = False,
     fiq_self_test: bool = False, arm_init_seed: bytes | None = None,
     vm_mem_bootstrap: bool = False, vm_mem_diag: bool = False,
+    vm_mem_dyn: bool = False,
 ) -> tuple[bytes, dict]:
-    vm_mem_bootstrap = vm_mem_bootstrap or vm_mem_diag
+    vm_mem_bootstrap = vm_mem_bootstrap or vm_mem_diag or vm_mem_dyn
     arm_init = arm_init_seed is not None
     if vm_mem_bootstrap and not arm_init:
         raise ValueError("MB1 requires the private arm_init input")
+    if vm_mem_diag and vm_mem_dyn:
+        raise ValueError("MB2 and MB3 are separate candidates")
     if arm_init:
         import arm_init as ai
-        if vm_mem_diag:
+        if vm_mem_dyn:
+            import vm_mem_dynamic as probe
+        elif vm_mem_diag:
             import vm_mem_diagnostic as probe
         elif vm_mem_bootstrap:
             import vm_mem_bootstrap as probe
@@ -560,6 +565,7 @@ def build(
                     **({"XNU_BOARD_CLOCK": 1} if board_clock else {}),
                     **({"XNU_ARM_INIT": 1} if arm_init else {}),
                     **({"XNU_VM_MEM_DIAG": 1} if vm_mem_diag else {}),
+                    **({"XNU_VM_MEM_DYN": 1} if vm_mem_dyn else {}),
                     **({"XNU_PANIC_LOG": 1} if panic_log else {}),
                     **({"XNU_FIQ_SELF_TEST": 1} if fiq_self_test else {}),
                     **({"XNU_PRINTF_LOG": 1} if printf_log else {})},
@@ -602,6 +608,8 @@ def build(
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}
             if vm_mem_bootstrap:
                 vm_defs["XNU_VM_MEM"] = 1
+            if vm_mem_dyn:
+                vm_defs["XNU_VM_MEM_DYN"] = 1
         if printf_log:
             vm_defs = {"XNU_PRINTF_LOG": 1, "XNU_SHIM_CODE_END": 0x813FA000,
                        "XNU_SHIM_RESERVED_BYTES": 0x8000}

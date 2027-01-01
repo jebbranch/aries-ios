@@ -5,6 +5,7 @@ from unicorn import arm_const as arm
 
 import arm_init as ai
 import vm_mem_bootstrap as mb
+from vm_page_queue import check_snapshot
 
 GOOD = ("original", "write trace", "F0", "alternate SP", "raw wrap", "dirty RAM",
         "offset zero", "offset maximum")
@@ -122,11 +123,18 @@ def queue_checks(m, n, colors=2):
 
 
 class Trace:
-    def __init__(self, variant, *, diagnostic=None):
+    def __init__(self, variant, *, diagnostic=None, dynamic=None):
+        if diagnostic is not None and dynamic is not None:
+            raise ValueError("MB2 and MB3 traces are separate contracts")
         self.name = variant
         self.diagnostic = diagnostic
-        self.link_compare = diagnostic.LINK_COMPARE if diagnostic else LINK_COMPARE
-        self.points = POINTS | set(self.link_compare)
+        self.dynamic = dynamic
+        self.link_compare = diagnostic.LINK_COMPARE if diagnostic else (() if dynamic else LINK_COMPARE)
+        self.points = (POINTS - (set(LINK_COMPARE) if dynamic else set())) | set(self.link_compare)
+        self.state_words = dynamic.WORDS if dynamic else 41 if diagnostic else 31
+        self.dynamic_snapshots, self.dynamic_geometry = {}, None
+        self.dynamic_events = []
+        self.broken_applied = False
         self.labels, self.returns, self.allocations, self.results = [], [], [], []
         self.calls, self.mappings, self.restored = [], [], []
         self.random_callers, self.observed = [], {}
@@ -141,8 +149,13 @@ class Trace:
         self.diagnostic_stores, self.diagnostic_reads = [], []
 
     def write(self, pc, va, size, value):
-        if mb.STATE <= va < mb.STATE + (164 if self.diagnostic else 124):
+        if mb.STATE <= va < mb.STATE + self.state_words*4:
             self.state_stores.append((pc, va-mb.STATE, size))
+        if self.dynamic and self.dynamic.TIMER_CODE_LO <= pc < self.dynamic.TIMER_CODE_HI:
+            if self.dynamic.DESC <= va < self.dynamic.DESC + self.dynamic.COUNT*self.dynamic.STRIDE:
+                self.dynamic_events.append(("write_descriptor", pc, va, size, value))
+            if self.dynamic.QUEUE <= va < self.dynamic.QUEUE + 128*8:
+                self.dynamic_events.append(("write_head", pc, va, size, value))
         if self.diagnostic and mb.STATE+124 <= va < mb.STATE+164:
             self.diagnostic_stores.append((pc, va-mb.STATE, size, value))
         if va == mb.CURSOR:
@@ -156,8 +169,46 @@ class Trace:
         if ai.REPORT+0x104 <= pc < mb.ENTER:
             self.diagnostic_reads.append((pc, va, size))
 
+    def _dynamic_snapshot(self, m, pc, reg, word, translate):
+        d = self.dynamic
+        phase = "initial" if pc == mb.PAGES else "final"
+        index = 0 if pc == mb.PAGES else 1
+        geometry, mask, refill = word(d.GEOMETRY), word(d.COLOR_MASK), word(d.REFILL)
+        contract = d.geometry_contract(geometry, mask, refill)
+        validation = None
+        if contract is not None:
+            colors, batch = contract
+            n = d.COUNT if index == 0 else d.COUNT - batch
+            descriptors = bytes(m.mem_read(d.DESC, d.COUNT * d.STRIDE))
+            heads = bytes(m.mem_read(d.QUEUE, 128 * 8))
+            validation = check_snapshot(descriptors, heads, geometry, mask, refill,
+                                        expected_counts=d.expected_counts(index, batch),
+                                        first_ppn=d.PPN)
+        else:
+            colors = batch = None
+            n = d.COUNT if index == 0 else 0
+        self.dynamic_snapshots[phase] = dict(
+            geometry=geometry, mask=mask, refill=refill, colors=colors, batch=batch,
+            validation=validation)
+        if pc == mb.PAGES:
+            self.dynamic_geometry = (geometry, mask, refill)
+        ok = bool(validation and validation["passed"])
+        self.observed.update({phase+"_links": ok, phase+"_descriptors": ok, phase+"_rest": ok,
+            phase+"_PTEs": all(word(mb.PTE+i*4) == mb.PA_START+4096*i+0x413
+                               and translate(mb.VM_START+i*4096) == mb.PA_START+i*4096
+                               for i in range(91)) and word(mb.PTE+91*4) == 0,
+            phase+"_counts": tuple(word(0x80435FC0+4*i) for i in range(9)) ==
+                (0xC005B000, 0xFFFEF000, n, 0x14A0 if index == 0 else 0x144E, 7008,
+                 91 if index == 0 else 9, 0x854A0, 0xC0016000, 0xC005A700)
+                 and word(0x80456044) == (0x14A0 if index == 0 else 0x14A6)})
+
     def on_pc(self, m, pc, reg, word, put, translate, context):
         name = self.name
+        if self.dynamic and name in self.dynamic.BROKEN and not self.broken_applied:
+            spec = self.dynamic.BROKEN[name]
+            if pc == spec["site"]:
+                put(m, spec["address"], spec["value"])
+                self.broken_applied = True
         if pc in self.link_compare and reg("r0") != reg("r2") and self.link_failure is None:
             self.link_failure = dict(pc=hex(pc), address=hex(reg("r5")+self.link_compare[pc]),
                                      actual=hex(reg("r0")), expected=hex(reg("r2")), slot=reg("r3"))
@@ -181,24 +232,27 @@ class Trace:
             empty = struct.pack("<10I", 0, 0, 0, 0, 0xffffffff, 0xffffffff, 0, 0, 0, 1)
             self.observed["initialized_frames"] = m.mem_read(mb.ARRAY, 40*mb.COUNT) == empty*mb.COUNT
         if pc in (mb.PAGES, mb.ENDPOINT):
-            n = mb.COUNT if pc == mb.PAGES else mb.FREE
-            phase = "initial" if n == mb.COUNT else "final"
-            links, free, other = queue_checks(m, n)
-            if pc == mb.PAGES:
-                colors = word(COLOR_MASK)+1
-                dynamic_links, dynamic_free, _ = queue_checks(m, n, colors)
-                self.cache_snapshot = dict(geometry=word(GEOMETRY), colors=colors,
-                    mask=word(COLOR_MASK), refill=word(REFILL),
-                    first_links=[hex(word(mb.ARRAY)), hex(word(mb.ARRAY+4))],
-                    all_dynamic_links=dynamic_links, all_free_descriptors=dynamic_free)
-            self.observed.update({phase+"_links": links, phase+"_descriptors": free, phase+"_rest": other,
-                phase+"_PTEs": all(word(mb.PTE+i*4) == mb.PA_START+4096*i+0x413
-                                   and translate(mb.VM_START+i*4096) == mb.PA_START+i*4096
-                                   for i in range(91)) and word(mb.PTE+91*4) == 0,
-                phase+"_counts": tuple(word(0x80435FC0+4*i) for i in range(9)) ==
-                    (0xC005B000, 0xFFFEF000, n, 0x14A0 if n == mb.COUNT else 0x144E, 7008,
-                     91 if n == mb.COUNT else 9, 0x854A0, 0xC0016000, 0xC005A700)
-                     and word(0x80456044) == (0x14A0 if n == mb.COUNT else 0x14A6)})
+            if self.dynamic:
+                self._dynamic_snapshot(m, pc, reg, word, translate)
+            else:
+                n = mb.COUNT if pc == mb.PAGES else mb.FREE
+                phase = "initial" if n == mb.COUNT else "final"
+                links, free, other = queue_checks(m, n)
+                if pc == mb.PAGES:
+                    colors = word(COLOR_MASK)+1
+                    dynamic_links, dynamic_free, _ = queue_checks(m, n, colors)
+                    self.cache_snapshot = dict(geometry=word(GEOMETRY), colors=colors,
+                        mask=word(COLOR_MASK), refill=word(REFILL),
+                        first_links=[hex(word(mb.ARRAY)), hex(word(mb.ARRAY+4))],
+                        all_dynamic_links=dynamic_links, all_free_descriptors=dynamic_free)
+                self.observed.update({phase+"_links": links, phase+"_descriptors": free, phase+"_rest": other,
+                    phase+"_PTEs": all(word(mb.PTE+i*4) == mb.PA_START+4096*i+0x413
+                                       and translate(mb.VM_START+i*4096) == mb.PA_START+i*4096
+                                       for i in range(91)) and word(mb.PTE+91*4) == 0,
+                    phase+"_counts": tuple(word(0x80435FC0+4*i) for i in range(9)) ==
+                        (0xC005B000, 0xFFFEF000, n, 0x14A0 if n == mb.COUNT else 0x144E, 7008,
+                         91 if n == mb.COUNT else 9, 0x854A0, 0xC0016000, 0xC005A700)
+                         and word(0x80456044) == (0x14A0 if n == mb.COUNT else 0x14A6)})
             if pc == mb.ENDPOINT:
                 self.observed["end_label"] = (reg("r0"), reg("lr")) == (0x80392F8B, 0x800DC7CD)
                 self.observed["paging_store"] = (0 <= word(0x80429DC4) <= 511 and word(0x80435038)
@@ -223,6 +277,8 @@ class Trace:
         if name == PANIC and pc == 0x8003ED58:
             m.reg_write(arm.UC_ARM_REG_R0, 1)
             return True
+        if self.dynamic:
+            return self.broken_applied
         if name not in BROKEN:
             return False
         site, addr, value, *_ = BROKEN[name]
@@ -287,7 +343,97 @@ class Trace:
             checks["diagnostic_capture_contract"] = all(self.diagnostic.diagnostic_checks(words).values())
         return checks
 
+    def dynamic_failure_checks(self, counts, words, stages, commits):
+        d = self.dynamic
+        spec = d.BROKEN.get(self.name)
+        if spec is None:
+            return {}
+        diag = d.diagnostic_checks(words)
+        stage = spec["stage"]
+        expected_stages = list(range(4)) if stage == 3 else list(range(6))
+        checks = dict(
+            injected_once=self.broken_applied,
+            diagnostic_contract=all(diag.values()),
+            exact_error_stage_slot=(words[0], words[1], words[29]) ==
+                (spec["error"], stage, spec["slot"]),
+            exact_failure_tuple=(words[35], words[36], words[37], words[38], words[39], words[40]) ==
+                (spec["pc"], spec["va"], spec["actual"], spec["expect"], spec["slot"], d.FAILURE_COOKIE),
+            bad_slot_equals_fail_slot=words[29] == words[39],
+            no_continuation=counts[mb.PAGES] == 1 and
+                counts[mb.PAGES + 4] == (1 if stage == 5 else 0) and
+                counts[mb.ENDPOINT] == (1 if stage == 5 else 0) and not counts[mb.ENDPOINT + 4],
+            no_success_cookie=words[30] == 0 and not any(c[2] for c in commits),
+            screen_rejected=not all(d.screen_checks(words).values()),
+            failure_stage_sequence=stages == expected_stages,
+            no_descriptor_or_head_writes=not self.dynamic_events,
+            **{"diag_" + k: v for k, v in diag.items()} if not all(diag.values()) else {})
+        return checks
+
+    def dynamic_checks(self, counts, aliases, words, stages, commits, translate):
+        d = self.dynamic
+        if self.name not in d.GOOD:
+            return self.dynamic_failure_checks(counts, words, stages, commits)
+        n = mb.MAP_COUNT
+        extra = [(v, p) for v, p in aliases if v >= 0xC005B000]
+        supplied = {addr for addr in mb.THREAD_READS if counts[addr]}
+        initial = self.dynamic_snapshots.get("initial") or {}
+        final = self.dynamic_snapshots.get("final") or {}
+        both = len(self.dynamic_snapshots) == 2 and bool(initial.get("validation")) and bool(final.get("validation"))
+        initial_ok = both and initial["validation"]["passed"]
+        final_ok = both and final["validation"]["passed"]
+        geometry = d.CACHE_GEOMETRY[self.name][1] if self.name in d.CACHE_GEOMETRY else 2
+        ccsidr = d.CACHE_GEOMETRY[self.name][0] if self.name in d.CACHE_GEOMETRY else DEFAULT_CCSIDR
+        base_colors = min(geometry or 32, 128)
+        contract = d.geometry_contract(geometry, base_colors - 1, base_colors * 4)
+        colors, batch = contract if contract else (None, None)
+        checks = dict(
+            visible_regions=self.display_pages == set(range(0x90000000, 0x90000000 + 832 * 2160, 4096)),
+            random_call_sites=tuple(self.random_callers) == RANDOM_CALLERS,
+            all_23_native_labels=self.labels == [(pc, addr) for pc, addr, _ in mb.LABELS]
+                                   and self.returns == [pc + 4 for pc, _, _ in mb.LABELS],
+            six_requests=self.allocations == [(pc, size) for pc, size, _ in ALLOC]
+                         and self.results == [(pc + 4, va) for pc, _, va in ALLOC],
+            pmap_inputs=self.calls == [(0x80456050, mb.VM_START + i * 4096, 0x85445 + i, 3, (0, 128, 0, 0), None)
+                                       for i in range(n)],
+            pmap_returns=self.mappings == [(0, mb.VM_START + i * 4096, mb.PA_START + i * 4096,
+                                           mb.PA_START + (i + 1) * 4096) for i in range(n)],
+            all_93_contexts=len(self.restored) == 93 and all(self.restored) and self.pending is None,
+            dynamic_aliases=len(aliases) == 97 and len(set(aliases)) == 97 and len(extra) == 6
+                           and final_ok and sorted(p for _, p in extra) ==
+                               sorted(0x854A0000 + i * 4096
+                                      for i in final["validation"]["used_indices"])
+                           and all(translate(v) == p for v, p in aliases),
+            mrc_allowlist=supplied == set(mb.THREAD_READS) and all(counts[p] == 3 for p in d.EXTRA_CP),
+            offset_input=self.offset_input == (self.name in OFFSETS),
+            reports_only_in_state=all(size == 4 and off % 4 == 0 and
+                                      (ai.REPORT + 0x104 <= pc < ai.TEMPLATES
+                                       or d.TIMER_CODE_LO <= pc < d.TIMER_CODE_HI)
+                                      for pc, off, size in self.state_stores)
+                                  and {off for _, off, _ in self.state_stores} == set(range(0, d.WORDS * 4, 4)),
+            progress=stages == list(range(7)),
+            completion=commits == [(mb.ENTER + 0x14, True, False), (d.COMMIT_STORE_PC, False, True)],
+            all_observations=len(self.observed) == 17,
+            dynamic_snapshots=both and initial_ok and final_ok,
+            dynamic_geometry_values=both and contract is not None and
+                (initial["geometry"], initial["mask"], initial["refill"], initial["colors"], initial["batch"])
+                == (geometry, colors - 1, colors * 4, colors, batch)
+                and (final["geometry"], final["mask"], final["refill"], final["colors"], final["batch"])
+                == (geometry, colors - 1, colors * 4, colors, batch),
+            dynamic_counts=bool(both) and contract is not None and
+                initial["validation"]["counts"] == dict(free=d.COUNT, held=0, used=0)
+                and final["validation"]["counts"] == dict(free=d.COUNT - batch, held=batch - 6, used=6),
+            dynamic_report_words=both and tuple(words[31:]) ==
+                (initial["geometry"], initial["mask"], initial["refill"], d.SNAPSHOT_COOKIE,
+                 0, 0, 0, 0, 0, 0, initial["batch"]),
+            only_selector2_cache_input=self.cache_reads == [
+                (0x800D56EA, 0, DEFAULT_CCSIDR), (0x800D574C, 2, ccsidr)],
+            no_descriptor_or_head_writes=not self.dynamic_events,
+            **self.observed)
+        return checks
+
     def checks(self, counts, aliases, words, stages, commits, translate):
+        if self.dynamic:
+            return self.dynamic_checks(counts, aliases, words, stages, commits, translate)
         if self.name in CACHE_CASES:
             raw, colors, error = CACHE_CASES[self.name]
             offset = 0 if error == 79 else 4
@@ -341,7 +487,9 @@ class Trace:
                                            mb.PA_START+(i+1)*4096) for i in range(n)],
             all_93_contexts=len(self.restored) == 93 and all(self.restored) and self.pending is None,
             dynamic_aliases=len(aliases) == 97 and len(set(aliases)) == 97 and len(extra) == 6
-                           and sorted(p for _, p in extra) == list(range(0x86FFA000, 0x87000000, 4096))
+                           and final_ok and sorted(p for _, p in extra) ==
+                               sorted(0x854A0000 + i * 4096
+                                      for i in final["validation"]["used_indices"])
                            and all(translate(v) == p for v, p in aliases),
             mrc_allowlist=supplied == set(mb.THREAD_READS) and all(counts[p] == 3 for p in EXTRA_CP),
             offset_input=self.offset_input == (self.name in OFFSETS),

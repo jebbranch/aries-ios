@@ -1030,3 +1030,54 @@ Python 编译、shell 语法、Krait ARMv7 C 交叉编译、kernelcache 审计�
 最近恢复仍为用户手动重启后的已核验 Android 87d25946-a136-4e92-b0c4-a6e0819fcd04，
 不是本步新测量。未实现设备 A32 替换观察器，真机完整 VM 未通过；
 下一步先独立验收新的动态 A32 检查器与失败保存，再设计新候选，不重发 MB2。
+
+## MB3 动态分桶页队列检查器离线验收与候选冻结
+
+承接 3cc9abd 的运行时分桶主机研究。本步实现设备端 MB3 动态 A32 检查器并完成离线验收与候选冻结；
+未访问设备、未重发 MB2、未生成新 boot ID，累计仍约 71 次 RAM boot，最近恢复仍为上一节已核验的
+用户手动重启 Android `87d25946-a136-4e92-b0c4-a6e0819fcd04`，不是本步新测量。
+本步末尾唯一设备命令为 `adb -s 433a63de devices -l`，返回空设备列表，按身份门停手，
+记录于 out/boot-probe/mb3/connection-blocked.json；未执行属性采样、reboot、fastboot 查询或任何 RAM boot。
+
+实现：新增 tools/vm_mem_dynamic.py（42 字段/43 行报告契约、geometry 合约、10 组合法 geometry、
+17 组损坏注入规格、模板与页面装配）；shim/aries_xnu_board_timer.S 在原有空洞 813F6000+0x680..0xBCB
+加入 XNU_VM_MEM_DYN 动态检查器主体与 16 个逐站捕获桩；shim/aries_xnu_vm_mem.S 仅增加动态接入分支，
+将 mb_terminal 的固定“末八项”循环移出 MB3 路径并跳转 813F6680；报告渲染器按 DYN 画 43 行，
+字库条件复用 MB2 字形集合。MB3 在 A/B 快照按运行时 geometry 推导 max(8,4×COLORS) 批量，
+单遍检查全部 7,008 描述符状态、free 固定字、按 (PPN+index)&MASK 的 free 前驱/后继与活动桶头哨兵、
+计数，使用私有尾部暂存 FIRST/LAST/WORK；读仅限 STATE、暂存、描述符数组、活动桶头与固定字表，
+写仅限 STATE 与暂存，不写描述符/队头/页表，不新增 CP15/GIC/计时器/MMIO 访问。
+错误码 79/80/84..89 的每个可达 CMP 保存 FAIL PC/VA/ACTUAL/EXPECT/FAIL SLOT（=BAD SLOT）与
+FAIL DONE=33444D56，SNAP DONE=33504D53；不重读失败地址、不跟随观测指针，保持原错误报告门与终止。
+空桶哨兵与 used 单独计数在固定计数下不可达，仅防御性保留。
+
+最终候选 SHA-256 为 f6f1561d3e9b0d51e058f9422eb7d839d8fe92b8733164c9520c0378980f52d5
+（27,887,616 字节，输入标记 aries.xnu_mem=mb3，标题 MB3 DYNAMIC QUEUE CHECK，43 行），
+同轮原厂对照源仍为 fd2ff865c1c5d781f417c2e8f1707d13992db1ded5ad20c67a7dd950d1ae64ff，
+固定原 kernelcache 为 bbc90ec2bd9ce1cc43c6a98b47d39348d63443b5d6c22293f23a1f43bebe4b46。
+页面 SHA-256：计时器页 1d717af734acfafa2e56677a19122ec1737cd0074e84750b287ac13e963bc189、
+arm_init 控制页 61e7a7f548ae78ec45f651313f112c6aeb6d4eb34d83755c56d3a59ddfa8e90e、
+合并报告/VM 页 58b64fc9353ac2c8987008fbdb756d05279945ee74ab8fd2feded4d95c5ad263、
+模板页 9a9a13128612818ea668fc22601ae36c464c41f01b46a92f97681909d7bbc754。
+
+验收：345 项全量单测通过（175.651 秒；新增 MB3 合约 7、控制器 4、审计模型 3 项），
+AI1/MB1/MB2 与页队列研究全部回归通过；MB1/MB2 旧镜像 --verify 逐字节重建通过，SHA 仍为
+81d0b7647e80a7023737e989980a3008efe56f5ecacf29148a30296d2ae34450 与
+04f04f2dd5f440bbb2019c1af3462ecade284faf3e019e2f725026b6deec87ad。
+真实汇编控制器测试以固件无关 Unicorn 执行计时器页检查器，覆盖 10 种 geometry×A/B 共 20 次快照、
+2 组稀疏状态和全部 17 组损坏规格：读/写地址上界、STATE 精确写入偏移集合、描述符与队头零写入、
+FAIL PC 反汇编为 cmp r0,r1、操作数一致及几何采样器仅三次读取均通过。
+最终像整像联合重放 27 组（10 组合法 geometry：原始 2 桶及合成 0/1/4/8/16/32/64/128/256；
+17 组损坏注入覆盖 84/85/86/87/79/80/88/89）共 1,363 项检查全部通过：43 行逐像素绘制与 832 行清屏、
+字段与实时独立快照一致、全部损坏按预期错误/阶段/CMP PC/原始操作数进入原错误报告门且无续行。
+构建器 28 项检查（含同输入逐字节复建、原 stock kernel/ramdisk/padding、九个 hook、原调用体、一次性输入、
+共享高向量/lowGlo、模板与渲染）通过；四个相关汇编单元 0 R_ARM 重定位；
+Python/shell 语法、Krait ARMv7 C 交叉编译、kernelcache 审计与镜像 inspect 通过。
+证据位于 out/boot-probe/mb3/（tests.log、host-regression.json/log、build-verify.log、inspect.json、
+kernelcache-audit.json、preflight.log、preflight-summary.json、汇编 .o/.dis、connection-blocked.json）；
+README、AGENTS 与 docs/aries-xnu-vm-mem-dynamic.md 已同步。
+
+边界：本步仅离线候选与判据冻结，真机仍停在 MB2 的 4F/3/slot1/COMMIT0 拒绝；MB3 未上机，不能宣称
+真机通过、越过 8003EDF2、完整 vm_mem_bootstrap 或正常启动。下一步待目标连接并正常开机后，
+先只读核对身份与完整 Android 基线，再做同轮原厂 RAM 对照、仅一次 MB3 RAM boot、完整 43 行照片判读、
+用户手动重启后的 Android 恢复核验；不重发 MB2，不生成复用输入。

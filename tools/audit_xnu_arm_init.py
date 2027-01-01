@@ -69,11 +69,12 @@ def word(m, addr):
     return struct.unpack("<I", m.mem_read(addr, 4))[0]
 
 
-def raster(lines, vectors, *, diagnostic=False):
-    if len(lines) != (42 if diagnostic else 32) or not all(len(line) <= 31 and all(32 <= ord(c) < 96 for c in line)
+def raster(lines, vectors, *, diagnostic=False, rows=None):
+    expected = rows if rows is not None else (42 if diagnostic else 32)
+    if len(lines) != expected or not all(len(line) <= 31 and all(32 <= ord(c) < 96 for c in line)
                                    for line in lines):
         raise ValueError("invalid report dimensions or characters")
-    pixels = bytearray((832 if diagnostic else 640) * PITCH)
+    pixels = bytearray((832 if diagnostic or (rows or 0) > 32 else 640) * PITCH)
     for row, text in enumerate(lines):
         for dy in range(16):
             cursor = (16 + row*19 + dy)*PITCH + 48
@@ -111,21 +112,28 @@ MB_VARIANTS = mem.GOOD + VARIANTS[5:] + tuple(mem.BROKEN) + tuple(mem.SILENT) + 
 
 
 def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=False,
-           queue_experiment=None):
+           vm_mem_dyn=False, queue_experiment=None):
     # A separate host-only queue study may observe the original code past the
     # frozen MB2 rejection. It has a separate verdict; default replay is intact.
     if queue_experiment is not None and (not vm_mem_diag or variant != "original"):
         raise ValueError("offline queue experiment requires the original MB2 model")
-    if vm_mem_diag:
-        import vm_mem_diagnostic as diagnostic
-    else:
+    if vm_mem_dyn:
+        import vm_mem_dynamic as dynamic
         diagnostic = None
-    vm_mem = vm_mem or vm_mem_diag
-    probe = diagnostic or (mb if vm_mem else ai)
-    if variant not in (MB_VARIANTS if vm_mem else VARIANTS):
+    else:
+        dynamic = None
+        if vm_mem_diag:
+            import vm_mem_diagnostic as diagnostic
+        else:
+            diagnostic = None
+    vm_mem = vm_mem or vm_mem_diag or vm_mem_dyn
+    probe = dynamic or diagnostic or (mb if vm_mem else ai)
+    allowed = (dynamic.GOOD + tuple(dynamic.BROKEN)) if vm_mem_dyn else (MB_VARIANTS if vm_mem else VARIANTS)
+    if variant not in allowed:
         raise ValueError(f"unknown {probe.TITLE[:3]} model variant")
-    memory = mem.Trace(variant, diagnostic=diagnostic) if vm_mem else None
-    good = variant in (mem.GOOD if vm_mem else VARIANTS[:5])
+    extra_cp = dynamic.EXTRA_CP if vm_mem_dyn else mem.EXTRA_CP
+    memory = mem.Trace(variant, diagnostic=diagnostic, dynamic=dynamic) if vm_mem else None
+    good = variant in (dynamic.GOOD if vm_mem_dyn else mem.GOOD if vm_mem else VARIANTS[:5])
     if (ai.sha(image) != manifest["image_sha256"] or manifest["checkpoint"] != probe.CHECKPOINT
             or manifest["source_kernelcache_sha256"] != EXPECTED_SOURCE_SHA256
             or boot.inspect(image)["cmdline"].split()[-1] != probe.MARKER):
@@ -135,13 +143,13 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
     if len(payload) != ai.END-BASE or section(image, ai.TREE, 208) != ai.tree(section(image, ai.SEED, 64)):
         raise ValueError("AI1 payload or ADT mismatch")
     full_trace = variant == "write trace"
-    render = variant in (mem.RENDER if vm_mem else ("original", "F0", "token changed"))
+    render = True if vm_mem_dyn else variant in (mem.RENDER if vm_mem else ("original", "F0", "token changed"))
     if diagnostic and variant in mem.CACHE_CASES:
         render = True
     if queue_experiment is not None:
         render = False
     report_bytes = len(probe.FIELDS) * 4
-    clear_height = 832 if diagnostic else 640
+    clear_height = 832 if (diagnostic or vm_mem_dyn) else 640
     late_panic = variant == mem.PANIC
     panic = variant in ("short input", "zero input") or late_panic
     panic_lr = 0x800419CD if late_panic else 0x800C815D
@@ -196,11 +204,13 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
     candidates = [(a, a >= 0x80010000) for a in board.KNOWN_CP]
     if vm_mem:
         candidates.extend((addr, True) for addr in mb.THREAD_READS)
-        candidates.extend((addr, False) for addr in mem.EXTRA_CP)
+        candidates.extend((addr, False) for addr in extra_cp)
     # Appended executable code has known A32 entry ranges and literal pools;
     # CP-register encodings in these ranges are installed only as encountered.
     for page in (dgt.VA, vm.VA, bt.VA, ai.CODE):
-        for start, end in ((0, 0x400), (0x400, 0x700), (0x700, 0xA00)):
+        spans = ((0, 0x400), (0x400, 0x680)) if vm_mem_dyn and page == bt.VA else (
+                (0, 0x400), (0x400, 0x700), (0x700, 0xA00))
+        for start, end in spans:
             candidates.extend((i.address, False) for i in decoders[False].disasm(
                 bytes(uc.mem_read(page+start, end-start)), page+start)
                               if i.mnemonic in ("mrc", "mcr"))
@@ -208,8 +218,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
         item = next(decoders[thumb].disasm(bytes(uc.mem_read(address, 4)), address, count=1), None)
         if item is None or item.mnemonic not in ("mrc", "mcr"):
             raise ValueError(f"known CP instruction changed at {address:#x}")
-        if vm_mem and (address in mb.THREAD_READS or address in mem.EXTRA_CP):
-            expected = (mem.EXTRA_CP.get(address) or f"p15, #0, {mb.THREAD_READS[address]}, c13, c0, #4")
+        if vm_mem and (address in mb.THREAD_READS or address in extra_cp):
+            expected = (extra_cp.get(address) or f"p15, #0, {mb.THREAD_READS[address]}, c13, c0, #4")
             if item.mnemonic != "mrc" or item.op_str != expected:
                 raise ValueError(f"MB1 system register changed at {address:#x}")
         cpinst[address] = item
@@ -310,6 +320,9 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             value = cpvalues[key]
             if vm_mem and key == mem.CCSIDR:
                 selector = cpvalues.get(mem.CSSELR)
+                if vm_mem_dyn and selector == 2 and variant in dynamic.CACHE_GEOMETRY:
+                    value = dynamic.CACHE_GEOMETRY[variant][0]
+                    injected = True
                 if variant in mem.CACHE_CASES and selector == 2:
                     value = mem.CACHE_CASES[variant][0]
                     injected = True
@@ -365,7 +378,7 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
         # 832 rows need 449280 visits; keep the old bound for every other PC.
         visit_budget = max(400000, clear_height*PITCH//4) if pc in (
             ai.REPORT+0x14, ai.REPORT+0x18, ai.REPORT+0x1C) else 400000
-        if steps > (6000000 if vm_mem else 4000000) or counts[pc] > visit_budget:
+        if steps > (7500000 if vm_mem_dyn else 6000000 if vm_mem else 4000000) or counts[pc] > visit_budget:
             raise ValueError("loop budget")
         history.append(pc)
         if pc in checkpoints:
@@ -542,9 +555,13 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
         if full_trace:
             for lo, hi in mem.TRACE_RANGES:
                 uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=lo, end=hi)
+        if vm_mem_dyn:
+            for lo, hi in ((dynamic.DESC, dynamic.DESC + dynamic.COUNT * dynamic.STRIDE - 1),
+                           (dynamic.QUEUE & ~0xfff, (dynamic.QUEUE & ~0xfff) + 0xfff)):
+                uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=lo, end=hi)
     uc.hook_add(UC_HOOK_MEM_INVALID, invalid)
     try:
-        uc.emu_start(0x800D6151, 0, count=6100000 if vm_mem else 4100000)
+        uc.emu_start(0x800D6151, 0, count=7600000 if vm_mem_dyn else 6100000 if vm_mem else 4100000)
     except (UcError, ValueError) as exc:
         return dict(variant=variant, passed=False, error=str(exc), recent_pcs=list(map(hex, history)),
                     steps=steps, checks={})
@@ -580,7 +597,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
         "native_static_fields": (static_start, static_end) == (0x85400000, 0x85445000) and vector_writes == expected_vector_writes,
         "shared_high_vector": uc.mem_read(0xffff0000, ai.PAGE) == vectors,
         "expected_stop": stop == [end],
-        "fault_injected_only_as_requested": injected == (not good),
+        "fault_injected_only_as_requested": injected == (not good or bool(
+            vm_mem_dyn and variant in dynamic.CACHE_GEOMETRY)),
         "irq_masked_from_vm": not interrupt_mask_lost,
         "no_forbidden_execution": not any(counts[p] for p in forbidden),
         "only_expected_panic": sum(counts[p] for p in board.PANICS) == int(panic),
@@ -659,7 +677,8 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
             checks.update(memory.diagnostic_checks(counts, words, stages))
     if render:
         lines = [probe.TITLE] + [(k+":").ljust(10)+f"{v:08X}" for k,v in zip(probe.FIELDS, words)]
-        expected = raster(lines, section(image, 0x80004000), diagnostic=bool(diagnostic))
+        expected = raster(lines, section(image, 0x80004000), diagnostic=bool(diagnostic),
+                          rows=len(probe.FIELDS) + 1)
         checks.update(
             display_delay=delays[-1:] == [(ai.REPORT+0xc0, 0x1000000)],
             lines=counts[0xFFFF01B0] == len(probe.FIELDS)+1 and counts[0xFFFF01A0] == len(probe.FIELDS),
@@ -698,7 +717,13 @@ def replay(image, manifest, variant="original", *, vm_mem=False, vm_mem_diag=Fal
                 repeated={hex(a):n for a,n in Counter(sites).items() if n>1}, stage_count=len(stages),
                 prefix_write_sites=list(map(hex, sorted({p[0] for p in prefix_writes}))),
                 clean_count=len(clean), copy_count=len(copied), aliases=len(aliases), report_delay_count=len(delays),
-                lines=(counts[0xffff01b0],counts[0xffff01a0]), commits=len(commits))
+                lines=(counts[0xffff01b0],counts[0xffff01a0]), commits=commits[:4],
+                state_pcs=sorted(set(pc for pc, _, _ in memory.state_stores)),
+                state_offsets=sorted(set(off for _, off, _ in memory.state_stores)),
+                display_pages=sorted(memory.display_pages)[:3] + sorted(memory.display_pages)[-3:],
+                display_count=len(memory.display_pages),
+                dynamic_events=memory.dynamic_events[:4],
+                extra_aliases=sorted(p for v, p in aliases if v >= 0xC005B000))
     return result
 
 
@@ -707,15 +732,25 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("--vm-mem-bootstrap", action="store_true", help="replay MB1 instead of AI1")
     parser.add_argument("--vm-mem-diagnostic", action="store_true", help="replay independent MB2 failure diagnostics")
-    parser.add_argument("--variant", choices=MB_VARIANTS, action="append")
+    parser.add_argument("--vm-mem-dynamic", action="store_true", help="replay MB3 dynamic queue validation")
+    parser.add_argument("--variant", action="append")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     image = args.image.read_bytes()
     manifest = json.loads(args.image.with_suffix(".json").read_text())
     results = []
-    vm_mem = args.vm_mem_bootstrap or args.vm_mem_diagnostic
-    for name in args.variant or (MB_VARIANTS if vm_mem else VARIANTS):
-        entry = replay(image, manifest, name, vm_mem=vm_mem, vm_mem_diag=args.vm_mem_diagnostic)
+    if args.vm_mem_diagnostic and args.vm_mem_dynamic:
+        parser.error("choose one VM diagnostic mode")
+    vm_mem = args.vm_mem_bootstrap or args.vm_mem_diagnostic or args.vm_mem_dynamic
+    if args.vm_mem_dynamic:
+        import vm_mem_dynamic as dynamic
+        default_variants = dynamic.GOOD + tuple(dynamic.BROKEN)
+    else:
+        dynamic = None
+        default_variants = MB_VARIANTS if vm_mem else VARIANTS
+    for name in args.variant or default_variants:
+        entry = replay(image, manifest, name, vm_mem=vm_mem, vm_mem_diag=args.vm_mem_diagnostic,
+                       vm_mem_dyn=args.vm_mem_dynamic)
         results.append(entry)
         print(name, entry["steps"], "OK" if entry["passed"] else
               [k for k,v in entry["checks"].items() if not v], flush=True)
@@ -723,7 +758,10 @@ def main():
             print(entry.get("error"), entry.get("recent_pcs"), entry.get("diagnostics"), flush=True)
     if args.vm_mem_diagnostic:
         import vm_mem_diagnostic as diagnostic
-    report = dict(image_sha256=ai.sha(image), scope=diagnostic.SCOPE if args.vm_mem_diagnostic else mb.SCOPE if vm_mem else ai.SCOPE, cases=results,
+    report = dict(image_sha256=ai.sha(image),
+                  scope=dynamic.SCOPE if args.vm_mem_dynamic else
+                        diagnostic.SCOPE if args.vm_mem_diagnostic else mb.SCOPE if vm_mem else ai.SCOPE,
+                  cases=results,
                   checks=sum(len(x["checks"]) for x in results),
                   passed=all(x["passed"] for x in results))
     if args.output:

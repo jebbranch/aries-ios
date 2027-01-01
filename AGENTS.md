@@ -24,7 +24,7 @@
 
 评估并尝试为 **Xiaomi Mi 2S（`aries` / MSM8960 / APQ8064 / Krait ARMv7）** 移植 iOS 10 时代的系统环境。主路线是 **iPhone 5（`iPhone5,1`）iOS 10.3.4（`14G61`）kernelcache/rootfs + Mi 2S 专用 shim/内核补丁**，参考 `m0xnu` 的 kernelcache 适配方法；`darwin-on-arm/xnu` 与 `xnu-hd2` 只作 ARM/Qualcomm 源码参考。
 
-当前处于 **P2 早期启动**。Mi 2S 已执行 iOS 10.3.4 A32 入口、初始页表和受限 post-MMU 路径，dgt1 与 vm1 真机验收通过。AI1 已沿受限 CPU0 的 `arm_init` 尾段和 `machine_startup` 进入 `kernel_bootstrap`，到达 `8003CD14` 的 `vm_mem_bootstrap` 标签调用前。plg1 与 SL1 分别验证固定 panic 文本和独立版本串显示。后续 VM 内存启动、正常滚屏、硬件时钟 IRQ、调度、完整 Aries ADT、驱动与用户态仍未真机验收。
+当前处于 **P2 早期启动**。Mi 2S 已执行 iOS 10.3.4 A32 入口、初始页表和受限 post-MMU 路径，dgt1 与 vm1 真机验收通过。AI1 已沿受限 CPU0 的 `arm_init` 尾段和 `machine_startup` 进入 `kernel_bootstrap`，到达 `8003CD14` 的 `vm_mem_bootstrap` 标签调用前。plg1 与 SL1 分别验证固定 panic 文本和独立版本串显示。MB3 动态运行时分桶检查器已完成离线验收与候选冻结（`f6f1561d…52d5`），尚未上机；旧 MB2 真机仍停在首次队列拒绝。后续 VM 内存启动、正常滚屏、硬件时钟 IRQ、调度、完整 Aries ADT、驱动与用户态仍未真机验收。
 
 ## 0.5 内核是 Apple 的，板级是 Qualcomm 的 —— 不要用 Android / macOS 的思维
 
@@ -175,6 +175,7 @@ fastboot -s 433a63de boot <out.img>
 - **MB1 两桶模型边界**。原 XNU 根据 cache geometry 生成 mask 并按 PPN 分桶，旧主机固定 CCSIDR 与检查器共用两桶前提。仅改变主机 selector2 的合成输入，64/128 桶的原始完整队列通过独立检查，但旧 guard 同样报 4F/3/slot1；1/4 桶报 50/3/slot1。真机未保存 geometry、mask 和失败 actual，不能据此归因、倒填或放宽 guard；新诊断优先读取原代码已有 globals，不凭主机值新增 CP15 访问。见 [离线反例](docs/aries-xnu-vm-mem-bootstrap.md#队列分桶输入的离线反例)。
 - **MB2 真机诊断边界**。42 行完整，失败诊断 13 项冻结检查通过；globals 为 geometry=40/mask=3F/refill=100，首项实际 80435B74，旧两桶预期 80435A74；854A0&3F=20、80435A74+20×8=80435B74，定位本次首项拒绝为分桶检查前提不符。原 4F/3/slot1/COMMIT0 及失败终止保持；未验收全部 7,008 项，未到 8003EDF2，不倒填 MB1 raw 现场。三个 globals 不是原始 CCSIDR，不证明缓存一致性；用户手动恢复 Android 已核验，不是候选自行返回。详见 [MB2 照片判读](docs/aries-xnu-vm-mem-diagnostic.md#真机照片判读)。
 - **动态队列离线边界**。独立 Python 检查器按页号/状态重建全部 free 图及活动哨兵，不跟随捕获指针；10 组合成 geometry 的原代码 A/B 快照通过。主机显式跳过旧 A 点观察器，在 B 点停止，不是设备 A32 实现。refill=4×桶数；仅本次固定六页消耗、未触发 reserve 限制的路径中总移除量为 max(8,4×桶数)，64 桶 B 点为 6752 free/250 held/6 used，不能沿用“末八页”或推广成通用公式。非空闲字段/分配来源未由 Python API 验收，真机仍停在 MB2 原拒绝。见 [离线专题](docs/aries-xnu-vm-page-queue.md)。
+- **MB3 离线边界**。设备端动态 A32 检查器位于计时器页空洞 `813F6680..`，报告 43 行（新增 BATCH），42 字 STATE 与 `813FB800..` 暂存。按运行时 geometry 推导 max(8,4×COLORS) 批量，两次快照动态检查全部描述符状态、free 固定字、按 `(PPN+index)&MASK` 的 free 链接/桶头哨兵与计数；79/80 改为动态节点前驱/后继，84..89 为 geometry/字/状态/计数/哨兵，统一保存 CMP 地址与原始 ACTUAL/EXPECT/VA/SLOT，不重读失败地址、不跟随观测指针，保持原错误门与终止。空桶哨兵与 used 单独计数在固定计数下不可达，仅防御性保留；非空闲字段/分配来源不验收。27 组/1,363 项整像重放与真实汇编控制器通过，仅离线；候选 SHA `f6f1561d3e9b0d51e058f9422eb7d839d8fe92b8733164c9520c0378980f52d5`，只读 ADB 空列表未上机。见 [MB3 专题](docs/aries-xnu-vm-mem-dynamic.md)。
 - **高向量与 lowGlo 共享物理页**。14G61 原 VM 在 800D816A/6E 向 800044B4/B8 写静态区地址和大小。AI1 在向量页留出 +480..4FF，异常路径跳过该区。主机重放须保持 FFFF0000、80004000、84004000 的共享关系。历史独立页模型不能证明 VM 后异常捕获仍可用。见 [AI1 专题](docs/aries-xnu-arm-init.md)。
 
 ## 6. 环境与工具
@@ -190,7 +191,7 @@ fastboot -s 433a63de boot <out.img>
 - 依赖 `capstone==5.0.7` / `unicorn==2.1.4`（`requirements-ci.txt`）+ Xcode `clang` / `llvm-objdump`（`-target armv7-apple-ios10 -mcpu=krait`）。除 ADB/fastboot 外不接触设备。
 - 测试：`python3 -m unittest discover -s tests -v`；`bash -n`；`py_compile`；交叉编译见 §2。
 - CI（`.github/workflows/ci.yml`）：push `main` / PR 白名单路径或 `workflow_dispatch` 触发；`macos-15` 上跑单测、ARMv7 交叉编译、语法检查及本地 kernelcache / 启动输入审计（无固件时跳过两项固件审计）。尚无完整 kernel build 步骤。CI 拉源码走 GitHub tarball API 快照；`Job is waiting for a hosted runner` = 尚未开始构建，先看日志，不要乱改代码；本地 preflight 全过再推。
-- 工具（`tools/`）：`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py` / `aries_staging_probe.py`（A32 链式/搬迁探针）、`build_kernel_{entry,display,mmu}_probe.py`（入口/显示/post-MMU 镜像构建）、`patch_aries_kernelcache.py`（Krait 分支候选）、`flatten_iphone_kernelcache.py` / `extract_iphone_kernelcache.py` / `inspect_kernelcache.py` / `audit_arm_kernelcache.py`（kernelcache 提取/展平/审计）、`audit_xnu_boot_inputs.py` / `audit_xnu_clock_contract.py`（启动输入与 clock 契约离线审计）、`audit_aries_aboot_display.py` / `extract_aries_linux.py`（显示 / installed Linux 静态审计）、`aries_device_inventory.sh` / `fastboot-aries-getvar.sh`（设备只读脚本）、`adt.py` / `fdt_dump.py`（来自 marble）。各探针真机结果见 [docs/chronology.md](docs/chronology.md)。
+- 工具（`tools/`）：`aries_bootimg.py`（v0 打包/检查）、`aries_chainprobe.py` / `aries_staging_probe.py`（A32 链式/搬迁探针）、`build_kernel_{entry,display,mmu}_probe.py`（入口/显示/post-MMU 镜像构建）、`patch_aries_kernelcache.py`（Krait 分支候选）、`flatten_iphone_kernelcache.py` / `extract_iphone_kernelcache.py` / `inspect_kernelcache.py` / `audit_arm_kernelcache.py`（kernelcache 提取/展平/审计）、`audit_xnu_boot_inputs.py` / `audit_xnu_clock_contract.py`（启动输入与 clock 契约离线审计）、`audit_aries_aboot_display.py` / `extract_aries_linux.py`（显示 / installed Linux 静态审计）、`aries_device_inventory.sh` / `fastboot-aries-getvar.sh`（设备只读脚本）、`adt.py` / `fdt_dump.py`（来自 marble）。`vm_mem_dynamic.py` 为 MB3 动态契约/模板/变体（审计/构建器 `--vm-mem-dynamic`）。各探针真机结果见 [docs/chronology.md](docs/chronology.md)。
 
 ## 7. 目录与产物
 

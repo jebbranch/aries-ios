@@ -11,6 +11,10 @@
         .equ DESC,  0xc0016000
         .equ QUEUE, 0x80435a74
         .equ VM,    0x80435fc0
+#ifdef XNU_VM_MEM_DYN
+        .equ SNAPCOOKIE, 0x33504d53
+        .equ DYN_ENTRY, 0x813f6680 @ timer-page dynamic checker entry
+#endif
         .macro load32 reg, value
         movw    \reg, #((\value) & 0xffff)
         movt    \reg, #(((\value) >> 16) & 0xffff)
@@ -77,8 +81,8 @@
 .Lret\@:
         .endm
 
-#ifdef XNU_VM_MEM_DIAG
-        @ MB2 owns only the previously empty gap after the renderer stop.
+#if defined(XNU_VM_MEM_DIAG) || defined(XNU_VM_MEM_DYN)
+        @ Sample the original queue globals once, before the first snapshot.
         @ Inputs are the original globals, not new CP15 observations.
         .org 0x110
 mb_geometry:
@@ -89,10 +93,16 @@ mb_geometry:
         read    r0, 0x804351b0
         str     r0, [r4, #0x84]
         dsb     sy
+#ifdef XNU_VM_MEM_DYN
+        load32  r0, SNAPCOOKIE
+#else
         load32  r0, 0x32504d53
+#endif
         str     r0, [r4, #0x88]
         bx      lr
+#endif
 
+#ifdef XNU_VM_MEM_DIAG
 mb_prev_failure:
         @ Tests pin these literal PCs to the actual CMP instructions.
         load32  r1, 0x813f8e00
@@ -124,7 +134,9 @@ mb_enter:
         @ protector, CPU and scale. Its saved frame remains on the stack.
         load32  r4, STATE
         mov     r0, #0
-#ifdef XNU_VM_MEM_DIAG
+#ifdef XNU_VM_MEM_DYN
+        mov     r1, #42
+#elif defined(XNU_VM_MEM_DIAG)
         mov     r1, #41
 #else
         mov     r1, #31
@@ -231,7 +243,7 @@ mb_queued:
         record  0x80456044, 0x14a0, 0x40, 56
         check   VM + 0x0c, 0x14a0, 56
         stage   3
-#ifdef XNU_VM_MEM_DIAG
+#if defined(XNU_VM_MEM_DIAG) || defined(XNU_VM_MEM_DYN)
         call    mb_geometry
 #endif
         mov     r10, #0
@@ -273,7 +285,20 @@ mb_terminal:
         beq     mb_fail
         check   STATE + 4, 4, 60
         check   STATE + 0x44, 0x1b60, 60
+#ifdef XNU_VM_MEM_DYN
+        @ MB3 free count is the runtime total minus the batch removed in this
+        @ fixed six-page window. BATCH was computed and validated at snapshot A.
+        ldr     r1, [r4, #0xa4]
+        load32  r0, 7008
+        sub     r1, r0, r1
+        read    r2, VM + 8
+        cmp     r2, r1
+        movne   r0, #61
+        bne     mb_fail
+        str     r2, [r4, #0x48]
+#else
         record  VM + 8, 0x1b58, 0x48, 61
+#endif
         record  0x80456044, 0x14a6, 0x4c, 62
         read    r2, 0x80437548
         and     r2, r2, #255
@@ -300,6 +325,7 @@ mb_terminal:
         mov     r10, #1
         call    mb_snapshot
         str     r3, [r4, #0x50]
+#ifndef XNU_VM_MEM_DYN
         @ Verify the remaining eight descriptor states in index order.
         mov     r3, #0
         load32  r1, DESC + 7000 * 40
@@ -322,6 +348,7 @@ mb_terminal:
         str     r3, [r4, #0x58]
         mov     r2, #0
         str     r2, [r4, #0x74]
+#endif
         check   INIT, 0, 66
         check   STATE, 0, 66
         check   STATE + 0x78, 0, 66
@@ -416,6 +443,10 @@ mb_snapshot:
         cmp     r0, #0
         reject  78
 
+#ifdef XNU_VM_MEM_DYN
+        @ Snapshot B/A: the dynamic checker lives in the timer page gap.
+        jump    DYN_ENTRY
+#else
         @ Check links in both directions and both sentinel pairs. Walk
         @ linearly over known VAs, never use an observed link as a pointer.
         load32  r5, DESC
@@ -464,6 +495,7 @@ mb_snapshot:
         mov     r1, #0
         str     r1, [r4, #0x74]
         bx      r11
+#endif
 
 mb_fail:
         load32  r4, STATE
